@@ -201,13 +201,13 @@ async function main(){
    assert(await evaluate("document.querySelector('#hub-batch-form [type=submit]').disabled"));
    await click(ready+' input');
    await click(pending+' [data-bind-edit]');
-   assert.equal(await evaluate("document.querySelectorAll('[data-bind-pick]').length"),1);
-   await evaluate("(()=>{const field=document.querySelector('[data-bind-search]');field.value='padelu';field.dispatchEvent(new Event('input',{bubbles:true}));})()");
-   assert.equal(await evaluate("document.querySelector('[data-bind-pick]').dataset.bindPick"),'padelu');
+   assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-bind-pick]')].map(b=>b.dataset.bindPick)"),['browser-project','padelu']);
+   assert(!await evaluate("document.querySelector('[data-bind-search]')!==null"));
    await click('[data-bind-pick="padelu"]');
    assert.equal(await evaluate("document.querySelector('#hub-batch-form [type=submit]').textContent"),'确认绑定 2 项');
    // Re-open only the manually chosen row. Keep the other selection, and restore its suggested candidate.
    await click(pending+' [data-bind-edit]');
+   assert(await evaluate("document.querySelector('[data-bind-pick=padelu]').matches(':first-child[aria-current=true]')"));
    await click('[data-bind-pick="browser-project"]');
    assert(await evaluate("document.documentElement.scrollWidth<=innerWidth+2"));
    assert(await evaluate("document.querySelector('#hub-batch-form [type=submit]').getBoundingClientRect().bottom<=innerHeight"));
@@ -245,6 +245,14 @@ async function main(){
  await until("!serviceHubUI.busy&&!document.querySelector('#hub-dialog').open&&document.querySelector('[data-project-service-filter]').value==='pending'");
  assert(await evaluate("document.querySelector('[data-hub-batch-grant]').disabled&&document.querySelector('[data-hub-batch]').textContent==='批量绑定（2）'"));
  assert.equal(await evaluate("serviceHubUI.data.projects.find(p=>p.id==='padelu').bound_services.length"),1);
+ await evaluate(`(async()=>{
+   for(let i=0;i<6;i++){
+     const id='extra-'+i;
+     await api('service-hub/projects',{id,name:'Extra '+i,endpoint:'example',domain:id+'.home.test',
+       directory:null,service:null,tls:null,monitor:null,delivery:'external',enabled:false,revision:1});
+   }
+   await loadServiceHub();
+ })()`);
  for(const width of [1440,390]){
   await rpc('Emulation.setDeviceMetricsOverride',{width,height:width===390?844:1000,deviceScaleFactor:1,mobile:width===390});
   await click('[data-hub-batch]');
@@ -253,8 +261,60 @@ async function main(){
   assert(await evaluate(`[...document.querySelectorAll('#hub-batch-form [data-bind-row]')].every(row=>
     row.querySelector('input:checked')&&row.textContent.includes('PadelU')&&row.textContent.includes(${JSON.stringify(info.padelu_directory+'/jobs')}))`));
   assert(await evaluate("document.querySelector('#hub-batch-form [type=submit]').getBoundingClientRect().bottom<=innerHeight"));
+  const lastRow='.hub-binding-row:last-child';
+  await click(lastRow+' [data-bind-edit]');
+  assert(await evaluate(`(()=>{
+    const picker=document.querySelector('[data-bind-picker]'),first=picker.querySelector('[data-bind-pick]');
+    const choice=first.getBoundingClientRect(),body=picker.closest('.hub-form-body').getBoundingClientRect();
+    return picker.querySelectorAll('[data-bind-pick]').length===8
+      &&first.dataset.bindPick==='padelu'&&first.getAttribute('aria-current')==='true'&&first.textContent.includes('推荐')
+      &&document.activeElement===first&&choice.top>=body.top-1&&choice.bottom<=body.bottom+1;
+  })()`),'Project choices must be visible when expanded at '+width);
+  await shot(width===390?'mobile-project-picker':'desktop-project-picker');
+  await evaluate(`(()=>{
+    const search=document.querySelector('[data-bind-search]');
+    search.value='extra-5.home.test';
+    search.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-bind-pick]')].map(b=>b.dataset.bindPick)"),['extra-5']);
+  await click('[data-bind-pick="extra-5"]');
+  assert(await evaluate(`document.querySelector(${JSON.stringify(lastRow)}).textContent.includes('归属项目　Extra 5')`));
+  assert.equal(await evaluate("document.querySelector('#hub-batch-form [type=submit]').textContent"),'确认绑定 2 项');
   await click('#hub-batch-form [data-hub-close]');
  }
+ await evaluate("serviceHubUI.serviceFilter='all';renderServiceHubPage()");
+ await evaluate(`(async()=>{
+   for(const [id,endpoint] of [['review-web','padelu'],['review-api','example']]){
+     await api('service-hub/projects',{id,name:id,endpoint,domain:id+'.home.test',directory:${JSON.stringify(info.review_directory)},
+       service:null,tls:null,monitor:null,delivery:'external',enabled:false,revision:1});
+   }
+   serviceHubUI.serviceFilter='review';
+   await loadServiceHub();
+ })()`);
+ for(const width of [1440,390]){
+  await rpc('Emulation.setDeviceMetricsOverride',{width,height:width===390?844:1000,deviceScaleFactor:1,mobile:width===390});
+  await click('[data-service-project="review-web"] [data-hub-review-grant="review-worker.service"]');
+  assert(await evaluate(`(()=>{
+   const form=document.querySelector('#hub-review-grant-form'),confirm=form.querySelector('[type=submit]');
+   return confirm.disabled&&form.querySelectorAll('[name=project]').length===2&&
+     !form.querySelector('[name=project]:checked')&&confirm.getBoundingClientRect().bottom<=innerHeight+1;
+  })()`));
+  await click('#hub-review-grant-form [value=review-api]');
+  assert(await evaluate("!document.querySelector('#hub-review-grant-form [type=submit]').disabled"));
+  await shot(width===390?'mobile-review-grant':'desktop-review-grant');
+  if(width===1440){
+   await click('#hub-review-grant-form [data-hub-close]');
+   assert(await evaluate("!!document.querySelector('[data-hub-review-grant=\\\"review-worker.service\\\"]')"));
+  }else{
+   await click('#hub-review-grant-form [type=submit]');
+   await until(`!serviceHubUI.busy&&!document.querySelector('#hub-dialog').open&&
+     serviceHubUI.data.projects.find(p=>p.id==='review-api').bound_services.some(a=>serviceHubUI.data.services[a].unit==='review-worker.service')`);
+  }
+ }
+ assert(await evaluate(`(()=>{
+   const alias=serviceHubUI.data.projects.find(p=>p.id==='review-api').bound_services[0];
+   return serviceHubUI.data.services[alias].actions.join(',')==='status,logs';
+ })()`));
  await evaluate("serviceHubUI.serviceFilter='all';renderServiceHubPage()");
  // Exercise restricted grants without entering any operation on the host.
  const permissions=await evaluate(`(()=>{
@@ -272,6 +332,6 @@ async function main(){
    return {rows:bindings.length,readOnly,disabled,unavailable:root.textContent.includes('不可操作')&&!root.querySelector('button')};
  })()`);
  assert.deepEqual(permissions,{rows:1,readOnly:true,disabled:true,unavailable:true});
- assert.deepEqual(exceptions,[]);console.log(JSON.stringify({passed:true,desktop:'1440x1000',mobile:'390x844',hubPanes:3,sitePanes:2,unifiedSources:true,legacyGatewayRedirect:true,domain403Visible:true,gatewayRecoveryVisible:true,drafts:true,registerWithoutStart:true,health:true,gatewayPreviewAndApply:'isolated-adapter',serviceRestart:'one-fixed-grant',logRedaction:true,readGrantThenBind:true,batchReadGrants:true,dockerRequired:false,consoleExceptions:0}));
+ assert.deepEqual(exceptions,[]);console.log(JSON.stringify({passed:true,desktop:'1440x1000',mobile:'390x844',hubPanes:3,sitePanes:2,unifiedSources:true,legacyGatewayRedirect:true,domain403Visible:true,gatewayRecoveryVisible:true,drafts:true,registerWithoutStart:true,health:true,gatewayPreviewAndApply:'isolated-adapter',serviceRestart:'one-fixed-grant',logRedaction:true,readGrantThenBind:true,batchReadGrants:true,reviewGrantAndBind:true,dockerRequired:false,consoleExceptions:0}));
 }
 main().catch(async e=>{console.error(e.stack);if(ws&&session){try{console.error(JSON.stringify({exceptions,ui:await evaluate(`({login:document.querySelector('#login-error')?.textContent,content:document.querySelector('#content')?.innerText?.slice(0,1500),error:typeof serviceHubUI==='object'?serviceHubUI.error:'not loaded',formError:document.querySelector('#hub-form-error')?.textContent})`)}));await shot('failure');}catch{}}process.exitCode=1;}).finally(async()=>{if(ws)ws.close();await stop(chrome);await stop(fixture);if(fixture&&fixture.exitCode!==0){console.error('Fixture read-only assertion failed');process.exitCode=1;}if(tmp)fs.rmSync(tmp,{recursive:true,force:true});});
