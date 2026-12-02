@@ -255,6 +255,31 @@ esac
         self.assertNotIn('compose up -d --wait --wait-timeout 120 powerx-dev-web',self.calls())
         self.assertIn('compose -p powerx-dev --project-directory',self.calls())
 
+    def test_powerx_https_enables_http2_and_compresses_only_public_assets(self):
+        self.edit(self.root / ".env", '"powerxdoc"', '"powerxdoc powerx-dev"')
+        subprocess.run(["sh", "scripts/apps.sh", "init", "powerx-dev"],
+                       cwd=self.root, env=self.env, check=True, capture_output=True)
+        self.run_action("http", "powerx-dev", "--no-pull")
+        path = self.config_path("powerx-dev")
+        self.assertNotIn("http2 on;", path.read_text())
+        self.assertNotIn("gzip on;", path.read_text())
+
+        self.run_action("https", "powerx-dev")
+        config = path.read_text()
+        self.assertEqual(config.count("http2 on;"), 1)
+        self.assertIn("listen 443 ssl;\n    http2 on;", config)
+        start = config.index(r"location ~ ^/_nuxt/.*\.(?:css|m?js)$ {")
+        end = config.index("\n    }", start)
+        assets = config[start:end]
+        self.assertEqual(config.count("gzip on;"), 1)
+        self.assertIn("gzip on;", assets)
+        self.assertIn("gzip_types text/css application/javascript text/javascript;", assets)
+        self.assertIn("gzip_vary on;", assets)
+        self.assertIn("http://powerx-dev-web:3000", assets)
+        self.assertIn("http://powerx-dev-backend:8080", config)
+        self.assertIn("proxy_http_version 1.1;", config)
+        self.assertIn("proxy_buffering off;", config)
+
     @unittest.skipUnless(REAL_DOCKER, "Docker Compose CLI required")
     def test_powerx_application_keeps_database_private_and_uses_pull_only_images(self):
         subprocess.run(['sh','scripts/apps.sh','init','powerx-dev'],cwd=self.root,env=self.env,check=True,capture_output=True)
