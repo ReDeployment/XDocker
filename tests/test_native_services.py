@@ -14,6 +14,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'services/admin'))
 from host_metrics import atomic_json, read_json
 from native_services import ServiceHub, ServiceError, SystemdServices, default_policy, validate_policy, fingerprint, probe_endpoint
+from registry_store import RegistryError
 from native_runtime import initialize, create_native_app, native_trusted_hosts
 from docker_api import DockerError
 from app import create_app
@@ -271,11 +272,14 @@ class HubAPITests(unittest.TestCase):
         hub = self.app.extensions['service_hub']
         value = policy()
         hub.import_policy(value)
-        hub.save(project(directory='/work/example'))
+        directory = hub.root.parent / 'work' / 'example'
+        working = directory / 'backend'
+        working.mkdir(parents=True)
+        hub.save(project(directory=str(directory)))
         def reader(command, **kwargs):
             output = ''
             if command[0] == 'systemctl' and '--user' in command:
-                output = 'Id=worker.service\nLoadState=loaded\nWorkingDirectory=/work/example/tasks'
+                output = f'Id=worker.service\nLoadState=loaded\nWorkingDirectory={working}'
             return {'code': 0, 'stdout': output, 'truncated': False}
         self.app.config.update(NATIVE_MODE=True, SERVICE_HUB_MATCH_RUNNER=reader)
         self.assertNotIn('project_services', self.client.get('/api/service-hub').json)
@@ -289,6 +293,269 @@ class HubAPITests(unittest.TestCase):
         for action in ('status', 'logs'):
             self.assertEqual(self.client.get('/api/service-hub/projects/example/services/worker/' + action).status_code, 409)
         self.assertFalse(hub.store.additional_bindings())
+
+    def test_web_read_grant_rechecks_host_and_preserves_gateway(self):
+        hub = self.app.extensions['service_hub']
+        hub.import_policy(policy())
+        directory = hub.root.parent / 'work' / 'example'
+        working = directory / 'backend'
+        working.mkdir(parents=True)
+        hub.save(project(directory=str(directory)))
+        def reader(command, **kwargs):
+            output = ''
+            if command[0] == 'systemctl':
+                units = ['worker.service', 'xdocker-native.service', 'example-name.service']
+                output = '\n\n'.join('Id=' + u + '\nLoadState=loaded\nWorkingDirectory=' +
+                                     ('/other' if 'name' in u else str(working)) for u in units)
+            return {'code': 0, 'stdout': output, 'truncated': False}
+        self.app.config.update(NATIVE_MODE=True, SERVICE_HUB_MATCH_RUNNER=reader)
+        path = '/api/service-hub/projects/example/read-grants'
+        body = {'revision': 1, 'policy_sha256': fingerprint(hub.policy()), 'unit': 'worker.service', 'scope': 'user'}
+        self.assertEqual(self.post(path, body, csrf=False).status_code, 401)
+        self.login()
+        self.assertEqual(self.post(path, body, csrf=False).status_code, 403)
+        self.assertEqual(self.post(path, body).json['error'], 'XD_SERVICE_OPERATIONS_DISABLED')
+        self.app.config['NATIVE_OPERATIONS_ENABLED'] = True
+        hub.probe = lambda endpoint: {'state': 'healthy', 'status': 200, 'at': time.time()}
+        hub.health('example')
+        before = self.app.extensions['native_gateway'].preview()
+        for change, code in [
+                ({'actions': ['restart']}, 'XD_SERVICE_GRANT_INVALID'),
+                ({'scope': 'system'}, 'XD_SERVICE_READ_MATCH_REQUIRED'),
+                ({'unit': 'xdocker-native.service'}, 'XD_SERVICE_READ_MATCH_REQUIRED'),
+                ({'unit': 'absent.service'}, 'XD_SERVICE_READ_MATCH_REQUIRED'),
+                ({'unit': 'example-name.service'}, 'XD_SERVICE_READ_MATCH_REQUIRED'),
+                ({'revision': 2}, 'XD_SERVICE_REVISION_CONFLICT'),
+                ({'policy_sha256': 'stale'}, 'XD_SERVICE_CONFIGURATION_CHANGED')]:
+            self.assertEqual(self.post(path, {**body, **change}).json['error'], code)
+        self.assertFalse(hub.policy()['services'])
+        with patch.dict(self.app.config, SERVICE_HUB_MATCH_RUNNER=lambda *a, **kw: {'code': 1, 'truncated': False, 'stdout': ''}):
+            self.assertEqual(self.post(path, body).json['error'], 'XD_SERVICE_READ_MATCH_REQUIRED')
+        result = self.post(path, body)
+        self.assertEqual(result.status_code, 201)
+        alias = result.json['grant']['alias']
+        self.assertEqual(hub.policy()['services'][alias], {'actions': ['status', 'logs'], 'scope': 'user',
+                         'unit': 'worker.service', 'definition_sha256': None})
+        self.assertFalse(hub.listing()['projects'][0]['bound_services'])
+        self.assertEqual(self.client.get('/api/service-hub/projects/example/services/' + alias + '/logs').status_code, 409)
+        self.assertEqual(self.post(path, body).json['error'], 'XD_SERVICE_CONFIGURATION_CHANGED')
+        self.assertEqual(hub.policy()['revision'], 3)
+        from gateway_runtime import GatewayRuntime
+        reopened = ServiceHub(hub.root.parent)
+        self.assertEqual(reopened.listing()['projects'][0]['health']['state'], 'healthy')
+        after = GatewayRuntime(reopened).preview()
+        self.assertEqual(before['fingerprint'], after['fingerprint'])
+        self.assertEqual(before['configuration'], after['configuration'])
+        self.assertNotEqual(before['policy_sha256'], after['policy_sha256'])
+        reopened.import_policy(policy(revision=4))
+        self.assertFalse(hub.policy()['services'])
+        self.assertEqual(*hub.policies())
+
+    def test_batch_read_grants_are_atomic_and_leave_projects_unbound(self):
+        hub = self.app.extensions['service_hub']
+        hub.import_policy(policy())
+        projects = ['first', 'second']
+        work = hub.root.parent / 'work'
+        for name in projects:
+            (work / name / 'web').mkdir(parents=True)
+            hub.save(project(id=name, domain=name + '.home.test', directory=str(work / name)))
+        workspace_alias = work.with_name('workspace-alias')
+        workspace_alias.symlink_to(work, target_is_directory=True)
+        listing = hub.listing()
+        entries = [{'project': name, 'revision': 1, 'unit': name + '.service', 'scope': 'user'} for name in projects]
+        body = {'grants': entries, 'policy_sha256': listing['policy_sha256']}
+        path = '/api/service-hub/read-grants'
+        inventories = []
+        def reader(command, **kwargs):
+            output = ''
+            if command[0] == 'systemctl' and '--user' in command:
+                inventories.append(command)
+                output = '\n\n'.join(f"Id={p}.service\nLoadState=loaded\nWorkingDirectory={workspace_alias / p / 'web'}" for p in projects)
+            return {'code': 0, 'stdout': output, 'truncated': False}
+        self.app.config.update(NATIVE_MODE=True, SERVICE_HUB_MATCH_RUNNER=reader)
+        self.assertEqual(self.post(path, body).status_code, 401)
+        self.login()
+        self.assertEqual(self.post(path, body, csrf=False).status_code, 403)
+        self.assertEqual(self.post(path, body).json['error'], 'XD_SERVICE_OPERATIONS_DISABLED')
+        self.app.config['NATIVE_OPERATIONS_ENABLED'] = True
+        before = hub.policies()
+        for change, error in [({'revision': 3}, 'XD_SERVICE_REVISION_CONFLICT'),
+                              ({'project': 'first'}, 'XD_SERVICE_READ_MATCH_REQUIRED'),
+                              ({'unit': 'removed.service'}, 'XD_SERVICE_READ_MATCH_REQUIRED'),
+                              ({'actions': ['restart']}, 'XD_SERVICE_GRANT_INVALID'),
+                              (entries[0], 'XD_SERVICE_GRANT_INVALID')]:
+            response = self.post(path, {**body, 'grants': [entries[0], {**entries[1], **change}]})
+            self.assertEqual(response.json['error'], error)
+            self.assertEqual(hub.policies(), before)
+        inventories.clear()
+        result = self.post(path, body)
+        self.assertEqual(result.status_code, 201)
+        self.assertEqual(len(inventories), 1)
+        self.assertEqual([row['project'] for row in result.json['grants']], projects)
+        reopened = ServiceHub(hub.root.parent)
+        effective, imported = reopened.policies()
+        self.assertEqual(imported, before[1])
+        self.assertEqual(effective['revision'], before[0]['revision'] + 2)
+        self.assertEqual([g['actions'] for g in effective['services'].values()], [['status', 'logs']] * 2)
+        self.assertFalse(any(p['bound_services'] for p in reopened.listing()['projects']))
+        self.assertEqual(self.post(path, body).json['error'], 'XD_SERVICE_CONFIGURATION_CHANGED')
+        self.assertEqual(reopened.policies(), (effective, imported))
+
+    def test_review_grant_checks_directory_and_atomically_binds_selected_project(self):
+        hub = self.app.extensions['service_hub']
+        root = hub.root.parent / 'shared'
+        root.mkdir()
+        value = policy()
+        value['endpoints']['forward'] = {**value['endpoints']['example'], 'port': 8092}
+        value['endpoints']['api'] = {**value['endpoints']['example'], 'port': 8090}
+        hub.import_policy(value)
+        hub.save(project(id='app', domain='app.home.test', directory=str(root)))
+        hub.save(project(id='app-api', domain='api.home.test', directory=str(root), endpoint='api'))
+        hub.save(project(id='forward', domain='forward.home.test', endpoint='forward'))
+        unit = 'app-worker.service'
+        def reader(command, **kwargs):
+            out = ''
+            if command[0] == 'systemctl':
+                name = unit if '--user' in command else 'docker.service'
+                out = f'Id={name}\nLoadState=loaded\nControlGroup=/units/{name}\nWorkingDirectory={root}'
+            elif command[0] == 'ss' and '-4' in command:
+                out = (f'LISTEN 0 5 127.0.0.1:8092 *:* cgroup:/units/{unit}\n'
+                       'LISTEN 0 5 127.0.0.1:8090 *:* cgroup:/units/docker.service')
+            elif command[0] == 'ip':
+                out = '[]'
+            return {'code': 0, 'stdout': out, 'truncated': False}
+        self.app.config.update(NATIVE_MODE=True, NATIVE_OPERATIONS_ENABLED=True, SERVICE_HUB_MATCH_RUNNER=reader)
+        path = '/api/service-hub/read-grants/resolve'
+        entry = {'project': 'app-api', 'revision': 1, 'unit': unit, 'scope': 'user'}
+        body = {'policy_sha256': fingerprint(hub.policy()), 'grants': [entry]}
+        self.assertEqual(self.post(path, body).status_code, 401)
+        self.login()
+        self.assertEqual(self.post(path, body, csrf=False).status_code, 403)
+        with patch.dict(self.app.config, NATIVE_OPERATIONS_ENABLED=False):
+            self.assertEqual(self.post(path, body).json['error'], 'XD_SERVICE_OPERATIONS_DISABLED')
+        candidates = self.client.get('/api/service-hub?project_services=1').json['project_services']['candidates']
+        eligible = {(pid, c['unit']) for pid, rows in candidates.items() for c in rows if c['can_review_read']}
+        self.assertEqual(eligible, {('app', unit), ('app-api', unit)})
+        self.assertEqual(self.post('/api/service-hub/read-grants', body).json['error'], 'XD_SERVICE_READ_MATCH_REQUIRED')
+        docker = {**entry, 'scope': 'system', 'unit': 'docker.service'}
+        self.assertEqual(self.post('/api/service-hub/read-grants', {**body, 'grants': [docker]}).json['error'],
+                         'XD_SERVICE_READ_MATCH_REQUIRED')
+        before = hub.policies()
+        plan_before = self.app.extensions['native_gateway'].preview()['fingerprint']
+        for change, error in [({'project': 'forward'}, 'XD_SERVICE_READ_MATCH_REQUIRED'),
+                              ({'scope': 'system', 'unit': 'docker.service'}, 'XD_SERVICE_READ_MATCH_REQUIRED'),
+                              ({'revision': 2}, 'XD_SERVICE_REVISION_CONFLICT'),
+                              ({'actions': ['restart']}, 'XD_SERVICE_GRANT_INVALID')]:
+            result = self.post(path, {**body, 'grants': [{**entry, **change}]})
+            self.assertEqual(result.json['error'], error)
+        with patch.dict(self.app.config, SERVICE_HUB_MATCH_RUNNER=lambda *a, **kw: {'code': 1, 'stdout': '', 'truncated': False}):
+            self.assertEqual(self.post(path, body).json['error'], 'XD_SERVICE_READ_MATCH_REQUIRED')
+        with patch.object(hub.store, '_insert_bindings', side_effect=RegistryError('XD_REGISTRY_DATABASE_UNAVAILABLE')):
+            self.assertEqual(self.post(path, body).status_code, 409)
+        self.assertEqual(hub.policies(), before)
+        self.assertFalse(hub.store.additional_bindings())
+
+        result = self.post(path, body)
+        self.assertEqual(result.status_code, 201)
+        grant, = result.json['grants']
+        self.assertEqual(grant['actions'], ['status', 'logs'])
+        reopened = ServiceHub(hub.root.parent)
+        self.assertEqual(reopened.store.additional_bindings(), {grant['alias']: 'app-api'})
+        self.assertEqual(reopened.policies()[1], before[1])
+        self.assertEqual(self.app.extensions['native_gateway'].preview()['fingerprint'], plan_before)
+        self.assertEqual(self.post(path, body).json['error'], 'XD_SERVICE_CONFIGURATION_CHANGED')
+
+    def test_project_merge_preserves_web_endpoints_health_and_bound_services(self):
+        hub = self.app.extensions['service_hub']
+        value = policy()
+        value['endpoints']['api'] = {**value['endpoints']['example'], 'port': 8111}
+        value['services']['api'] = {'unit': 'court-api.service', 'scope': 'user',
+                                    'actions': ['status', 'logs'], 'definition_sha256': None}
+        hub.import_policy(value)
+        checkout = hub.root.parent / 'court'
+        checkout.mkdir()
+        directory_alias = checkout.with_name('court-workspace')
+        directory_alias.symlink_to(checkout, target_is_directory=True)
+        web = project(id='court', name='Court', domain='court.home.test', directory=str(checkout))
+        api = project(id='court-api', name='Court API', domain='court-api.home.test', directory=str(directory_alias),
+                      endpoint='api', service='api')
+        hub.save(web)
+        hub.save(api)
+        hub.save(project(id='other', domain='other.home.test'))
+        hub.probe = lambda endpoint: {'state': 'healthy', 'status': 200, 'at': time.time()}
+        hub.health('court')
+        hub.health('court-api')
+        preview = '/api/service-hub/projects/court/merge-preview'
+        write = '/api/service-hub/projects/court/merge'
+        self.assertEqual(self.client.get(preview + '?source=court-api').status_code, 401)
+        self.login()
+        self.assertEqual(self.client.get(preview + '?source=other').json['error'], 'XD_SERVICE_PROJECT_MERGE_INVALID')
+        def plan():
+            result = self.client.get(preview + '?source=court-api').json
+            return {'source': 'court-api', 'fingerprint': result['fingerprint']}, result['entries']
+        stale, entries = plan()
+        self.assertEqual([(e['domain'], e['target']['port'], e['services']) for e in entries],
+                         [('court.home.test', 3000, []), ('court-api.home.test', 8111, ['court-api.service'])])
+        self.assertFalse(hub.store.entry_owners())
+        hub.save({**api, 'revision': 2})
+        hub.health('court-api')
+        self.assertEqual(self.post(write, stale).json['error'], 'XD_SERVICE_CONFIGURATION_CHANGED')
+        body, _ = plan()
+        self.assertEqual(self.post(write, body, csrf=False).status_code, 403)
+        old_data = hub.data()
+        runtime = self.app.extensions['native_gateway']
+        before = runtime.preview()
+        self.assertEqual(self.post(write, body).json, {'project': 'court', 'entries': ['court-api']})
+        self.assertEqual(hub.data(), old_data)
+        self.assertEqual(runtime.preview(), before)
+        reopened = ServiceHub(hub.root.parent)
+        listing = reopened.listing()
+        roots = {p['id']: p for p in listing['project_groups']}
+        self.assertEqual(set(roots), {'court', 'other'})
+        self.assertEqual([e['domain'] for e in roots['court']['entries']], ['court.home.test', 'court-api.home.test'])
+        self.assertEqual(roots['court']['bound_services'], ['api'])
+        self.assertEqual(reopened.bound('court', 'api')[0]['id'], 'court-api')
+        self.assertEqual(reopened.bound('court-api', 'api')[0]['id'], 'court-api')
+        self.assertTrue(all(p['health'] for p in listing['projects'] if p['id'].startswith('court')))
+        self.assertEqual(self.post('/api/service-hub/projects/court/remove', {'revision': 1, 'confirmation': 'Court'}).json['error'],
+                         'XD_SERVICE_PROJECT_HAS_ENTRIES')
+
+        entry = {'project': 'court', 'domain': 'court-extra.home.test', 'endpoint': 'api', 'tls': None, 'enabled': True}
+        result = self.post('/api/service-hub/entries', entry)
+        self.assertEqual(result.status_code, 201)
+        new_id = result.json['entry']['id']
+        self.assertEqual(reopened.store.entry_owners(), {'court-api': 'court', new_id: 'court'})
+        self.assertEqual(self.post('/api/service-hub/entries', {**entry, 'project': 'court-api'}).status_code, 409)
+        self.assertIn('court-extra.home.test', runtime.preview()['configuration'])
+
+    def test_manual_merge_keeps_each_entry_directory(self):
+        hub = self.app.extensions['service_hub']
+        hub.import_policy(policy())
+        client_checkout = hub.root.parent / 'clients'
+        admin_checkout = hub.root.parent / 'admin'
+        for checkout in (client_checkout, admin_checkout):
+            checkout.mkdir()
+        for pid, directory in [('clients', client_checkout), ('clients-alt', client_checkout), ('admin', admin_checkout)]:
+            hub.save(project(id=pid, name=pid, domain=pid + '.home.test', directory=str(directory)))
+        existing = hub.project_merge_preview('clients', 'clients-alt')
+        hub.merge_projects('clients', {'source': 'clients-alt', 'fingerprint': existing['fingerprint']})
+        before = self.app.extensions['native_gateway'].preview()
+        self.login()
+        preview = '/api/service-hub/projects/clients/merge-preview?source=admin'
+        write = '/api/service-hub/projects/clients/merge'
+        self.assertEqual(self.client.get(preview).status_code, 409)
+        plan = self.client.get(preview + '&manual=1').json
+        self.assertTrue(plan['manual'])
+        self.assertEqual([e['directory'] for e in plan['entries']], [str(client_checkout)] * 2 + [str(admin_checkout)])
+        body = {'source': 'admin', 'fingerprint': plan['fingerprint']}
+        self.assertEqual(self.post(write, body).json['error'], 'XD_SERVICE_PROJECT_MERGE_INVALID')
+        self.assertEqual(self.post(write, {**body, 'manual': True}, csrf=False).status_code, 403)
+        self.assertEqual(self.post(write, {**body, 'manual': True}).status_code, 200)
+        self.assertEqual(self.app.extensions['native_gateway'].preview(), before)
+        roots = ServiceHub(hub.root.parent).listing()['project_groups']
+        self.assertEqual([p['id'] for p in roots], ['clients'])
+        self.assertEqual([(e['id'], e['directory']) for e in roots[0]['entries']],
+                         [('clients', str(client_checkout)), ('admin', str(admin_checkout)), ('clients-alt', str(client_checkout))])
 
     def test_auth_csrf_no_automatic_start_and_disabled_operations(self):
         self.assertEqual(self.client.get('/api/service-hub').status_code,401);self.login()
