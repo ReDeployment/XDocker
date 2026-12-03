@@ -71,6 +71,7 @@ case $action in
         else
             case $1 in
                 --action=status|--action=plan|-action=status|-action=plan) ;;
+                --action=apply|-action=apply) die 'Use apps.sh upgrade INSTANCE apply for an installed upgrade.' ;;
                 --action|-action)
                     case ${2:-} in status|plan) ;; *) die 'Use apps.sh upgrade INSTANCE apply for an installed upgrade.' ;; esac ;;
                 *) die 'Expected --action=status or --action=plan as the first migration argument.' ;;

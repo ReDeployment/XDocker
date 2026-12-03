@@ -394,9 +394,9 @@ def verify_backup(state, progress, source, paths):
     expected = set(receipt["sha256"])
     require({key + ".tar" for key in paths} | {"source-images.tar"} <= expected, "Incomplete backup")
     for name, digest in receipt["sha256"].items():
-        require(
-            Path(name).name == name and sha256(canonical(base / name)) == digest, "Backup checksum mismatch"
-        )
+        relative = Path(name)
+        require(not relative.is_absolute() and ".." not in relative.parts, "Invalid path in backup manifest")
+        require(sha256(canonical(base / relative)) == digest, "Backup checksum mismatch: " + name)
     return base
 
 

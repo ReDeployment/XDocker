@@ -44,7 +44,8 @@ class InstalledUpgradeTests(unittest.TestCase):
             backup.mkdir()
             paths = {"config": state}
             files = {}
-            for name in ("config.tar", "source-images.tar"):
+            (backup / "deployment").mkdir()
+            for name in ("config.tar", "source-images.tar", "deployment/.env"):
                 (backup / name).write_bytes(b"original")
                 files[name] = upgrade.sha256(backup / name)
             manifest = backup / "backup.json"
@@ -52,6 +53,6 @@ class InstalledUpgradeTests(unittest.TestCase):
             upgrade.atomic_write(manifest, {"sha256": files, "source": source, "paths": {"config": str(state)}})
             progress = {"backup_sha256": upgrade.sha256(manifest)}
             self.assertEqual(upgrade.verify_backup(state, progress, source, paths), backup)
-            (backup / "config.tar").write_bytes(b"changed")
+            (backup / "deployment/.env").write_bytes(b"changed")
             with self.assertRaises(upgrade.Blocked):
                 upgrade.verify_backup(state, progress, source, paths)
