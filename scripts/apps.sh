@@ -5,9 +5,13 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 die() { echo "$*" >&2; exit 1; }
 action=${1:-help}
-[ "$action" != help ] || { echo 'Usage: sh scripts/apps.sh init|start|status|logs|setup-values|migrate|stop|compose <instance> [args]'; exit 0; }
+[ "$action" != help ] || { echo 'Usage: sh scripts/apps.sh init|start|status|logs|setup-values|migrate|upgrade|stop|compose <instance> [args]'; exit 0; }
 instance=${2:-}
 case $instance in ''|*[!a-z0-9-]*) die 'Invalid instance key.' ;; esac
+if [ "$action" = upgrade ]; then
+    shift 2
+    exec python3 "$root/scripts/powerx-installed-upgrade.py" --instance "$instance" "$@"
+fi
 directory="$root/instances/$instance"
 if [ "$action" = init ]; then
     mkdir -p "$directory" "$root/data/instances/$instance"
@@ -60,7 +64,24 @@ case $action in
         ;;
     credentials) compose run --rm --no-deps init credentials ;;
     setup-values) compose run --rm --no-deps init setup-values ;;
-    migrate) compose run --rm --no-deps init migrate ;;
+    migrate)
+        shift 2
+        if [ "$#" -eq 0 ]; then
+            compose run --rm --no-deps init migrate
+        else
+            case $1 in
+                --action=status|--action=plan|-action=status|-action=plan) ;;
+                --action|-action)
+                    case ${2:-} in status|plan) ;; *) die 'Use apps.sh upgrade INSTANCE apply for an installed upgrade.' ;; esac ;;
+                *) die 'Expected --action=status or --action=plan as the first migration argument.' ;;
+            esac
+            # Invoke Core directly so the image entrypoint cannot drop the action flags.
+            for arg in "$@"; do
+                case $arg in apply|--action=apply|-action=apply) die 'Use apps.sh upgrade INSTANCE apply for an installed upgrade.' ;; esac
+            done
+            compose run --rm --no-deps --pull never --entrypoint /app/database init migrate --config=/etc/powerx/config.yaml "$@"
+        fi
+        ;;
     status) compose ps ;;
     logs) compose logs --tail 100 backend web-admin ;;
     stop) compose stop backend web-admin postgres redis ;;
