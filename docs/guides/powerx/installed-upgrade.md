@@ -27,7 +27,7 @@ upgrade apply --confirm "$INSTANCE" \
 ```
 
 - `freeze` 停网关、前端和后端，核对数据网络仅剩 PostgreSQL 和 Redis。调用前在原入口进入维护。
-- `backup` 干净停止两个数据容器，冷备 PostgreSQL、Redis 持久化文件、配置和密钥、运行目录、快照、后端归档及原镜像对。备份也保存当前部署文件和可见 Marketplace CA。校验清单在 `backup/backup.json`。
+- `backup` 要求两个数据容器正常退出后冷备 PostgreSQL、Redis 持久化文件、配置和密钥、运行目录、快照、后端归档及原镜像对。备份也保存当前部署文件和可见 Marketplace CA。校验清单在 `backup/backup.json`。
 - `plan` 校验备份，启动两个数据容器，以固定目标镜像计算计划。取本次 `plan.json` 的 `result.plan_hash` 作为 `FINAL_PLAN_HASH`。
 - `apply` 再核对一致备份、两套镜像、停写和实时计划，使用同一个计划哈希迁移。结果在 `apply.json`。异常或不明确的结果会保留维护状态，并禁止重复执行。只有核对迁移成功后才可安排成对启动目标镜像。
 

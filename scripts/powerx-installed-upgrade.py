@@ -331,12 +331,21 @@ def capture_overlay(container, stage):
             archive_path.unlink()
 
 
-def make_backup(state, roles, paths, source, network):
+def stop_stores(roles, network):
     for role in STORES:
         if roles[role]["State"]["Running"]:
             docker("stop", "--time", "60", roles[role]["Id"], timeout=75)
     stopped = inspect_roles(roles)
     offline(stopped, network, stores_stopped=True)
+    require(
+        all(not stopped[r]["State"]["Running"] and stopped[r]["State"]["ExitCode"] == 0 for r in STORES),
+        "PostgreSQL and Redis must exit cleanly",
+    )
+    return stopped
+
+
+def make_backup(state, roles, paths, source, network):
+    stopped = stop_stores(roles, network)
     baseline = {role: c["State"]["StartedAt"] for role, c in stopped.items()}
     stage = Path(tempfile.mkdtemp(prefix=".backup-", dir=state))
     for key, path in paths.items():
@@ -479,10 +488,7 @@ def perform(args, state):
             phase in ("planned", "apply-started", "applied", "recovery-required"), "No migration to restore"
         )
         backup = verify_backup(state, progress, source, paths)
-        for role in STORES:
-            if roles[role]["State"]["Running"]:
-                docker("stop", "--time", "60", roles[role]["Id"], timeout=75)
-        offline(inspect_roles(roles), network, stores_stopped=True)
+        stop_stores(roles, network)
         atomic_write(ledger, {**progress, "phase": "recovery-required"})
         progress.update(phase="restored", displaced=restore_backup(backup, paths, roles, state))
         atomic_write(ledger, progress)
