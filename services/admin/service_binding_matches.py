@@ -1,18 +1,8 @@
-"""Read-only systemd discovery for registered projects and authorized binding previews."""
+"""Match registered projects to observed systemd services and authorize confirmed read access."""
 from ipaddress import ip_address
 import json
-import os
-from pathlib import PurePosixPath
 
-from native_services import UNIT, ServiceError, run_fixed
-
-
-def read_host(command, **bounds):
-    # A system service can run as the unit owner without inheriting their login session.
-    if command[:2] == ['systemctl', '--user'] and not (
-            os.environ.get('XDG_RUNTIME_DIR') or os.environ.get('DBUS_SESSION_BUS_ADDRESS')):
-        command = ['env', f'XDG_RUNTIME_DIR=/run/user/{os.geteuid()}', *command]
-    return run_fixed(command, **bounds)
+from native_services import UNIT, ServiceError, fingerprint, host_directory, read_host, require, validate_policy
 
 
 def observation(runner, command, issues=None, source=None):
@@ -102,24 +92,39 @@ def owns_listener(endpoint, group, sockets, addresses):
     return bool(owners) and all(belongs(owner) for owner in owners)
 
 
-def match_grant(alias, grant, fields, projects, endpoints, sockets, addresses):
-    working = fields.get('WorkingDirectory', '')
-    directory = PurePosixPath(working) if working.startswith('/') and not (
-        fields.get('RootImage') or fields.get('RootDirectory', '') not in ('', '/')) else None
+def registered_directories(projects):
+    directories = {}
+    for project in projects:
+        entries = project.get('entries') or [project]
+        paths = {entry.get('directory') for entry in entries}
+        paths.add(project.get('directory'))
+        directories[project['id']] = {root for path in paths if (root := host_directory(path)) is not None}
+    return directories
+
+
+def match_grant(alias, grant, fields, projects, endpoints, sockets, addresses, directories):
+    directory = None
+    if not fields.get('RootImage') and fields.get('RootDirectory', '') in ('', '/'):
+        directory = host_directory(fields.get('WorkingDirectory'))
     evidence = {}
     by_dir, by_port, by_name = set(), set(), set()
     for project in projects:
         key = project['id']
         reasons = {}
-        root = project.get('directory')
-        if root and PurePosixPath(root) != PurePosixPath('/') and directory and '..' not in directory.parts and directory.is_relative_to(root):
+        if directory is not None and any(directory.is_relative_to(root) for root in directories[key]):
             by_dir.add(key)
-            reasons['directory'] = working
-        endpoint = endpoints.get(project['endpoint'])
-        if endpoint and owns_listener(endpoint, fields.get('ControlGroup'), sockets, addresses):
-            by_port.add(key)
-            reasons['listener'] = {'host': endpoint['host'], 'port': endpoint['port']}
-        if any(name == key or name.startswith((key + '-', key + '.')) for name in (alias, grant['unit'])):
+            reasons['directory'] = str(directory)
+        entries = project.get('entries') or [project]
+        for entry in entries:
+            endpoint = endpoints.get(entry['endpoint'])
+            if endpoint and owns_listener(endpoint, fields.get('ControlGroup'), sockets, addresses):
+                by_port.add(key)
+                reasons['listener'] = {'host': endpoint['host'], 'port': endpoint['port']}
+                if len(entries) > 1:
+                    reasons['entry_domain'] = entry['domain']
+                break
+        if any(name == entry['id'] or name.startswith((entry['id'] + '-', entry['id'] + '.'))
+               for entry in entries for name in (alias, grant['unit'])):
             by_name.add(key)
             reasons['name'] = True
         if reasons:
@@ -134,23 +139,25 @@ def match_grant(alias, grant, fields, projects, endpoints, sockets, addresses):
 
 
 def binding_preview(listing, runner=read_host):
-    owned = {alias for project in listing['projects'] for alias in project['bound_services']}
+    catalog = listing.get('project_groups', listing['projects'])
+    owned = {alias for project in catalog for alias in project['bound_services']}
     grants = {alias: grant for alias, grant in listing['services'].items() if alias not in owned}
-    projects = [project for project in listing['projects'] if project['endpoint_available']]
+    projects = [project for project in catalog if project['endpoint_available']]
     rows = []
     if grants and projects:
         properties = unit_properties(grants, runner) if runner else {}
         sockets = listeners(runner) if properties else {}
         addresses = local_addresses(runner) if sockets else set()
+        directories = registered_directories(projects)
         for alias, grant in grants.items():
             fields = properties.get((grant['scope'], grant['unit']), {})
-            rows.append(match_grant(alias, grant, fields, projects, listing['endpoints'], sockets, addresses))
+            rows.append(match_grant(alias, grant, fields, projects, listing['endpoints'], sockets, addresses, directories))
     return {'rows': rows, 'policy_sha256': listing['policy_sha256'],
             'projects': [{key: project[key] for key in ('id', 'revision', 'name', 'domain')} for project in projects]}
 
 def project_services(listing, runner=read_host):
     """Return only project-related candidates. Discovery never issues a grant or a binding."""
-    projects = listing['projects']
+    projects = listing.get('project_groups', listing['projects'])
     candidates = {project['id']: [] for project in projects}
     issues = set()
     if not runner or not projects:
@@ -163,15 +170,64 @@ def project_services(listing, runner=read_host):
     owned = {alias for project in projects for alias in project['bound_services']}
     sockets = listeners(runner, issues)
     addresses = local_addresses(runner, issues) if sockets else set()
+    directories = registered_directories(projects)
     for scope, unit in sorted(units.keys() | grants.keys()):
         alias = grants.get((scope, unit))
         if alias in owned:
             continue
         result = match_grant(alias or unit, {'scope': scope, 'unit': unit}, units.get((scope, unit), {}),
-                             projects, listing['endpoints'], sockets, addresses)
+                             projects, listing['endpoints'], sockets, addresses, directories)
         for key, reasons in result['evidence'].items():
             if result['suggested'] and key != result['suggested']:
                 continue
-            candidates[key].append({'scope': scope, 'unit': unit, 'alias': alias,
-                                    'suggested': key == result['suggested'], 'reasons': reasons})
+            suggested = key == result['suggested']
+            eligible = (not issues and not alias and (scope, unit) != ('system', 'docker.service')
+                        and not unit.startswith(('xdocker-admin', 'xdocker-native', 'xdocker-host-monitor')))
+            inside_project = scope == 'user' and 'directory' in reasons
+            # Manual review relies on a directory match for the current user's services.
+            # A port can describe a reverse proxy or other shared infrastructure.
+            can_review = eligible and result['suggested'] is None and inside_project
+            can_grant = eligible and suggested and ('listener' in reasons or inside_project)
+            candidates[key].append({'scope': scope, 'unit': unit, 'alias': alias, 'suggested': suggested,
+                                    'can_grant_read': bool(can_grant), 'can_review_read': bool(can_review),
+                                    'reasons': reasons})
     return {'candidates': candidates, 'unavailable': sorted(issues)}
+
+
+def grant_project_reads(hub, body, runner, *, bind_selected=False):
+    require(isinstance(body, dict) and set(body) == {'grants', 'policy_sha256'}, 'XD_SERVICE_GRANT_INVALID')
+    entries = body['grants']
+    require(isinstance(entries, list) and 1 <= len(entries) <= 100, 'XD_SERVICE_GRANT_INVALID')
+    require(not bind_selected or len(entries) == 1, 'XD_SERVICE_GRANT_INVALID')
+    for entry in entries:
+        require(isinstance(entry, dict) and set(entry) == {'project', 'revision', 'scope', 'unit'}
+                and all(isinstance(entry[key], str) for key in ('project', 'scope', 'unit')), 'XD_SERVICE_GRANT_INVALID')
+    with hub.locked():
+        listing = hub.listing()
+        require(body['policy_sha256'] == listing['policy_sha256'], 'XD_SERVICE_CONFIGURATION_CHANGED')
+        projects = {p['id']: p for p in listing['project_groups']}
+        for entry in entries:
+            project = projects.get(entry['project'])
+            require(project and project['endpoint_available'], 'XD_SERVICE_BINDING_UNAVAILABLE')
+            require(type(entry['revision']) is int and project['revision'] == entry['revision'], 'XD_SERVICE_REVISION_CONFLICT')
+
+        candidates = project_services(listing, runner)['candidates']
+        capability = 'can_review_read' if bind_selected else 'can_grant_read'
+        eligible = {(pid, c['scope'], c['unit']) for pid, rows in candidates.items() for c in rows if c[capability]}
+        policy = hub.policy()
+        reserved = set(policy['services']) | {a for p in projects.values() for a in p['bound_services']}
+        additions = {}
+        results = []
+        for entry in entries:
+            pid, scope, unit = entry['project'], entry['scope'], entry['unit']
+            require((pid, scope, unit) in eligible, 'XD_SERVICE_READ_MATCH_REQUIRED')
+            alias = 'read-' + fingerprint([scope, unit])[:24]
+            require(alias not in additions, 'XD_SERVICE_GRANT_INVALID')
+            require(alias not in reserved, 'XD_SERVICE_BINDING_UNAVAILABLE')
+            grant = {'scope': scope, 'unit': unit, 'actions': ['status', 'logs']}
+            additions[alias] = {**grant, 'definition_sha256': None}
+            results.append({'project': pid, 'alias': alias, **grant})
+        validate_policy({**policy, 'services': {**policy['services'], **additions}})
+        bindings = [(r['alias'], r['project']) for r in results] if bind_selected else []
+        hub.store.add_read_grants(additions, policy['revision'], bindings=bindings)
+        return results

@@ -63,8 +63,8 @@ async function main(){
  await pane('services');await shot('mobile-services');
  await evaluate(`serviceHubUI.error='fixture-visible-error';serviceHubUI.data.operations[0].state='unconfirmed';renderServiceHubPage()`);
  for(const name of ['projects','services','records']){await pane(name);assert(await evaluate(`document.querySelector('.hub-workspace').textContent.includes('fixture-visible-error')&&document.querySelector('.hub-workspace').textContent.includes('结果未确认')`));}
- await sitesPage();await click('[data-hub-edit="new"]');await form({id:'padelu',name:'PadelU',endpoint:'padelu',domain:'padelu-admin.home.test',service:'',monitor:'',enabled:true});await until(`!document.querySelector('#hub-dialog').open&&serviceHubUI.data.projects.length===2`);
- await click('[data-hub-health="padelu"]');await until(`document.querySelector('.sites-workspace [role=alert]')?.textContent.includes('HTTP 403')`);
+ await hubPage('projects');await click('[data-hub-edit="new"]');await form({id:'padelu',name:'PadelU',directory:info.padelu_directory,endpoint:'padelu',domain:'padelu-admin.home.test',service:'',monitor:'',enabled:true});await until(`!document.querySelector('#hub-dialog').open&&serviceHubUI.data.projects.length===2`);
+ await sitesPage(); await click('[data-hub-health="padelu"]');await until(`document.querySelector('.sites-workspace [role=alert]')?.textContent.includes('HTTP 403')`);
  for(const view of ['overview','gateway']){
   await sitesPage(view);assert(await evaluate(`document.querySelector('.sites-workspace').textContent.includes('HTTP 403')`));
   assert(await evaluate(`document.documentElement.scrollWidth<=innerWidth+2`));assert.equal(await evaluate(`document.querySelectorAll('.sites-workspace [role=tabpanel]').length`),1);
@@ -121,9 +121,27 @@ async function main(){
   })()`));
   const showFilter=value=>evaluate(`(()=>{const f=document.querySelector('[data-project-service-filter]');f.value=${JSON.stringify(value)};f.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   await showFilter('discovered');
-  assert(await evaluate("document.querySelectorAll('[data-service-project]').length===1&&!document.querySelector('[data-service-project=padelu] button')"));
-  await click('[data-service-project=padelu] summary');
-  assert(await evaluate("document.querySelector('[data-service-project=padelu] details').open"));
+  assert.equal(await evaluate("document.querySelectorAll('[data-service-project]').length"),1);
+  assert.equal(await evaluate("document.querySelector('[data-hub-grant=padelu]').textContent"),'授权');
+  assert(!await evaluate("!!document.querySelector('[data-service-project=padelu] [data-hub-logs]')"));
+  await click('[data-hub-batch-grant]');
+  assert(await evaluate("document.querySelector('#hub-bulk-grant-form [type=submit]').disabled"));
+  await click('[data-grant-group]');
+  assert.equal(await evaluate("document.querySelector('#hub-bulk-grant-form [type=submit]').textContent"),'确认授权 3 项');
+  await click('#hub-bulk-grant-form [name=grant]');
+  assert(await evaluate("document.querySelector('[data-grant-group]').indeterminate&&document.querySelector('[data-grant-all]').indeterminate"));
+  assert(await evaluate("document.querySelector('#hub-bulk-grant-form [type=submit]').getBoundingClientRect().bottom<=innerHeight && document.documentElement.scrollWidth<=innerWidth+2"));
+  await shot(width===390?'mobile-batch-grants':'desktop-batch-grants');
+  await click('#hub-bulk-grant-form [data-hub-close]');
+  assert.equal(await evaluate("document.querySelector('[data-hub-batch-grant]').textContent"),'批量授权（3）');
+  await click('[data-hub-grant="padelu"][data-hub-unit="padelu-web.service"]');
+  assert(await evaluate(`(()=>{const form=document.querySelector('#hub-read-grant-form');const box=form.querySelector('[type=submit]').getBoundingClientRect();
+    return form.querySelector('[type=submit]').textContent==='确认授权'&&form.textContent.includes('最近 100 行日志')&&
+           form.textContent.includes('PadelU')&&form.textContent.includes('padelu-web.service')&&form.textContent.includes('127.0.0.1:15173')&&
+           box.right<=innerWidth&&box.bottom<=innerHeight;})()`));
+  await shot(width===390?'mobile-read-grant':'desktop-read-grant');
+  await click('#hub-read-grant-form [data-hub-close]');
+  assert(await evaluate("!!document.querySelector('[data-hub-grant=padelu]')"));
   await pane('records');await pane('services');
   assert.equal(await evaluate("document.querySelector('[data-project-service-filter]').value"),'discovered');
   await showFilter('review');
@@ -183,13 +201,13 @@ async function main(){
    assert(await evaluate("document.querySelector('#hub-batch-form [type=submit]').disabled"));
    await click(ready+' input');
    await click(pending+' [data-bind-edit]');
-   assert.equal(await evaluate("document.querySelectorAll('[data-bind-pick]').length"),1);
-   await evaluate("(()=>{const field=document.querySelector('[data-bind-search]');field.value='padelu';field.dispatchEvent(new Event('input',{bubbles:true}));})()");
-   assert.equal(await evaluate("document.querySelector('[data-bind-pick]').dataset.bindPick"),'padelu');
+   assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-bind-pick]')].map(b=>b.dataset.bindPick)"),['browser-project','padelu']);
+   assert(!await evaluate("document.querySelector('[data-bind-search]')!==null"));
    await click('[data-bind-pick="padelu"]');
    assert.equal(await evaluate("document.querySelector('#hub-batch-form [type=submit]').textContent"),'确认绑定 2 项');
    // Re-open only the manually chosen row. Keep the other selection, and restore its suggested candidate.
    await click(pending+' [data-bind-edit]');
+   assert(await evaluate("document.querySelector('[data-bind-pick=padelu]').matches(':first-child[aria-current=true]')"));
    await click('[data-bind-pick="browser-project"]');
    assert(await evaluate("document.documentElement.scrollWidth<=innerWidth+2"));
    assert(await evaluate("document.querySelector('#hub-batch-form [type=submit]').getBoundingClientRect().bottom<=innerHeight"));
@@ -202,6 +220,180 @@ async function main(){
  await until("document.querySelector('#detail-dialog').open&&document.querySelector('#detail-title').textContent==='browser-project-backend.service'");
  await click('#close-detail');
  assert(await evaluate("!document.querySelector('[data-hub-action][data-hub-alias=browser-project-backend]')&&document.querySelector('[data-hub-batch]').disabled"));
+ await click('[data-hub-grant="padelu"][data-hub-unit="padelu-web.service"]');
+ await click('#hub-read-grant-form [type=submit]');
+ await until("!serviceHubUI.busy&&document.querySelector('[data-project-service-filter]')?.value==='pending'&&document.querySelector('[data-service-project=padelu] [data-hub-bind-alias]')");
+ assert(await evaluate("!serviceHubUI.data.projects.find(p=>p.id==='padelu').bound_services.length"));
+ await click('[data-service-project=padelu] [data-hub-bind-alias]');
+ await until("document.querySelector('#hub-batch-form [type=submit]:enabled')");
+ await click('#hub-batch-form [type=submit]');
+ await until("!serviceHubUI.busy&&document.querySelector('[data-hub-status=padelu]')&&document.querySelector('[data-project-service-filter]').value==='bound'");
+ assert(!await evaluate("!!document.querySelector('[data-hub-action=padelu]')"));
+ assert.equal(await evaluate("document.querySelector('[data-hub-status=padelu]').textContent"),'查看状态');
+ assert.equal(await evaluate("document.querySelector('[data-hub-logs=padelu]').textContent"),'查看日志');
+ await click('[data-hub-status=padelu]');
+ await until("document.querySelector('#detail-dialog').open&&document.querySelector('#detail-title').textContent==='padelu-web.service'");
+ await click('#close-detail');
+ await click('[data-hub-logs=padelu]');
+ await until("document.querySelector('#detail-dialog').open&&document.querySelector('#detail-content pre')?.textContent.includes('[REDACTED]')");
+ await click('#close-detail');
+ await evaluate("serviceHubUI.serviceFilter='all';renderServiceHubPage()");
+ await click('[data-hub-batch-grant]');
+ await click('[data-grant-all]');
+ assert.equal(await evaluate("document.querySelector('#hub-bulk-grant-form [type=submit]').textContent"),'确认授权 2 项');
+ await click('#hub-bulk-grant-form [type=submit]');
+ await until("!serviceHubUI.busy&&!document.querySelector('#hub-dialog').open&&document.querySelector('[data-project-service-filter]').value==='pending'");
+ assert(await evaluate("document.querySelector('[data-hub-batch-grant]').disabled&&document.querySelector('[data-hub-batch]').textContent==='批量绑定（2）'"));
+ assert.equal(await evaluate("serviceHubUI.data.projects.find(p=>p.id==='padelu').bound_services.length"),1);
+ await evaluate(`(async()=>{
+   for(let i=0;i<6;i++){
+     const id='extra-'+i;
+     await api('service-hub/projects',{id,name:'Extra '+i,endpoint:'example',domain:id+'.home.test',
+       directory:null,service:null,tls:null,monitor:null,delivery:'external',enabled:false,revision:1});
+   }
+   await loadServiceHub();
+ })()`);
+ for(const width of [1440,390]){
+  await rpc('Emulation.setDeviceMetricsOverride',{width,height:width===390?844:1000,deviceScaleFactor:1,mobile:width===390});
+  await click('[data-hub-batch]');
+  await until("document.querySelectorAll('#hub-batch-form [data-bind-row]').length===2");
+  assert.equal(await evaluate("document.querySelector('#hub-batch-form [type=submit]').textContent"),'确认绑定 2 项');
+  assert(await evaluate(`[...document.querySelectorAll('#hub-batch-form [data-bind-row]')].every(row=>
+    row.querySelector('input:checked')&&row.textContent.includes('PadelU')&&row.textContent.includes(${JSON.stringify(info.padelu_directory+'/jobs')}))`));
+  assert(await evaluate("document.querySelector('#hub-batch-form [type=submit]').getBoundingClientRect().bottom<=innerHeight"));
+  const lastRow='.hub-binding-row:last-child';
+  await click(lastRow+' [data-bind-edit]');
+  assert(await evaluate(`(()=>{
+    const picker=document.querySelector('[data-bind-picker]'),first=picker.querySelector('[data-bind-pick]');
+    const choice=first.getBoundingClientRect(),body=picker.closest('.hub-form-body').getBoundingClientRect();
+    return picker.querySelectorAll('[data-bind-pick]').length===8
+      &&first.dataset.bindPick==='padelu'&&first.getAttribute('aria-current')==='true'&&first.textContent.includes('推荐')
+      &&document.activeElement===first&&choice.top>=body.top-1&&choice.bottom<=body.bottom+1;
+  })()`),'Project choices must be visible when expanded at '+width);
+  await shot(width===390?'mobile-project-picker':'desktop-project-picker');
+  await evaluate(`(()=>{
+    const search=document.querySelector('[data-bind-search]');
+    search.value='extra-5.home.test';
+    search.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-bind-pick]')].map(b=>b.dataset.bindPick)"),['extra-5']);
+  await click('[data-bind-pick="extra-5"]');
+  assert(await evaluate(`document.querySelector(${JSON.stringify(lastRow)}).textContent.includes('归属项目　Extra 5')`));
+  assert.equal(await evaluate("document.querySelector('#hub-batch-form [type=submit]').textContent"),'确认绑定 2 项');
+  await click('#hub-batch-form [data-hub-close]');
+ }
+ await evaluate("serviceHubUI.serviceFilter='all';renderServiceHubPage()");
+ await evaluate(`(async()=>{
+   for(const [id,endpoint] of [['review-web','padelu'],['review-api','example']]){
+     await api('service-hub/projects',{id,name:id,endpoint,domain:id+'.home.test',directory:${JSON.stringify(info.review_directory)},
+       service:null,tls:null,monitor:null,delivery:'external',enabled:false,revision:1});
+   }
+   serviceHubUI.serviceFilter='review';
+   await loadServiceHub();
+ })()`);
+ for(const width of [1440,390]){
+  await rpc('Emulation.setDeviceMetricsOverride',{width,height:width===390?844:1000,deviceScaleFactor:1,mobile:width===390});
+  await click('[data-service-project="review-web"] [data-hub-review-grant="review-worker.service"]');
+  assert(await evaluate(`(()=>{
+   const form=document.querySelector('#hub-review-grant-form'),confirm=form.querySelector('[type=submit]');
+   return confirm.disabled&&form.querySelectorAll('[name=project]').length===2&&
+     !form.querySelector('[name=project]:checked')&&confirm.getBoundingClientRect().bottom<=innerHeight+1;
+  })()`));
+  await click('#hub-review-grant-form [value=review-api]');
+  assert(await evaluate("!document.querySelector('#hub-review-grant-form [type=submit]').disabled"));
+  await shot(width===390?'mobile-review-grant':'desktop-review-grant');
+  if(width===1440){
+   await click('#hub-review-grant-form [data-hub-close]');
+   assert(await evaluate("!!document.querySelector('[data-hub-review-grant=\\\"review-worker.service\\\"]')"));
+  }else{
+   await click('#hub-review-grant-form [type=submit]');
+   await until(`!serviceHubUI.busy&&!document.querySelector('#hub-dialog').open&&
+     serviceHubUI.data.projects.find(p=>p.id==='review-api').bound_services.some(a=>serviceHubUI.data.services[a].unit==='review-worker.service')`);
+  }
+ }
+ assert(await evaluate(`(()=>{
+   const alias=serviceHubUI.data.projects.find(p=>p.id==='review-api').bound_services[0];
+   return serviceHubUI.data.services[alias].actions.join(',')==='status,logs';
+ })()`));
+ await evaluate("serviceHubUI.serviceFilter='all';renderServiceHubPage()");
+ await hubPage('projects');
+ const waitForMergeCandidates=count=>until(`(async()=>{
+   await loadServiceHub();
+   return serviceHubUI.data.project_groups.find(p=>p.id==='review-web').merge_candidates.length===${count};
+ })()`);
+ await evaluate(`(async()=>{
+   await api('service-hub/projects',{id:'review-alt',name:'Review Alt',endpoint:'example',domain:'review-alt.home.test',directory:${JSON.stringify(info.review_directory)},
+     service:null,tls:null,monitor:null,delivery:'external',enabled:false,revision:1});
+ })()`);
+ await waitForMergeCandidates(2);
+ await click('[data-hub-merge-project="review-web"]');
+ assert(await evaluate(`(()=>{
+   const form=document.querySelector('#hub-merge-project-form');
+   return form.textContent.includes('选择要归并的旧登记')&&form.querySelectorAll('[name=source]').length===2&&
+     !form.querySelector('[name=source]:checked')&&form.querySelector('[type=submit]').disabled;
+ })()`),'Multiple merge candidates require choosing a source');
+ await click('#hub-merge-project-form [value=review-alt]');
+ await until("document.querySelector('[data-merge-preview]').textContent.includes('review-alt.home.test')");
+ await click('#hub-merge-project-form [value=review-api]');
+ await until("document.querySelector('[data-merge-preview]').textContent.includes('review-api.home.test')");
+ assert(!await evaluate("document.querySelector('[data-merge-preview]').textContent.includes('review-alt.home.test')"));
+ await click('#hub-merge-project-form [data-hub-close]');
+ await evaluate(`(async()=>{
+   await api('service-hub/projects/review-alt/remove',{revision:1,confirmation:'Review Alt'});
+ })()`);
+ await waitForMergeCandidates(1);
+ for(const width of [1440,390]){
+  await rpc('Emulation.setDeviceMetricsOverride',{width,height:width===390?844:1000,deviceScaleFactor:1,mobile:width===390});
+  await click('[data-hub-merge-project="review-web"]');
+  await until("document.querySelector('#hub-merge-project-form [type=submit]:enabled')");
+  assert(await evaluate(`(()=>{
+   const screen=document.querySelector('#hub-merge-project-form'),preview=screen.querySelector('[data-merge-preview]');
+   return !screen.querySelector('[name=source]')&&
+     screen.querySelector('[data-merge-summary]').textContent==='将 review-api 的网站入口归到 review-web。'&&
+     preview.textContent.includes('review-api.home.test')&&preview.textContent.includes('review-web.home.test')&&
+     preview.textContent.includes('review-worker.service')&&screen.querySelector('[type=submit]').getBoundingClientRect().bottom<=innerHeight+1;
+  })()`),'Single-candidate merge shows direction and both routes at '+width);
+  await shot(width===390?'mobile-project-merge':'desktop-project-merge');
+  if(width===1440){await click('#hub-merge-project-form [data-hub-close]');continue;}
+  await click('#hub-merge-project-form [type=submit]');
+  await until("serviceHubUI.data.entry_owners['review-api']==='review-web'&&!serviceHubUI.busy");
+ }
+ assert(await evaluate("!document.querySelector('[data-hub-edit=review-api]')"));
+ await click('[data-hub-site-project="review-web"]');
+ await until("document.querySelector('#sites-project')?.value==='review-web'");
+ assert.equal(await evaluate("document.querySelectorAll('[data-site-source=project]').length"),2);
+ assert(await evaluate("document.querySelector('[data-site-id=review-api]').textContent.includes('review-web')"));
+ await click('[data-hub-entry="new"]');
+ await form({project:'review-web',endpoint:'padelu',domain:'review-extra.home.test',enabled:false});
+ await until("document.querySelectorAll('[data-site-source=project]').length===3&&!serviceHubUI.busy");
+ await hubPage('services');
+ assert(await evaluate("!document.querySelector('[data-service-project=review-api]')&&document.querySelector('[data-service-project=review-web]').textContent.includes('review-worker.service')"));
+ const mergedAlias=await evaluate("serviceHubUI.data.project_groups.find(p=>p.id==='review-web').bound_services[0]");
+ await click('[data-hub-status="review-web"][data-hub-alias="'+mergedAlias+'"]');
+ await until("document.querySelector('#detail-dialog').open&&document.querySelector('#detail-title').textContent==='review-worker.service'");
+ await click('#close-detail');
+ await hubPage('projects');
+ await click('[data-hub-merge-project="review-web"][data-hub-merge-manual]');
+ assert(await evaluate("document.querySelector('#hub-merge-project-form h2').textContent==='手动归并'"));
+ assert(await evaluate("!document.querySelector('#hub-merge-project-form [name=source]:checked')"));
+ await evaluate(`(()=>{
+   const search=document.querySelector('[data-merge-search]');
+   search.value='PadelU';search.dispatchEvent(new Event('input',{bubbles:true}));
+ })()`);
+ assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-merge-option]:not([hidden]) input')].map(o=>o.value)"),['padelu']);
+ await click('#hub-merge-project-form [value=padelu]');
+ await until("document.querySelector('#hub-merge-project-form [type=submit]:enabled')");
+ assert(await evaluate(`(()=>{
+   const preview=document.querySelector('[data-merge-preview]');
+   return preview.querySelectorAll('article').length===4&&preview.textContent.includes(${JSON.stringify(info.padelu_directory)})&&
+     preview.textContent.includes(${JSON.stringify(info.review_directory)});
+ })()`),'Manual merge preview keeps directories for every route');
+ await shot('mobile-manual-project-merge');
+ await click('#hub-merge-project-form [type=submit]');
+ await until("!serviceHubUI.busy&&serviceHubUI.data.entry_owners.padelu==='review-web'");
+ await hubPage('services');
+ await until("document.querySelector('[data-service-project=review-web]').textContent.includes('tasks.service')");
+ assert(await evaluate("!document.querySelector('[data-service-project=padelu]')&&document.querySelector('[data-service-project=review-web]').textContent.includes('padelu-web.service')"));
  // Exercise restricted grants without entering any operation on the host.
  const permissions=await evaluate(`(()=>{
    const root=document.createElement('section');
@@ -218,6 +410,6 @@ async function main(){
    return {rows:bindings.length,readOnly,disabled,unavailable:root.textContent.includes('不可操作')&&!root.querySelector('button')};
  })()`);
  assert.deepEqual(permissions,{rows:1,readOnly:true,disabled:true,unavailable:true});
- assert.deepEqual(exceptions,[]);console.log(JSON.stringify({passed:true,desktop:'1440x1000',mobile:'390x844',hubPanes:3,sitePanes:2,unifiedSources:true,legacyGatewayRedirect:true,domain403Visible:true,gatewayRecoveryVisible:true,drafts:true,registerWithoutStart:true,health:true,gatewayPreviewAndApply:'isolated-adapter',serviceRestart:'one-fixed-grant',logRedaction:true,dockerRequired:false,consoleExceptions:0}));
+ assert.deepEqual(exceptions,[]);console.log(JSON.stringify({passed:true,desktop:'1440x1000',mobile:'390x844',hubPanes:3,sitePanes:2,unifiedSources:true,legacyGatewayRedirect:true,domain403Visible:true,gatewayRecoveryVisible:true,drafts:true,registerWithoutStart:true,health:true,gatewayPreviewAndApply:'isolated-adapter',serviceRestart:'one-fixed-grant',logRedaction:true,readGrantThenBind:true,batchReadGrants:true,reviewGrantAndBind:true,mergedProjectEntries:true,manualProjectMerge:true,dockerRequired:false,consoleExceptions:0}));
 }
 main().catch(async e=>{console.error(e.stack);if(ws&&session){try{console.error(JSON.stringify({exceptions,ui:await evaluate(`({login:document.querySelector('#login-error')?.textContent,content:document.querySelector('#content')?.innerText?.slice(0,1500),error:typeof serviceHubUI==='object'?serviceHubUI.error:'not loaded',formError:document.querySelector('#hub-form-error')?.textContent})`)}));await shot('failure');}catch{}}process.exitCode=1;}).finally(async()=>{if(ws)ws.close();await stop(chrome);await stop(fixture);if(fixture&&fixture.exitCode!==0){console.error('Fixture read-only assertion failed');process.exitCode=1;}if(tmp)fs.rmSync(tmp,{recursive:true,force:true});});

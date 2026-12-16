@@ -1,30 +1,38 @@
 from ipaddress import ip_address
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'services/admin'))
-from service_binding_matches import binding_preview, match_grant, owns_listener, project_services, read_host
+from service_binding_matches import binding_preview, match_grant, owns_listener, project_services, read_host, registered_directories
 
 
 class BindingMatchTests(unittest.TestCase):
     def setUp(self):
-        self.projects = [{'id': key, 'endpoint': key, 'directory': '/apps/shared',
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        (self.root / 'shared' / 'backend').mkdir(parents=True)
+        (self.root / 'shared-old').mkdir()
+        (self.root / 'shared-copy').mkdir()
+        self.projects = [{'id': key, 'endpoint': key, 'directory': str(self.root / 'shared'),
                           'name': key, 'revision': 1, 'domain': key + '.example.test',
                           'bound_services': [], 'endpoint_available': True} for key in ('web', 'api')]
         self.endpoints = {key: {'host': '127.0.0.1', 'port': port} for key, port in [('web', 3000), ('api', 8080)]}
         self.grant = {'scope': 'user', 'unit': 'demo.service', 'actions': ['status']}
-        self.fields = {'WorkingDirectory': '/apps/shared/backend', 'ControlGroup': '/units/demo.service'}
+        self.fields = {'WorkingDirectory': str(self.root / 'shared' / 'backend'), 'ControlGroup': '/units/demo.service'}
         self.sockets = {(4, 8080): [(ip_address('127.0.0.1'), '/units/demo.service/worker')]}
 
     def match(self, alias='demo'):
-        return match_grant(alias, self.grant, self.fields, self.projects, self.endpoints, self.sockets, set())
+        return match_grant(alias, self.grant, self.fields, self.projects, self.endpoints, self.sockets, set(),
+                           registered_directories(self.projects))
 
     def test_system_service_can_observe_its_own_login_manager(self):
         command = ['systemctl', '--user', 'show', '--', 'example.service']
         with patch.dict('os.environ', {}, clear=True), patch('os.geteuid', return_value=1234), \
-                patch('service_binding_matches.run_fixed') as run:
+                patch('native_services.run_fixed') as run:
             read_host(command, timeout=2)
             run.assert_called_once_with(['env', 'XDG_RUNTIME_DIR=/run/user/1234', *command], timeout=2)
             with patch.dict('os.environ', {'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/test/bus'}):
@@ -43,19 +51,65 @@ class BindingMatchTests(unittest.TestCase):
 
     def test_conflicting_hints_need_a_choice(self):
         self.assertIsNone(self.match('web-worker')['suggested'])
-        self.projects[1]['directory'] = '/apps/other'
+        self.projects[1]['directory'] = str(self.root / 'shared-copy')
         self.assertIsNone(self.match()['suggested'])
 
     def test_directory_boundary_and_name_only(self):
         self.sockets.clear()
-        self.projects[0]['directory'] = '/apps/shared-old'
+        self.projects[0]['directory'] = str(self.root / 'shared-old')
         self.assertEqual(self.match()['suggested'], 'api')
-        self.fields['WorkingDirectory'] = '/apps/shared-copy'
+        self.fields['WorkingDirectory'] = str(self.root / 'shared-copy')
         row = self.match('api-worker')
         self.assertIsNone(row['suggested'])
         self.assertEqual(row['evidence'], {'api': {'name': True}})
-        self.fields.update(WorkingDirectory='/apps/shared', RootDirectory='/chroot')
+        self.fields.update(WorkingDirectory=str(self.root / 'shared'), RootDirectory='/chroot')
         self.assertFalse(self.match()['evidence'])
+
+    def test_worktree_path_alias_and_port_can_identify_a_deployment(self):
+        link = self.root / 'workspace'
+        link.symlink_to(self.root / 'shared', target_is_directory=True)
+        worktree = self.root / 'shared' / 'backend'
+        self.projects[0]['directory'] = str(self.root / 'shared-old')
+        self.fields['WorkingDirectory'] = str(link / 'backend')
+        self.sockets.clear()
+        row = self.match()
+        self.assertEqual(row['suggested'], 'api')
+        self.assertEqual(row['evidence']['api']['directory'], str(worktree))
+
+        # A second registration of the same directory is ambiguous until a port distinguishes it.
+        self.projects[0]['directory'] = str(link)
+        self.assertIsNone(self.match()['suggested'])
+        self.sockets[(4, 8080)] = [(ip_address('127.0.0.1'), self.fields['ControlGroup'])]
+        self.assertEqual(self.match()['suggested'], 'api')
+
+    def test_missing_or_outside_directory_does_not_count_as_project_evidence(self):
+        shared = self.root / 'shared'
+        outside = shared / 'outside'
+        outside.symlink_to(self.root / 'shared-copy', target_is_directory=True)
+        broken = shared / 'broken'
+        broken.symlink_to(self.root / 'absent', target_is_directory=True)
+        loop = shared / 'loop'
+        loop.symlink_to(loop, target_is_directory=True)
+        self.sockets.clear()
+        for path in (outside, broken, loop, shared / 'missing'):
+            with self.subTest(path=path):
+                self.fields['WorkingDirectory'] = str(path)
+                self.assertEqual(self.match()['evidence'], {})
+
+    def test_project_group_matches_an_api_listener_without_a_second_project_choice(self):
+        web, api = self.projects
+        api['directory'] = str(self.root / 'shared-old')
+        web['entries'] = [{k: p[k] for k in ('id', 'endpoint', 'domain', 'directory')} for p in self.projects]
+        self.projects = [web]
+        row = self.match('web-backend')
+        self.assertEqual(row['suggested'], 'web')
+        self.assertEqual(row['evidence']['web']['entry_domain'], api['domain'])
+        self.assertEqual(row['evidence']['web']['listener'], self.endpoints['api'])
+        self.fields['WorkingDirectory'] = api['directory']
+        self.sockets.clear()
+        row = self.match('api-worker')
+        self.assertEqual(row['suggested'], 'web')
+        self.assertEqual(row['evidence']['web'], {'directory': api['directory'], 'name': True})
 
     def test_local_wildcard_scope_and_shared_port(self):
         wildcard = ip_address('0.0.0.0')
@@ -126,6 +180,15 @@ class BindingMatchTests(unittest.TestCase):
         self.assertEqual(candidates['api-worker.service']['alias'], 'api-worker')
         self.assertFalse(candidates['api-worker.service']['suggested'])
         self.assertNotIn('private.service', str(result))
+        self.assertTrue(candidates['unknown.service']['can_grant_read'])
+        self.assertFalse(candidates['api-worker.service']['can_grant_read'])
+        def system_only(command, **kwargs):
+            if '--user' in command:
+                return {'stdout': '', 'code': 0, 'truncated': False}
+            return runner([*command[:1], '--user', *command[1:]] if command[0] == 'systemctl' else command, **kwargs)
+        system = project_services(listing, system_only)
+        match = next(c for c in system['candidates']['api'] if c['unit'] == 'unknown.service')
+        self.assertEqual((match['scope'], match['can_grant_read']), ('system', True))
 
     def test_incomplete_host_observations_and_non_native_are_not_reported_as_no_match(self):
         listing = {'projects': self.projects, 'services': {}, 'endpoints': {}}

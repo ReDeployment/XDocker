@@ -173,21 +173,46 @@ class RegistryStore:
         db.executemany('INSERT INTO certificates VALUES(?,?,?,?)',[(k,v['certificate'],v['key'],encoded(v['domains'])) for k,v in value['certificates'].items()])
         g=value['gateway'];db.execute('INSERT INTO gateway_settings VALUES(1,?,?,?,?,?,?)',(value['revision'],int(g['enabled']),g['listen'],g['http_port'],g['https_port'],g['binary']))
 
-    def read_policy(self):
+    def read_policies(self):
         with self.connection() as db:
             row=db.execute('SELECT * FROM gateway_settings WHERE singleton=1').fetchone()
             require(row is not None,'XD_REGISTRY_POLICY_MISSING')
             endpoints={r['alias']:{k:r[k] for k in ('scheme','host','port','health_path','expected_status')} for r in db.execute('SELECT * FROM endpoints ORDER BY alias')}
             services={r['alias']:{'scope':r['scope'],'unit':r['unit'],'actions':json.loads(r['actions']),'definition_sha256':r['definition_sha256']} for r in db.execute('SELECT * FROM service_grants ORDER BY alias')}
             certs={r['alias']:{'certificate':r['certificate'],'key':r['key_path'],'domains':json.loads(r['domains'])} for r in db.execute('SELECT * FROM certificates ORDER BY alias')}
-            return {'schema':1,'revision':row['revision'],'endpoints':endpoints,'services':services,'certificates':certs,
-                    'gateway':{'enabled':bool(row['enabled']),**{k:row[k] for k in ('listen','http_port','https_port','binary')}}}
+            policy = {'schema':1,'revision':row['revision'],'endpoints':endpoints,'services':services,'certificates':certs,
+                      'gateway':{'enabled':bool(row['enabled']),**{k:row[k] for k in ('listen','http_port','https_port','binary')}}}
+            # Gateway markers and endpoint health receipts predate web read grants and
+            # include the whole imported policy. Reconstruct that same snapshot.
+            added = {r['name'].removeprefix('web-read:') for r in db.execute(
+                "SELECT name FROM registry_meta WHERE name GLOB 'web-read:*'")}
+            if not added:
+                return policy, policy
+            imported = {**policy, 'revision': policy['revision'] - len(added),
+                        'services': {a: grant for a, grant in services.items() if a not in added}}
+            return policy, imported
+
+    def read_policy(self):
+        return self.read_policies()[0]
 
     def write_policy(self,value):
         with self.connection(write=True) as db:
             current=db.execute('SELECT revision FROM gateway_settings WHERE singleton=1').fetchone()[0]
             require(value['revision']==current+1,'XD_SERVICE_POLICY_REVISION_CONFLICT')
+            db.execute("DELETE FROM registry_meta WHERE name GLOB 'web-read:*'")
             self._save_policy(db,value)
+
+    def add_read_grants(self, additions, revision, *, bindings=()):
+        with self.connection(write=True) as db:
+            updated = db.execute('UPDATE gateway_settings SET revision=revision+? WHERE singleton=1 AND revision=?',
+                                 (len(additions), revision))
+            require(updated.rowcount == 1, 'XD_SERVICE_POLICY_REVISION_CONFLICT')
+            for offset, (alias, grant) in enumerate(additions.items(), start=1):
+                db.execute('INSERT INTO service_grants VALUES(?,?,?,?,NULL)',
+                           (alias, grant['scope'], grant['unit'], encoded(['status', 'logs'])))
+                db.execute('INSERT INTO registry_meta VALUES(?,?)', ('web-read:' + alias, str(revision + offset)))
+            if bindings:
+                self._insert_bindings(db, bindings)
 
     @staticmethod
     def _has_bindings(db):
@@ -199,21 +224,51 @@ class RegistryStore:
                 return {}
             return dict(db.execute('SELECT alias,project FROM project_service_bindings ORDER BY alias'))
 
-    def add_bindings(self,bindings):
+    def add_bindings(self, bindings):
         with self.connection(write=True) as db:
-            # Defer the FK because legacy hub writes replace all project rows in one transaction.
-            db.execute("""CREATE TABLE IF NOT EXISTS project_service_bindings(
-                alias TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects(id) DEFERRABLE INITIALLY DEFERRED)""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS unique_project_service BEFORE INSERT ON projects
-                WHEN EXISTS(SELECT 1 FROM project_service_bindings WHERE alias=NEW.service)
-                BEGIN SELECT RAISE(ABORT,'duplicate service'); END""")
-            db.executemany('INSERT INTO project_service_bindings(alias,project) VALUES(?,?)',bindings)
+            self._insert_bindings(db, bindings)
+
+    @staticmethod
+    def _insert_bindings(db, bindings):
+        # Defer the FK because legacy hub writes replace all project rows in one transaction.
+        db.execute("""CREATE TABLE IF NOT EXISTS project_service_bindings(
+            alias TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects(id) DEFERRABLE INITIALLY DEFERRED)""")
+        db.execute("""CREATE TRIGGER IF NOT EXISTS unique_project_service BEFORE INSERT ON projects
+            WHEN EXISTS(SELECT 1 FROM project_service_bindings WHERE alias=NEW.service)
+            BEGIN SELECT RAISE(ABORT,'duplicate service'); END""")
+        db.executemany('INSERT INTO project_service_bindings(alias,project) VALUES(?,?)',bindings)
+
+    @staticmethod
+    def _has_project_entries(db):
+        return db.execute("SELECT 1 FROM sqlite_master WHERE name='project_entries' AND type='table'").fetchone() is not None
+
+    def entry_owners(self):
+        with self.connection() as db:
+            if not self._has_project_entries(db):
+                return {}
+            return dict(db.execute('SELECT entry, project FROM project_entries ORDER BY entry'))
+
+    @staticmethod
+    def _assign_entries(db, project, entries):
+        # Project rows are replaced by legacy writers in a single transaction.
+        db.execute("""CREATE TABLE IF NOT EXISTS project_entries (
+            entry TEXT PRIMARY KEY REFERENCES projects(id) DEFERRABLE INITIALLY DEFERRED,
+            project TEXT NOT NULL REFERENCES projects(id) DEFERRABLE INITIALLY DEFERRED,
+            CHECK(entry != project))""")
+        db.executemany("""INSERT INTO project_entries(entry,project) VALUES(?,?)
+            ON CONFLICT(entry) DO UPDATE SET project=excluded.project""", [(entry, project) for entry in entries])
+
+    def assign_entries(self, project, entries):
+        with self.connection(write=True) as db:
+            self._assign_entries(db, project, entries)
 
     def _save_hub(self,db,data):
         db.execute('DELETE FROM projects');db.execute('DELETE FROM native_operations')
         db.executemany('INSERT INTO projects VALUES(?,?,?,?,?,?,?,?,?,?,?)',[(r['id'],r['revision'],r['name'],r['endpoint'],r['domain'],r['service'],r['monitor'],r['delivery'],r['tls'],int(r['enabled']),r.get('directory')) for r in data['projects'].values()])
         if self._has_bindings(db):
             db.execute('DELETE FROM project_service_bindings WHERE project NOT IN (SELECT id FROM projects)')
+        if self._has_project_entries(db):
+            db.execute('DELETE FROM project_entries WHERE entry NOT IN (SELECT id FROM projects)')
         for r in data['operations']:
             db.execute('INSERT INTO native_operations VALUES(?,?,?,?,?,?,?,?,?,?)',(r['id'],r['project'],r['action'],r['at'],r['state'],r.get('policy_sha256'),r.get('idempotency_key'),r.get('request_sha256'),encoded(r['result']) if 'result' in r else None,r.get('error')))
 
@@ -229,8 +284,11 @@ class RegistryStore:
                 operations.append(value)
             return {'schema':1,'projects':projects,'operations':operations}
 
-    def write_hub(self,data):
-        with self.connection(write=True) as db:self._save_hub(db,data)
+    def write_hub(self, data, *, entry_owner=None, new_entry=None):
+        with self.connection(write=True) as db:
+            self._save_hub(db, data)
+            if entry_owner is not None:
+                self._assign_entries(db, entry_owner, [new_entry])
 
     def _save_monitors(self,db,data):
         db.execute('DELETE FROM monitor_bindings');db.execute('DELETE FROM monitor_apps')
