@@ -116,6 +116,20 @@ def finish(policy, item, success):
         item.update(status='waiting',due=item['finished']+(0 if success else DELAY))
 
 
+def prepare_directories(target):
+    # Go module directories may be 0555. Only change the owner's write bit on
+    # opened directories of this disposable tree, never follow a project link.
+    device = target.lstat().st_dev
+    def failed(error):
+        raise error
+    for _, _, _, fd in os.fwalk(target, follow_symlinks=False, onerror=failed):
+        info = os.fstat(fd)
+        if info.st_uid!=os.getuid() or info.st_dev!=device:
+            raise ValueError('foreign-directory')
+        if not info.st_mode & stat.S_IWUSR:
+            os.fchmod(fd, stat.S_IMODE(info.st_mode) | stat.S_IWUSR)
+
+
 def release(policy, item, check_pair, *, immediate=False):
     """Called under runner.lock. No job name, path or file list is accepted from HTTP."""
     if item['status'] not in ('waiting','queued'):
@@ -140,6 +154,7 @@ def release(policy, item, check_pair, *, immediate=False):
             target = folder/'recovered'
             if target.resolve()!=target or not shutil.rmtree.avoids_symlink_attacks:
                 raise ValueError('unsafe-target')
+            prepare_directories(target)
             shutil.rmtree(target)
         item.update(status='released',released=int(time.time()))
         item.pop('retry',None)
