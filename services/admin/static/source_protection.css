@@ -1,0 +1,23 @@
+.source-view,.source-view .vertical-tab-panel {min-width:0}
+.source-view .kpi {text-align:left;height:auto;white-space:normal;display:grid;gap:8px}
+.source-view .kpi span {color:var(--muted);font-weight:500}
+.source-view .source-actions {padding:14px 18px;display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.source-actions :is(button,input,select) {max-width:100%;overflow-wrap:anywhere;white-space:normal}
+.source-view td,.source-view small,.source-view span {white-space:normal;overflow-wrap:anywhere}
+.source-view table {min-width:0;table-layout:fixed}
+.source-view .resource-alert {margin-bottom:16px}
+.source-view td button {height:auto;max-width:100%;white-space:normal}
+.source-view .panel {margin-bottom:18px}
+@media(max-width:720px){
+  .source-view .vertical-tab-list {max-width:100%;display:flex;overflow-x:auto}
+  .source-view .vertical-tab-list button {flex-shrink:0}
+  .source-view .kpis {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .source-view table {table-layout:auto;min-width:500px}
+  .source-view .panel {overflow-x:auto}
+  .source-view .intro {flex-wrap:wrap;gap:6px}
+}
+#source-settings-dialog form {display:grid;gap:12px}
+#source-settings-dialog label {display:flex;gap:8px;align-items:center}
+#source-settings-dialog input[type=checkbox]{width:auto}
+#source-settings-dialog input[type=number]{width:92px;margin-left:auto}
+@media(max-width:720px){.source-view .vertical-tab-list{flex-direction:row;position:static}.source-view .vertical-tabview{display:block}.source-view .vertical-tab-list button{width:auto}}

@@ -85,7 +85,36 @@ async function main(){
  await evaluate(`resourcesUI.data.report.at-=200;resourcesUI.error='fixture-visible-error';renderResourcesPage()`);
  for(const name of ['overview','gpu','storage','apps','discover','history']){await pane(name);assert(await evaluate(`document.querySelector('.resource-workspace').textContent.includes('采集数据已过期')&&document.querySelector('.resource-workspace').textContent.includes('fixture-visible-error')`));}
  assert.equal(await evaluate(`resourcesUI.data.runtime_control`),false);assert.deepEqual(exceptions,[]);
- console.log(JSON.stringify({passed:true,desktop:'1440x1000',mobile:'390x844',panes:6,gpu:true,storage:true,automountStates:true,smartSensorStates:true,registration:true,history:true,drafts:true,staleVisible:true,runtimeMutation:false,consoleExceptions:0}));
+ for(const [width,height] of [[1440,1000],[390,844],[320,720]]){
+  await rpc('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<720});
+  await evaluate("location.hash='source-protection/overview'");
+  await until("sourceUI.data?.connected && document.querySelector('#view-source-protection-overview')?.getAttribute('aria-selected')==='true'");
+  await until('!sourceUI.loading');
+  await shot('protection-'+width);
+  for(const tab of ['scope','storage','schedule','history','verify','retention','scope']){
+   await click('[data-view="source-protection"][data-view-tab="'+tab+'"]');
+   await until("document.querySelector('#view-source-protection-"+tab+"')?.getAttribute('aria-selected')==='true'");
+   assert(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'overflow '+width+' '+tab);
+  }
+  await evaluate("document.querySelector('#source-query').value='project';document.querySelector('#source-query').dispatchEvent(new Event('input',{bubbles:true}))");
+  await click('[data-project-path]');
+  await click('[data-source-restore]');
+  await until("document.querySelector('#source-restore-dialog')?.open");
+  await click('#source-restore-dialog button[type="button"]');
+  await until("!document.querySelector('#source-restore-dialog')");
+  await click('[data-view="source-protection"][data-view-tab="scope"]');
+  assert.equal(await evaluate("document.querySelector('#source-query').value"),'project');
+ }
+ await click('[data-view="source-protection"][data-view-tab="schedule"]');
+ await click('#edit-source-settings');
+ await evaluate("document.querySelector('#source-settings-dialog input[name=days]').value='32';document.querySelector('#source-settings-dialog form').requestSubmit()");
+ await until("sourceUI.data.settings?.days===32 && !sourceUI.loading");
+ await click('[data-view="source-protection"][data-view-tab="scope"]');
+ await click('[data-project-path]');await click('[data-source-restore]');
+ await evaluate("document.querySelector('#source-restore-dialog input').value='aaaaaaaaaaaa';document.querySelector('#source-restore-dialog form').requestSubmit()");
+ await until('sourceUI.data?.pending');
+ assert.deepEqual(exceptions,[]);
+ console.log(JSON.stringify({passed:true,sourceProtectionTabs:7,isolatedRestoreQueued:true,desktop:'1440x1000',mobile:'390x844',panes:6,gpu:true,storage:true,automountStates:true,smartSensorStates:true,registration:true,history:true,drafts:true,staleVisible:true,runtimeMutation:false,consoleExceptions:0}));
 }
 async function checkSmartStates(size){
  await evaluate(`(()=>{window.savedSensorStorage=structuredClone(resourcesUI.data.report.storage);const s=resourcesUI.data.report.storage;s.devices.find(d=>d.name==='sdb').temperature_celsius=42;s.devices.find(d=>d.name==='sdb').health='warning';s.devices.find(d=>d.name==='sdb').sensor={state:'ready',source:'smart',alerts:['past-temperature-threshold']};s.devices.find(d=>d.name==='sdc').sensor={state:'sleeping',source:'smart',alerts:[]};renderResourcesPage()})()`);

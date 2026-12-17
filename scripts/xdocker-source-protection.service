@@ -1,0 +1,16 @@
+[Unit]
+Description=XDocker source backups and isolated recovery verification
+ConditionHost=home-pc-ubuntu
+ConditionPathExists=/data/workspace/X/XDocker/data/native-admin/source-protection/policy.json
+
+[Service]
+Type=oneshot
+WorkingDirectory=/data/workspace/X/XDocker
+ExecStart=/usr/bin/python3 -IB /data/workspace/X/XDocker/scripts/source-protection.py
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=180%
+MemoryMax=4G
+NoNewPrivileges=yes
+TimeoutStartSec=3h
