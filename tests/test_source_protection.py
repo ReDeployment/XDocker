@@ -7,6 +7,7 @@ import unittest
 from datetime import datetime
 from unittest.mock import patch
 
+import source_scope as scope
 import source_inventory as inv
 import source_protection as sp
 
@@ -92,6 +93,23 @@ class ProtectionTests(unittest.TestCase):
             self.assertIn(tree/'new.go', files)
             self.assertIn(tree/'.git',files)
             self.assertEqual(files[repo/'.git/config'][0],'private')
+            # A paused primary checkout must not break its active linked tree.
+            capture={}
+            rule=dict(scope.DEFAULT,mode='paused')
+            cfg=dict(config,_scope=dict(scope.EMPTY,projects={str(repo):rule}),_capture=capture)
+            filtered,kept=inv.collect(cfg)
+            self.assertEqual(len(capture['projects']),3)
+            self.assertEqual(len(filtered['results']),2)
+            self.assertIn(repo/'.git/config',kept)
+            self.assertNotIn(repo/'file',kept)
+            self.assertIn(tree/'.git',kept)
+            self.assertEqual(inv.collect(cfg),(filtered,kept))
+            cfg['_scope']['projects'][str(tree)]=dict(rule,mode='excluded')
+            inactive,unrelated=inv.collect(cfg)
+            self.assertNotIn(repo/'.git/config',unrelated)
+            self.assertNotIn(str(repo/'.git'),inactive['common'])
+            self.assertIn(empty/'README.md',unrelated)
+            self.assertEqual((inventory,files),inv.collect(dict(config,_scope=scope.EMPTY)))
             evidence=root/'evidence'
             evidence.mkdir()
             sp.make_lists(evidence,inventory,files)
@@ -107,6 +125,83 @@ class ProtectionTests(unittest.TestCase):
             self.assertEqual(proof['directories'],3)
             state=inv.worktree_state(sp.inside(target,str(tree)))
             self.assertEqual((state['staged'],state['modified'],state['new']),(1,1,1))
+
+    def test_scope_matches_and_security(self):
+        for rule in ['/tmp','../x','.git/','a/../b','**/foo','src//x','[a]','']:
+            with self.assertRaises(ValueError):
+                scope.validate(dict(scope.DEFAULT,exclude=[rule]))
+        with self.assertRaises(ValueError):
+            scope.validate(dict(scope.DEFAULT,mode='only'))
+        rules=dict(scope.DEFAULT,mode='only',include=['src/','*.md'],exclude=['src/tmp/'])
+        self.assertEqual(scope.reason('src/a.go',rules,[]),'')
+        self.assertEqual(scope.reason('a.md',rules,['*.md']),'global')
+        self.assertEqual(scope.reason('src/tmp/a.md',rules,[]),'local')
+        self.assertEqual(scope.reason('config.json',rules,[]),'outside')
+        self.assertTrue(scope.matches('src/ui/v2/test.log',['logs/','*.log']))
+        self.assertFalse(scope.matches('src/ui/v2/test.log',['src/*.log']))
+        self.assertEqual(scope.kind_of('uploads/1.png','tracked'),'media')
+        self.assertEqual(scope.kind_of('logs/last.log','private'),'private')
+
+    def test_scope_repeated_scan_and_projection(self):
+        self.addCleanup(os.umask,os.umask(0o077))
+        from flask import Flask
+        from source_protection_api import register_source_protection
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp)/'source-protection'
+            base.mkdir(mode=0o700)
+            project=Path(tmp)/'project'
+            other=Path(tmp)/'second'
+            for p in (project,other):
+                p.mkdir()
+                (p/'code.go').write_text('code')
+                (p/'README.md').write_text('docs')
+                (p/'.env').write_text('sensitive')
+            cfg=dict(enabled=True,roots=[],include=[str(project),str(other)],host=sp.socket.gethostname(),
+                     devices={k:{'uuid':k} for k in sp.DISKS})
+            sp.save(base/'policy.json',cfg)
+            sp.run(base,'scan')
+            app=Flask(__name__)
+            app.config.update(NATIVE_MODE=True,NATIVE_OPERATIONS_ENABLED=True)
+            register_source_protection(app,tmp,lambda *args:None)
+            client=app.test_client()
+            url='/api/source-protection'
+            def report():
+                return client.get(url).get_json()
+            def payload(mode):
+                r=report()
+                return dict(catalog=r['catalog'],revision=r['revision'],path=str(project),
+                            policy=dict(scope.DEFAULT,mode=mode),confirmation='确认保存')
+            data=payload('paused')
+            result=client.post(url+'/scope-preview',json=data)
+            self.assertEqual(result.get_json()['totals']['count'],0)
+            self.assertNotIn('.env',result.get_data(as_text=True))
+            self.assertEqual(client.post(url+'/scope',json=dict(data,path='/etc')).status_code,400)
+            with (base/'runner.lock').open('a') as lock:
+                sp.fcntl.flock(lock,sp.fcntl.LOCK_EX)
+                self.assertEqual(client.post(url+'/scope',json=data).status_code,409)
+            self.assertEqual(client.post(url+'/scope',json=data).status_code,200)
+            self.assertEqual(client.post(url+'/scope',json=data).status_code,409)
+            for mode in ('paused','excluded','only','auto'):
+                data=payload(mode)
+                if mode=='only':
+                    data['policy']['include']=['missing']
+                    self.assertEqual(client.post(url+'/scope',json=data).status_code,400)
+                    data['policy']['include']=['*.go']
+                self.assertEqual(client.post(url+'/scope',json=data).status_code,200)
+                sp.run(base,'scan')
+                row=next(r for r in report()['projects'] if r['dir']==str(project))
+                self.assertEqual(row['policy']['mode'],mode)
+                self.assertEqual(row['totals']['count'],0 if mode in scope.OFF else 1 if mode=='only' else 3)
+                files=inv.collect(dict(cfg,_scope=sp.read(base/'scope.json')))[1]
+                self.assertEqual(project/'code.go' in files,mode not in scope.OFF)
+                self.assertEqual(project/'README.md' in files,mode=='auto')
+                self.assertIn(other/'code.go',files)
+            data=dict(payload('auto'),path='',policy=dict(exclude=['*.md']))
+            self.assertEqual(len(client.post(url+'/scope-preview',json=data).get_json()['affected']),2)
+            self.assertEqual(client.post(url+'/scope',json=data).status_code,200)
+            self.assertEqual(report()['projects'][0]['totals']['count'],2)
+            self.assertEqual(client.post(url+'/scope',json=dict(payload('auto'),path='',policy=dict(exclude=['*']))).status_code,400)
+            self.assertEqual((base/'catalog.json').stat().st_mode&0o077,0)
 
     def test_selected_files_and_privacy(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -199,9 +294,10 @@ class ProtectionTests(unittest.TestCase):
     def test_restic_warning_stops_pair(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp)
+            (folder/'example.py').write_text('example')
             def warned(config,disk,group,args,log,out):
                 log.write_text('does not exist, skipping')
-            with patch.object(sp,'restic',warned),patch.object(sp,'collect',return_value=({},{})):
+            with patch.object(sp,'restic',warned),patch.object(sp,'collect',return_value=({},{folder/'example.py':('source','tracked')})):
                 with self.assertRaisesRegex(ValueError,'read-warnings'):
                     sp.backup({},'backup1',folder)
 

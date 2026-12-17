@@ -10,6 +10,8 @@ import socket
 import subprocess
 import tempfile
 import time
+import uuid
+import source_scope as scope
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -98,6 +100,7 @@ def make_lists(folder, inventory, files):
 
 def backup(config, disk, folder):
     inventory, files = collect(config)
+    require(any(g=='source' for g,_ in files.values()), 'empty-protection-scope')
     make_lists(folder, inventory, files)
     record = dict(at=int(time.time()), disk=disk, archive=str(folder),
                   count=len(files), snapshots={}, status='partial')
@@ -129,6 +132,7 @@ def backup(config, disk, folder):
     record.update(status='complete', finished=int(time.time()),
                   free=check_volume(disk,config['devices'][disk]),
                   paths=[x['dir'] for x in inventory['results'] if not x.get('incomplete')])
+    record['scope_versions'] = {p:scope.version(config.get('_scope',scope.EMPTY),p) for p in record['paths']}
     save(folder/'receipt.json',record)
     # After matching both stores, keep the receipt and encrypted manifest.
     # Avoid accumulating ~56 MiB of local staging lists on every hourly run.
@@ -362,14 +366,16 @@ def run(base, action):
         state.setdefault('attempts',{})[action]=stamp
         save(path,state)
         try:
+            file = base/'scope.json'
+            policy['_scope'] = scope.checked(read(file)) if file.exists() or file.is_symlink() else scope.EMPTY
+            if action=='scan' or action in DISKS:
+                capture = policy['_capture'] = {}
             if action=='scan':
                 inventory, _=collect(policy)
-                state.update(projects=inventory['results'],missing=inventory['missing'],scanned=stamp)
             elif action in DISKS:
                 check_volume(action,policy['devices'][action])
                 folder=new_archive(policy,'source-'+action)
                 inventory, rec=backup(policy,action,folder)
-                state.update(projects=inventory['results'],missing=inventory['missing'],scanned=stamp)
                 state['latest'][action]=rec
                 state['history']=([rec]+state['history'])[:512]
             elif action in ('restore','monthly','verify1','verify2'):
@@ -386,6 +392,10 @@ def run(base, action):
                 proof['paths']=rec['paths']
                 proof['source_finished']=rec['finished']
                 state['drills']=([proof]+state['drills'])[:48]
+            if action=='scan' or action in DISKS:
+                catalog = uuid.uuid4().hex
+                save(base/'catalog.json', dict(id=catalog, items=capture['items']))
+                state.update(projects=capture['projects'], missing=inventory['missing'], scanned=stamp, catalog=catalog)
             if state['errors'].pop(action,None):
                 event(state,action,'已恢复')
         except Exception as exc:

@@ -1,5 +1,6 @@
 """Read summaries only. Admin can request a known pair, never a path or restic command."""
-import os
+import uuid
+import source_scope as scope
 from pathlib import Path
 import re
 import time
@@ -78,19 +79,128 @@ def register_source_protection(app, state, audit):
     def public_record(row):
         return {k:row[k] for k in ('disk','at','finished','free','count','snapshots','status','paths') if k in row}
 
+    def rules():
+        f = base/'scope.json'
+        return scope.checked(read_json(f)) if f.exists() or f.is_symlink() else scope.EMPTY
+
+    def project_rows(report, config):
+        overrides = config.get('estimates', {}) if config.get('catalog') == report.get('catalog') else {}
+        for item in report['projects']:
+            path = item['dir']
+            rule = config['projects'].get(path, scope.DEFAULT)
+            yield dict(item, policy=rule, version=scope.version(config, path),
+                       totals=overrides.get(path, item.get('totals')))
+
+    def business():
+        try:
+            data = read_json(base/'business-inventory.json')
+            keys = ('name','kind','state','evidence','at','storage')
+            return dict(checked=data['checked'], rows=[{k:row.get(k) for k in keys} for row in data['rows']])
+        except (ValueError, TypeError, KeyError, AttributeError, OSError):
+            return None
+
+    def scope_request(body, save):
+        report = current()
+        if not report or not report.get('catalog') or (save and not writable(report)):
+            return jsonify(error='盘点尚未完成或调度忙，请稍后刷新。'),409
+        old = rules()
+        if body.get('revision') != old['revision'] or body.get('catalog') != report['catalog']:
+            return jsonify(error='保护规则或盘点已更新，请刷新后重新预览。'),409
+        path = body['path']
+        rows = {p['dir']:p for p in project_rows(report, old)}
+        if not isinstance(path,str) or (path and path not in rows):
+            raise ValueError('unknown-path')
+        rule = scope.validate(body['policy'], not path)
+        catalog = read_json(base/'catalog.json', 96*1024*1024)
+        if catalog['id'] != report['catalog'] or set(catalog['items']) != set(rows):
+            return jsonify(error='文件清单已更新，请刷新。'),409
+        new = dict(old, projects=dict(old['projects']), catalog=catalog['id'])
+        if path:
+            new['projects'][path] = rule
+        else:
+            new['exclude'] = rule['exclude']
+        estimates = {p:r['totals'] for p,r in rows.items()}
+        page, query, kind, status = (body.get('page',0), body.get('query',''), body.get('kind',''), body.get('status',''))
+        if (type(page) is not int or not 0<=page<=1000000 or not isinstance(query,str)
+                or len(query)>240 or not isinstance(kind,str) or status not in ('','in','out')):
+            raise ValueError('invalid-filter')
+        found, samples, affected, blocked = 0, [], [], []
+        query = query.casefold()
+
+        def visit(name, size, category, why):
+            nonlocal found
+            if category=='private' or (kind and kind!=category) or query not in name.casefold():
+                return
+            if status and (status=='in') != (not why):
+                return
+            if page*30<=found<(page+1)*30:
+                samples.append([name, size, category, why])
+            found += 1
+
+        for p in ([path] if path else rows):
+            local = new['projects'].get(p, scope.DEFAULT)
+            before = estimates[p]
+            after = scope.evaluate(catalog['items'][p], local, new['exclude'], visit if path and not save else None)
+            estimates[p] = after
+            if after != before:
+                affected.append([p,before['count'],after['count'],after['size']])
+            if (not after['count'] and local['mode'] not in scope.OFF and
+                    (before['count'] or (path and (local['mode']=='only' or after['skipped'])))):
+                blocked.append(p)
+        if not any(t['count'] for t in estimates.values()):
+            blocked.append('至少保留一个有效目录')
+        if not save:
+            return jsonify(totals=estimates.get(path), files=samples, found=found, affected=affected,
+                           blocked=blocked, before=rows[path]['totals'] if path else None)
+        if blocked:
+            return jsonify(error='规则将清空有效目录，请调整匹配规则或明确暂停该目录。'),400
+        new.update(revision=uuid.uuid4().hex, estimates=estimates)
+        atomic_json(base/'scope.json', new)
+        audit('source-scope', path or 'global', rule.get('mode','exclude'))
+        return jsonify(saved=True, revision=new['revision'])
+
+    @app.post('/api/source-protection/scope-preview')
+    def preview_scope():
+        try:
+            body = request.get_json()
+            if isinstance(body,dict):
+                return scope_request(body,False)
+        except (ValueError, TypeError, KeyError, OSError):
+            pass
+        return jsonify(error='请检查清单与相对路径规则。仅选文件需填写匹配项。'),400
+
+    @app.post('/api/source-protection/scope')
+    def save_scope():
+        try:
+            body = request.get_json()
+            if not isinstance(body,dict) or body.get('confirmation')!='确认保存':
+                return jsonify(error='请确认保护范围。'),400
+            if current():
+                with (base/'runner.lock').open('a') as fd:
+                    fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    return scope_request(body,True)
+        except BlockingIOError:
+            return jsonify(error='备份任务正在执行，请稍后重试。'),409
+        except (ValueError, TypeError, KeyError, OSError):
+            pass
+        return jsonify(error='无法保存，请检查范围与文件清单。'),400
+
     @app.get('/api/source-protection')
     def protection_list():
         try:
             report=current()
             if report is None:
                 return jsonify(connected=False)
+            config_scope=rules()
             history=report['history']
             latest=report['latest']
             config=base/'settings.json'
             settings=checked_settings(read_json(config)) if config.exists() else DEFAULTS
             return jsonify(connected=True,settings=settings,preview=preview(history,settings,report['drills']), writable=writable(report), pending=(base/'request.json').exists(),
                            events=report.get('events',[]), deferred=report.get('deferred'),
-                           projects=report['projects'], missing=report.get('missing',[]),
+                           projects=list(project_rows(report,config_scope)), business=business(),
+                           revision=config_scope['revision'], exclusions=config_scope['exclude'],
+                           catalog=report.get('catalog'), missing=report.get('missing',[]),
                            scanned=report.get('scanned'), heartbeat=report['heartbeat'], enabled=report['enabled'],
                            running=report.get('running'),errors=report['errors'],
                            latest=latest,history=[public_record(r) for r in history],

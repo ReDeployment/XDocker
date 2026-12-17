@@ -28,3 +28,43 @@
 #source-diff-dialog th:first-child{width:28%}
 .source-events{margin:12px 0}
 .source-events summary{cursor:pointer;padding:10px}
+
+.scope-tools:not([hidden]),.scope-buttons,.scope-pages,.scope-breakdown {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.scope-tools input {margin:0;flex:1 1 165px;min-width:0;width:auto}
+.scope-tools select,#scope-dialog :is(select,textarea) {font:inherit;border:1px solid #d7e0ee;border-radius:8px;padding:10px;background:white;color:var(--ink);max-width:100%}
+.scope-tools :is(input,button,select) {min-height:40px}
+.scope-list th:first-child {width:32%}
+.scope-list th:last-child {width:16%}
+.scope-buttons button {font-size:12px;padding:5px 10px;min-height:32px}
+.scope-buttons button:first-child {color:#194fb9;background:#eff5ff;border-color:#d2e3ff}
+.scope-list .scope-warn {color:#98461d}
+#scope-dialog {width:min(860px,96vw);max-height:92vh;padding:22px;color:var(--ink);overflow:auto;overflow-wrap:anywhere}
+#scope-dialog .detail-head {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+#scope-dialog h2 {font-size:19px;margin:0}
+#scope-dialog p {margin:8px 0 12px}
+#scope-dialog small,#scope-dialog label {color:#50607b}
+#scope-fields {display:grid;gap:8px;margin:10px 0}
+#scope-fields :is(select,textarea) {display:block;margin-top:4px;width:100%;font-size:14px;resize:vertical}
+#scope-meta {font-size:12px;color:#50607b}
+#scope-result:not(:empty) {padding:12px 14px;margin:14px 0;background:#f1f6ff;border-radius:10px;color:#184383}
+.scope-breakdown span {font-size:12px;margin-top:6px}
+#scope-dialog table {width:100%;min-width:0;table-layout:fixed}
+#scope-dialog th:first-child {width:50%}
+#scope-dialog :is(th,td) {white-space:normal;overflow-wrap:anywhere;padding:9px 8px}
+#scope-files .table-scroll {max-height:34vh;overflow:auto}
+#scope-files thead {position:sticky;top:0;background:var(--paper)}
+#scope-files {margin-top:10px}
+.scope-pages {justify-content:center;margin-top:8px}
+#scope-error {color:#982e22}
+#scope-dialog .dialog-actions:not(:empty) {position:sticky;bottom:0;background:white;padding:10px 0;margin:0}
+@media(max-width:800px){
+  .scope-tools input {flex-basis:100%}
+  .scope-tools select {flex:1;min-width:110px}
+  .scope-list table,.scope-list tbody,.scope-list tr,.scope-list td {display:block;min-width:0;width:100%}
+  .scope-list thead {display:none}
+  .scope-list tr {padding:14px 16px;border-top:1px solid var(--line)}
+  .scope-list tr td {padding:4px 0;border:none}
+  #scope-dialog {padding:14px}
+  #scope-dialog :is(th,td) {font-size:12px;padding:7px 4px}
+  #scope-dialog th:first-child {width:40%}
+}

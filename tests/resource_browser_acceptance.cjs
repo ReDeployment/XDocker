@@ -92,7 +92,7 @@ async function main(){
   await until('!sourceUI.loading');
   assert(await evaluate("sourceLastDrill('backup1',sourceUI.data.projects[0].dir) && !sourceVerified(sourceUI.data.latest.backup1)"));
   await shot('protection-'+width);
-  for(const tab of ['scope','storage','schedule','history','verify','retention','scope']){
+  for(const tab of ['scope','storage','schedule','history','verify','retention','business','scope']){
    await click('[data-view="source-protection"][data-view-tab="'+tab+'"]');
    await until("document.querySelector('#view-source-protection-"+tab+"')?.getAttribute('aria-selected')==='true'");
    assert(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'overflow '+width+' '+tab);
@@ -105,6 +105,22 @@ async function main(){
    }
   }
   await evaluate("document.querySelector('#source-query').value='project';document.querySelector('#source-query').dispatchEvent(new Event('input',{bubbles:true}))");
+  await click('[data-scope-content]');
+  await until("document.querySelector('#scope-files').textContent.includes('test<script>.go')");
+  assert(await evaluate("!document.querySelector('#scope-dialog script')&&!document.querySelector('#scope-dialog').textContent.includes('.env')&&document.querySelector('#scope-dialog').scrollWidth<=document.querySelector('#scope-dialog').clientWidth+1"));
+  await evaluate("document.querySelector('#scope-kind').value='log';document.querySelector('#scope-kind').dispatchEvent(new Event('change'))");
+  await until("document.querySelector('#scope-files').textContent.includes('logs/a.log')&&!document.querySelector('#scope-files').textContent.includes('.go')");
+  await shot('scope-files-'+width);
+  await click('#scope-close');await until("!document.querySelector('#scope-dialog')");
+  await click('[data-scope-edit]');
+  await evaluate("document.querySelector('#scope-mode').value='paused';document.querySelector('#scope-mode').dispatchEvent(new Event('input',{bubbles:true}))");
+  await click('#scope-preview');await until("!document.querySelector('#scope-save').disabled");
+  await click('#scope-save');await until("!sourceUI.loading && sourceUI.data.projects[0].policy.mode==='paused'");
+  assert(await evaluate("!sourceFilter(sourceUI.data.projects[0],'missing')&&!sourcePair(sourceUI.data.projects[0],'backup1')"));
+  await click('[data-scope-edit]');
+  await evaluate("document.querySelector('#scope-mode').value='auto';document.querySelector('#scope-mode').dispatchEvent(new Event('input',{bubbles:true}))");
+  await click('#scope-preview');await until("!document.querySelector('#scope-save').disabled");await click('#scope-save');
+  await until("!sourceUI.loading && sourceUI.data.projects[0].policy.mode==='auto'");
   await click('[data-project-path]');
   await click('[data-source-restore]');
   await until("document.querySelector('#source-restore-dialog')?.open");
@@ -122,7 +138,7 @@ async function main(){
  await evaluate("document.querySelector('#source-restore-dialog input').value='aaaaaaaaaaaa';document.querySelector('#source-restore-dialog form').requestSubmit()");
  await until('sourceUI.data?.pending');
  assert.deepEqual(exceptions,[]);
- console.log(JSON.stringify({passed:true,sourceProtectionTabs:7,isolatedRestoreQueued:true,desktop:'1440x1000',mobile:'390x844',panes:6,gpu:true,storage:true,automountStates:true,smartSensorStates:true,registration:true,history:true,drafts:true,staleVisible:true,runtimeMutation:false,consoleExceptions:0}));
+ console.log(JSON.stringify({passed:true,sourceProtectionTabs:8,scopeControls:true,isolatedRestoreQueued:true,desktop:'1440x1000',mobile:'390x844',panes:6,gpu:true,storage:true,automountStates:true,smartSensorStates:true,registration:true,history:true,drafts:true,staleVisible:true,runtimeMutation:false,consoleExceptions:0}));
 }
 async function checkSmartStates(size){
  await evaluate(`(()=>{window.savedSensorStorage=structuredClone(resourcesUI.data.report.storage);const s=resourcesUI.data.report.storage;s.devices.find(d=>d.name==='sdb').temperature_celsius=42;s.devices.find(d=>d.name==='sdb').health='warning';s.devices.find(d=>d.name==='sdb').sensor={state:'ready',source:'smart',alerts:['past-temperature-threshold']};s.devices.find(d=>d.name==='sdc').sensor={state:'sleeping',source:'smart',alerts:[]};renderResourcesPage()})()`);

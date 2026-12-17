@@ -1,12 +1,12 @@
 'use strict';
-const sourceUI={data:null,error:'',loading:false,epoch:0,query:'',filter:'all',repoFilter:'all',page:0,disk:'',pending:false};
-const protectionTabs={overview:'备份概览',scope:'保护范围',storage:'备份存储',schedule:'备份计划',history:'历史快照',verify:'恢复验证',retention:'保留策略'};
-const sourceLabels={all:'全部状态',local:'未配置远端',changed:'有未提交修改',ahead:'本机有待推送提交',missing:'未双盘保护',late:'备份已过期',failed:'恢复验证失败'};
+const sourceUI={data:null,error:'',loading:false,epoch:0,query:'',category:'',businessKind:'',businessQuery:'',filter:'all',repoFilter:'all',page:0,disk:'',pending:false};
+const protectionTabs={overview:'备份概览',scope:'保护范围',storage:'备份存储',schedule:'备份计划',history:'历史快照',verify:'恢复验证',retention:'保留策略',business:'业务数据盘点'};
+const sourceLabels={all:'全部状态',auto:'自动保护',only:'仅选文件',paused:'已暂停',excluded:'永久排除',logs:'含日志',media:'含媒体或上传',archives:'含压缩包',local:'未配置远端',changed:'有未提交修改',ahead:'本机有待推送提交',missing:'未双盘保护',late:'备份已过期',failed:'恢复验证失败'};
 const sourceDisks=['backup1','backup2'];
 const sourceTime=stamp=>stamp?new Date(stamp*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'暂无记录';
 function resetProtection(){
-  Object.assign(sourceUI,{data:null,error:'',loading:false,epoch:sourceUI.epoch+1,query:'',filter:'all',repoFilter:'all',page:0,disk:'',project:'',pending:false});
-  $('source-restore-dialog')?.remove();$('source-settings-dialog')?.remove();$('source-diff-dialog')?.remove();
+  Object.assign(sourceUI,{data:null,error:'',loading:false,epoch:sourceUI.epoch+1,query:'',category:'',businessKind:'',businessQuery:'',filter:'all',repoFilter:'all',page:0,disk:'',project:'',pending:false});
+  $('scope-dialog')?.remove();$('source-restore-dialog')?.remove();$('source-settings-dialog')?.remove();$('source-diff-dialog')?.remove();
 }
 async function loadProtection(){
   if(!loggedIn||sourceUI.loading)return;
@@ -27,7 +27,7 @@ async function loadProtection(){
 }
 function sourcePair(p,disk){
   const rec=sourceUI.data?.latest?.[disk];
-  return rec?.paths.includes(p.dir)?rec:null;
+  return !scopeOff(p)&&rec?.paths.includes(p.dir)&&(rec.scope_versions?.[p.dir]||'')===(p.version||'')?rec:null;
 }
 function sourceLate(rec){
   return !!rec&&Date.now()/1000-rec.finished>(rec.disk==='backup1'?4500:90000);
@@ -81,6 +81,9 @@ function sourceEvents(events){
       esc(tasks[e.task]||e.task)+'</td><td>'+esc(e.status)+'</td><td>'+esc(e.reason||'—')+'</td></tr>'))+'</details>';
 }
 function sourceFilter(p,key){
+  if(scopeModes[key])return key===(p.policy?.mode||'auto');
+  if(['logs','media','archives'].includes(key))return !!p.totals?.types[{logs:'log',media:'media',archives:'archive'}[key]];
+  if(scopeOff(p)&&['missing','late','failed'].includes(key))return false;
   const both=sourceDisks.map(d=>sourcePair(p,d));
   return key==='all'||(key==='local'&&!p.remote)||(key==='changed'&&p.changed>0)||
     (key==='ahead'&&p.remote&&p.ahead>0)||(key==='missing'&&both.some(r=>!r))||
@@ -99,26 +102,157 @@ function protectionFilters(repo=false){
 function protectionBadge(repo){
   const rows=sourceRows(repo);
   const p=rows[0];
-  const label=rows.length?sourceDisks.map((disk,i)=>`盘${i+1} ${rows.every(x=>sourcePair(x,disk))?(rows.some(x=>sourceLate(sourcePair(x,disk)))?'过期':'已保存'):'待保护'}`).join(' · '):'未匹配保护目录';
+  const label=rows.some(scopeOff)?'有目录暂停或排除':rows.length?sourceDisks.map((disk,i)=>`盘${i+1} ${rows.every(x=>sourcePair(x,disk))?(rows.some(x=>sourceLate(sourcePair(x,disk)))?'过期':'已保存'):'待保护'}`).join(' · '):'未匹配保护目录';
   const details=p?`修改 ${p.changed??'—'} · ${p.remote?'待推送':'本地提交'} ${p.ahead??'—'} · ${sourceDisks.filter(d=>sourceLastDrill(d,p.dir)).length}/2 盘曾恢复`:'';
   return `<small><a href="#source-protection/scope" data-protect-dir="${esc(p?.dir||repo.directory||'')}">${esc(label)}</a></small><small>${esc(details)}</small>`;
 }
+const scopeCategories={project:'正式项目',tree:'开发工作树',copy:'临时副本',runtime:'运行目录'};
+const scopeModes={auto:'自动保护',only:'仅选文件',paused:'暂停保护',excluded:'永久排除'};
+const scopeKinds={code:'代码与配置',docs:'文档',sql:'SQL 脚本',log:'日志',database:'数据库文件',archive:'压缩包',media:'媒体及上传',other:'其他',private:'私有文件'};
+const scopeOff=p=>['paused','excluded'].includes(p.policy?.mode);
+function scopeSize(n){
+  if(n==null)return '—';
+  const i=Math.min(4,Math.floor(Math.log2(Math.max(1,n))/10));
+  return (n/1024**i).toFixed(i?1:0)+' '+['B','KiB','MiB','GiB','TiB'][i];
+}
+function scopeSelect(id,title,options,value){
+  return `<select id="${id}" aria-label="${title}">${Object.entries(options).map(([k,v])=>`<option value="${esc(k)}" ${value===k?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
+}
 function sourceScope(data){
-  const rows=data.projects.filter(p=>sourceFilter(p,sourceUI.filter)&&p.dir.toLowerCase().includes(sourceUI.query.toLowerCase()));
+  const rows=data.projects.filter(p=>sourceFilter(p,sourceUI.filter)&&(!sourceUI.category||p.category===sourceUI.category)&&p.dir.toLowerCase().includes(sourceUI.query.toLowerCase()));
   sourceUI.page=Math.min(sourceUI.page,Math.max(0,Math.ceil(rows.length/12)-1));
   const start=sourceUI.page*12;
-  return panel('保护范围',`${rows.length} 个工作目录 · 待推送数依据本机的远端记录，未在线核对。`,
-    `<div class="source-actions"><input type="search" id="source-query" aria-label="搜索工作目录" placeholder="项目或目录" value="${esc(sourceUI.query)}">${protectionFilters()}</div>`+
-    table(['工作目录','本地状态','双盘备份','最新快照已验证'],rows.slice(start,start+12).map(p=>{
-      const pairs=sourceDisks.map(d=>sourcePair(p,d));
-      return `<tr><td><strong>${esc(p.dir.split('/').pop())}</strong><small>${esc(p.dir)}</small><small>${esc(p.branch)} · ${esc(p.head.slice(0,10))}</small></td>
-        <td>${p.changed==null?(p.selected?'仅选定 '+p.selected+' 项':'普通文件目录'):(p.remote?'已配置远端':'未配置远端')}${p.changed==null?'':`<small>修改 ${p.changed} · ${p.remote?'待推送':'本地提交'} ${p.ahead??'—'}</small>`}</td>
-        <td>${pairs.map((r,i)=>`<small>盘${i+1} · ${r?(sourceLate(r)?'已过期':sourceTime(r.finished)):'未保护'}</small>`).join('')}</td>
-        <td>${pairs.filter(sourceVerified).length} / 2 <small>曾恢复 ${sourceDisks.filter(d=>sourceLastDrill(d,p.dir)).length} / 2 盘</small><button data-source-open="history" data-project-path="${esc(p.dir)}">查看快照</button></td></tr>`;
-    }))+
+  return panel('保护范围',`筛选到 ${rows.length} / ${data.projects.length} 个目录 · 目录类型为推测，工作文件按未压缩大小统计。待推送数依据本机远端记录。`,
+    `<div class="source-actions scope-tools"><input type="search" id="source-query" aria-label="搜索工作目录" placeholder="搜索项目或目录" value="${esc(sourceUI.query)}">${scopeSelect('scope-category','目录类型',{'':'全部类型',...scopeCategories},sourceUI.category)}${protectionFilters()}<button id="scope-global" ${data.catalog?'':'disabled'}>全局排除规则（${data.exclusions?.length||0}）</button></div>`+
+    '<div class="scope-list">'+table(['工作目录','保护策略与内容','双盘备份与验证','操作'],rows.slice(start,start+12).map(p=>{
+      const pairs=sourceDisks.map(d=>sourcePair(p,d)),off=scopeOff(p),t=p.totals;
+      const action=`data-dir="${esc(p.dir)}" ${data.catalog?'':'disabled'}`;
+      return `<tr><td><strong>${esc(p.dir.split('/').pop())}</strong><small>${esc(p.dir)}</small><small>${scopeCategories[p.category]||'待分类'} · ${esc(p.branch)} ${esc(p.head.slice(0,10))}</small>
+        ${p.changed==null?'':`<small>${p.remote?'已配置远端':'未配置远端'} · 修改 ${p.changed} · ${p.remote?'待推送':'本地提交'} ${p.ahead??'—'}</small>`}</td>
+        <td>${badge(scopeModes[p.policy?.mode||'auto'],off?'warn':'good')}${t?`<small>${t.count} 项 · ${scopeSize(t.size)}${t.skipped?' · 已排除 '+t.skipped+' 项':''}</small>`:''}
+        ${p.selected?'<small>限管理员指定文件</small>':''}${t?.types.log?`<small class="scope-warn">含 ${t.types.log[0]} 个日志文件</small>`:''}${p.incomplete?'<small class="scope-warn">部分文件不可用</small>':''}</td>
+        <td>${off?'仅保留历史快照':pairs.map((r,i)=>`<small>盘${i+1} · ${r?(sourceLate(r)?'已过期':sourceTime(r.finished)):data.latest[sourceDisks[i]]?.paths.includes(p.dir)?'待按新规则备份':'未保护'}</small>`).join('')+`<small>最新已验证 ${pairs.filter(sourceVerified).length} / 2</small>`}<small>曾恢复 ${sourceDisks.filter(d=>sourceLastDrill(d,p.dir)).length} / 2 盘</small></td>
+        <td><div class="scope-buttons"><button data-scope-content ${action}>查看内容</button><button data-scope-edit ${action}>调整策略</button><button data-source-open="history" data-project-path="${esc(p.dir)}">查看快照</button></div></td></tr>`;
+    }))+'</div>'+
     `<div class="source-actions"><button data-source-delta="-1" ${start?'':'disabled'}>上一页</button><span>${rows.length?start+1:0}–${Math.min(start+12,rows.length)} / ${rows.length}</span><button data-source-delta="1" ${start+12>=rows.length?'disabled':''}>下一页</button></div>`)+
-    (data.missing.length?panel('未纳入目录','运行数据、失效路径及权限受限项需分别核对',table(['路径'],data.missing.map(p=>`<tr><td>${esc(p)}</td></tr>`))):'');
+    (data.missing.length?`<details class="source-events"><summary>${data.missing.length} 个未纳入路径 · 请核对失效目录或权限</summary>${table(['路径'],data.missing.map(p=>`<tr><td>${esc(p)}</td></tr>`))}</details>`:'');
 }
+function sourceBusiness(data){
+  const b=data.business;
+  if(!b)return panel('数据库与业务文件','独立于源码备份','<p class="panel-body">尚无可用的盘点记录，保护情况待核对。</p>');
+  const choices={'':'全部类型'};
+  for(const r of b.rows)choices[r.kind]=r.kind;
+  const rows=b.rows.filter(r=>(!sourceUI.businessKind||r.kind===sourceUI.businessKind)&&r.name.toLowerCase().includes(sourceUI.businessQuery.toLowerCase()));
+  return panel('数据库与业务文件',`只读盘点于 ${sourceTime(b.checked)} · ${rows.length} 项。覆盖已识别的容器、挂载和管理库，按实例统计。`,
+    '<p class="panel-body">源码快照只保护项目文件。业务库、上传文件、对象存储需要独立备份。一次导出或成功回执无法证明可恢复。这里不执行备份，也不实时探测服务。</p>'+
+    `<div class="source-actions scope-tools"><input id="business-query" type="search" aria-label="按实例查找" placeholder="搜索实例" value="${esc(sourceUI.businessQuery)}">${scopeSelect('business-kind','数据类型',choices,sourceUI.businessKind)}</div>`+
+    table(['实例','数据与挂载位置','备份证据'],rows.map(r=>`<tr><td>${esc(r.name)}<small>${esc(({running:'运行中',exited:'已停止',native:'宿主机'})[r.state]||r.state)}</small></td><td>${esc(r.kind)}<small>${esc(r.storage)}</small></td><td>${esc(r.evidence)}${r.at?`<small>${sourceTime(r.at)}</small>`:''}</td></tr>`)));
+}
+function openScopeDialog(button){
+  if($('scope-dialog'))return;
+  const d=sourceUI.data, global=button.id==='scope-global', editing=global||button.hasAttribute('data-scope-edit');
+  const p=global?null:d.projects.find(x=>x.dir===button.dataset.dir);
+  if(!global&&!p)return;
+  const dlg=document.createElement('dialog'),rule=global?{exclude:d.exclusions}:p.policy;
+  dlg.id='scope-dialog';
+  dlg.setAttribute('aria-labelledby','scope-title');
+  const title=global?'全局排除规则':editing?'调整保护策略':'查看备份内容';
+  const why={global:'全局排除',local:'目录排除',outside:'未选中',paused:'已暂停',excluded:'永久排除'};
+  const fields=editing?`<div id="scope-fields">${global?'':`
+    <label>保护方式${scopeSelect('scope-mode','保护方式',scopeModes,rule.mode)}</label>
+    <label id="scope-include-wrap">仅纳入以下匹配项<textarea id="scope-include" rows="3" placeholder="src/&#10;README.md">${esc(rule.include.join('\n'))}</textarea></label>`}
+    <label id="scope-exclude-wrap">${global?'所有目录的排除项':'本目录额外排除项'}<textarea id="scope-exclude" rows="3" placeholder="*.log&#10;logs/&#10;uploads/">${esc(rule.exclude.join('\n'))}</textarea></label>
+    <small id="scope-help"></small></div>`:'';
+  dlg.innerHTML=`<div class="detail-head"><h2 id="scope-title">${title}</h2><button id="scope-close">关闭</button></div>
+    <strong>${esc(global?'所有当前和后续发现的工作目录':p.dir)}</strong>
+    <p>按 ${sourceTime(d.scanned)} 的盘点预览下次备份。${editing?'保存只影响后续双盘备份，不删除文件和历史快照。':'实际历史记录见「查看快照」。'}</p>
+    ${fields}
+    <div id="scope-meta">私有文件只展示统计。${p?.selected?'运行目录仅可缩小管理员指定的范围。':''}${p?.gitSize!=null?'关联 Git 库 '+scopeSize(p.gitSize)+'，单独计量。':''}有工作树仍受保护时，共用 Git 历史继续保存，可能包含排除文件的旧版本。${global?'':'规则只作用于当前目录，嵌套项目独立设置。'}</div>
+    <div id="scope-result" aria-live="polite"></div>
+    ${global?'':`<div class="scope-tools" id="scope-filters" hidden><input type="search" maxlength="240" id="scope-search" aria-label="按相对路径查找" placeholder="搜索文件后回车">
+      ${scopeSelect('scope-kind','文件类型',{'':'全部公开类型',...Object.fromEntries(Object.entries(scopeKinds).filter(([k])=>k!=='private'))},'')}
+      ${scopeSelect('scope-status','是否纳入',{'':'全部候选',in:'已纳入',out:'已排除'},'')}
+      <button id="scope-find">查找</button></div>`}
+    <div id="scope-files"></div><p id="scope-error" role="alert"></p>
+    <div class="dialog-actions">${editing?`<button id="scope-preview">预览影响</button><button class="primary" id="scope-save" disabled>确认保存</button>`:''}</div>`;
+  document.body.append(dlg);
+  let sequence=0,ready=null,saving=false;
+  const field=id=>dlg.querySelector('#scope-'+id);
+  const lines=id=>field(id).value.split('\n').map(s=>s.trim()).filter(Boolean);
+  const requestBody=()=>({
+    path:p?.dir||'',revision:d.revision,catalog:d.catalog,
+    policy:!editing?rule:global?{exclude:lines('exclude')}:{mode:field('mode').value,include:lines('include'),exclude:lines('exclude')}
+  });
+  function invalidate(){
+    sequence++;ready=null;
+    field('save').disabled=true;
+    field('result').textContent='修改后请先预览影响。';
+    field('files').textContent='';field('error').textContent='';
+    if(!global)field('filters').hidden=true;
+    const mode=field('mode')?.value,off=['paused','excluded'].includes(mode);
+    if(!global)field('include-wrap').hidden=mode!=='only';
+    field('exclude-wrap').hidden=off;
+    field('help').textContent=off?(mode==='paused'?'暂停后保留原规则，手动改回自动或仅选文件后恢复。':'重新扫描仍会排除该路径。要重新保护，须在这里手动改回。'):
+      '每行一条，区分大小写。*.log 匹配各层日志，logs/ 匹配同名目录，src/ui/ 匹配指定子目录。* 和 ? 不跨目录。仅在安全候选范围内匹配，全局和目录排除优先。'+
+      (mode==='only'?'未匹配的源码和私有配置也会跳过。':'已跟踪的日志、媒体也可在这里排除。');
+  }
+  async function preview(page=0){
+    const request=requestBody(),token=++sequence;
+    ready=null;
+    if(editing)field('save').disabled=true;
+    field('result').textContent='正在计算范围…';field('error').textContent='';field('files').textContent='';
+    try{
+      const result=await api('source-protection/scope-preview',{...request,page,kind:field('kind')?.value||'',status:field('status')?.value||'',query:field('search')?.value||''});
+      if(token!==sequence||!dlg.open)return;
+      const t=result.totals;
+      if(global){
+        field('result').textContent=`${result.affected.length} 个目录将改变。排除规则也适用于后续发现的工作文件。`;
+        if(result.affected.length)field('files').innerHTML=table(['工作目录','调整前 → 后','调整后大小'],result.affected.map(([path,a,b,size])=>`<tr><td>${esc(path)}</td><td>${a} → ${b}</td><td>${scopeSize(size)}</td></tr>`));
+      }else{
+        field('result').innerHTML=`<strong>${editing?'原 '+result.before.count+' 项 → ':''}纳入 ${t.count} 项 · ${scopeSize(t.size)}</strong>　排除 ${t.skipped} 项 · ${scopeSize(t.skippedSize)}<div class="scope-breakdown">${Object.entries(t.types).map(([k,[n,size]])=>`<span>${scopeKinds[k]} ${n} · ${scopeSize(size)}</span>`).join('')}</div>`;
+        field('filters').hidden=false;
+        field('files').innerHTML=table(['相对路径','类型与大小','结果'],result.files.map(([name,size,k,reason])=>`<tr><td>${esc(name)}</td><td>${scopeKinds[k]} · ${scopeSize(size)}</td><td>${why[reason]||'纳入'}</td></tr>`))+
+          `<div class="scope-pages"><button id="scope-prev" ${page?'':'disabled'}>上一页</button>${result.found?1+page*30:0}–${Math.min(result.found,(page+1)*30)} / ${result.found}<button id="scope-next" ${(page+1)*30>=result.found?'disabled':''}>下一页</button></div>`;
+        field('prev').onclick=()=>preview(page-1);field('next').onclick=()=>preview(page+1);
+      }
+      if(!editing)return;
+      if(result.blocked.length)field('error').textContent='规则会清空目录，请重新调整或明确暂停。'+result.blocked.join('、');
+      else if(!d.writable)field('error').textContent='当前只能预览，请在调度空闲且有操作权限时刷新后保存。';
+      else {ready=request;field('save').disabled=false;}
+    }catch(ex){if(token===sequence){field('result').textContent='';field('error').textContent=ex.message;}}
+  }
+  dlg.onclose=()=>{sequence++;dlg.remove();if(button.isConnected)button.focus({preventScroll:true});};
+  dlg.oncancel=e=>{if(saving)e.preventDefault();};
+  field('close').onclick=()=>dlg.close();
+  if(editing){
+    field('fields').oninput=invalidate;
+    field('preview').onclick=()=>preview();
+    field('save').onclick=async()=>{
+      if(!ready||saving||JSON.stringify(ready)!==JSON.stringify(requestBody()))return;
+      saving=true;
+      dlg.querySelectorAll('button,input,textarea,select').forEach(b=>b.disabled=true);
+      try{
+        await api('source-protection/scope',{...ready,confirmation:'确认保存'});
+        dlg.close();await loadProtection();notice('保护范围已保存，将在下一次备份时应用。');
+      }catch(ex){
+        dlg.querySelectorAll('button,input,textarea,select').forEach(b=>b.disabled=false);
+        invalidate();field('error').textContent=ex.message;
+      }finally{saving=false;}
+    };
+    invalidate();
+  }
+  if(!global){
+    field('find').onclick=()=>preview();
+    field('search').onkeydown=e=>{if(e.key==='Enter')preview();};
+    field('kind').onchange=field('status').onchange=()=>preview();
+  }
+  dlg.showModal();
+  if(!editing)preview();
+}
+document.addEventListener('click',e=>{
+  const button=e.target.closest('[data-scope-content],[data-scope-edit],#scope-global');
+  if(button)openScopeDialog(button);
+});
 function sourceStorage(d){
   return table(['存储','最近成功','可用容量','最新快照','最近恢复通过'],sourceDisks.map((k,i)=>{
     const r=d.latest[k],proof=sourceLastDrill(k);
@@ -131,10 +265,10 @@ function renderProtection(){
   if(!d?.connected){
     body=`<div class="empty">${sourceUI.loading?'正在读取保护记录…':'未接入备份任务。请核对 Home 采集与执行计划。'}<button data-source-refresh>重新读取</button></div>`;
   }else{
-    const n=d.projects.length,missing=d.projects.filter(p=>sourceFilter(p,'missing')).length;
+    const n=d.projects.filter(p=>!scopeOff(p)).length,missing=d.projects.filter(p=>sourceFilter(p,'missing')).length;
     const late=d.projects.filter(p=>sourceFilter(p,'late')).length;
-    const verified=d.projects.filter(p=>sourceDisks.every(k=>sourceLastDrill(k,p.dir))).length;
-    alert=[alert,d.deferred?'任务延后 · '+d.deferred.reason+'，约 5 分钟后复查':'',...Object.entries(d.errors).map(([k,e])=>k+' · '+e),d.running?'任务执行中 · '+d.running:'',d.pending?'已登记隔离恢复，等待执行':'',
+    const verified=d.projects.filter(p=>!scopeOff(p)&&sourceDisks.every(k=>sourceLastDrill(k,p.dir))).length;
+    alert=[alert,d.deferred?'任务延后 · '+d.deferred.reason+'，约 5 分钟后复查':'',...Object.entries(d.errors).map(([k,e])=>k+' · '+e),d.pending?'已登记隔离恢复，等待执行':'',
       !d.enabled?'自动计划未启用':'',d.enabled&&!d.running&&Date.now()/1000-d.heartbeat>900?'调度心跳已过期':'',
       missing?missing+' 个目录缺少双盘快照':'',late?late+' 个目录的备份已过期':''].filter(Boolean).join('　');
     if(v==='overview'){
@@ -144,6 +278,7 @@ function renderProtection(){
         panel('需要处理','',`<div class="source-actions"><button data-source-open="scope">核对 ${d.missing.length} 个未纳入路径</button><button data-source-open="scope" data-source-filter="local">查看无远端目录</button><button data-source-open="history">查找历史快照</button></div>`);
     }
     if(v==='scope')body=sourceScope(d);
+    if(v==='business')body=sourceBusiness(d);
     if(v==='storage')body=panel('备份存储','每盘独立保存源码和私有配置。仅任务执行时核对挂载与仓库身份，刷新页面不会唤醒硬盘。',sourceStorage(d));
     if(v==='schedule')body=panel('备份计划','北京时间 · 最近心跳 '+sourceTime(d.heartbeat),table(['任务','计划窗口','最近结果'],[
       ['Backup1',d.settings.hourly?'每小时整点后':'已暂停',sourceTime(d.latest.backup1?.finished)],['Backup2',d.settings.daily?'每日 '+d.settings.daily_hour+':00 后':'已暂停',sourceTime(d.latest.backup2?.finished)],['隔离演练',d.settings.monthly?'每月 2 日 05:00 后轮换':'已暂停',sourceTime(d.drills[0]?.at)]
@@ -165,7 +300,7 @@ function renderProtection(){
     }
     if(['schedule','retention'].includes(v))body+='<div class="source-actions"><button id="edit-source-settings" '+(d.writable?'':'disabled')+'>调整计划与保留份数</button>'+(d.writable?'':'调度未就绪、执行中或当前无操作权限')+'</div>';
   }
-  $('content').innerHTML=`<div class="source-view"><div class="intro"><p class="muted">北京时间 · 工作目录检查 ${sourceTime(d?.scanned)}</p><button data-source-refresh>刷新记录</button></div>${alert?`<div class="resource-alert" role="alert">${esc(alert)}</div>`:''}${verticalTabs('source-protection','源码备份分区',Object.entries(protectionTabs).map(([key,label])=>({key,label})),v,body)}</div>`;
+  $('content').innerHTML=`<div class="source-view"><div class="intro"><p class="muted">北京时间 · 工作目录检查 ${sourceTime(d?.scanned)}${d?.running?' · 正在执行 '+esc(d.running):''}</p><button data-source-refresh>刷新记录</button></div>${alert?`<div class="resource-alert" role="alert">${esc(alert)}</div>`:''}${verticalTabs('source-protection','源码备份分区',Object.entries(protectionTabs).map(([key,label])=>({key,label})),v,body)}</div>`;
 }
 function sourceConfirm(id){
   const rec=sourceUI.data.history.find(r=>r.snapshots.source===id);
@@ -190,9 +325,9 @@ function sourceConfirm(id){
 document.addEventListener('click',e=>{
   const a=e.target.closest('[data-protect-dir], [data-source-open], [data-source-delta], [data-source-restore], [data-source-refresh], [data-source-all], [data-source-diff]')?.dataset;
   if(!a)return;
-  if(a.protectDir!==undefined){sourceUI.query=a.protectDir;sourceUI.filter='all';sourceUI.page=0;return;}
+  if(a.protectDir!==undefined){sourceUI.category='';sourceUI.query=a.protectDir;sourceUI.filter='all';sourceUI.page=0;return;}
   if(a.sourceOpen){
-    if(a.sourceOpen==='scope'){sourceUI.filter=a.sourceFilter||'all';sourceUI.query='';sourceUI.page=0;}
+    if(a.sourceOpen==='scope'){sourceUI.category='';sourceUI.filter=a.sourceFilter||'all';sourceUI.query='';sourceUI.page=0;}
     if(a.sourceOpen==='history'){sourceUI.project=a.projectPath||'';sourceUI.disk='';}
     selectViewModule('source-protection',a.sourceOpen);
   }
@@ -203,11 +338,17 @@ document.addEventListener('click',e=>{
   if(a.sourceAll!==undefined){sourceUI.project='';renderProtection();}
 });
 document.addEventListener('change',e=>{
+  if(e.target.id==='scope-category'){sourceUI.category=e.target.value;sourceUI.page=0;renderProtection();}
+  if(e.target.id==='business-kind'){sourceUI.businessKind=e.target.value;renderProtection();}
   if(e.target.id==='source-filter'){sourceUI.filter=e.target.value;sourceUI.page=0;renderProtection();}
   if(e.target.id==='source-disk'){sourceUI.disk=e.target.value;renderProtection();}
   if(e.target.id==='source-repo-filter'){sourceUI.repoFilter=e.target.value;renderCodeSync();}
 });
 document.addEventListener('input',e=>{
+  if(e.target.id==='business-query'){
+    sourceUI.businessQuery=e.target.value;const pos=e.target.selectionStart;renderProtection();
+    $('business-query').focus();$('business-query').setSelectionRange(pos,pos);return;
+  }
   if(e.target.id!=='source-query')return;
   sourceUI.query=e.target.value;const cursor=e.target.selectionStart;sourceUI.page=0;
   renderProtection();$('source-query').focus();$('source-query').setSelectionRange(cursor,cursor);

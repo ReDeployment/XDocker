@@ -6,6 +6,8 @@ import re
 import stat
 import subprocess
 
+import source_scope as scope
+
 EXCLUDE = set("""
 .git .cache node_modules .pnpm-store .nuxt .output .next .yarn .venv venv site-packages
 __pycache__ .pytest_cache .mypy_cache .ruff_cache .turbo .local .runtime .tools .px-plugin
@@ -240,5 +242,69 @@ def collect(config):
                     missing.add(str(alt))
     if not files or not rows:
         raise ValueError('empty-inventory')
-    return dict(results=sorted(rows, key=lambda r:r['dir']), common={str(p):v for p,v in common.items()},
-                missing=sorted(missing)), files
+    inventory = dict(results=sorted(rows, key=lambda r:r['dir']), common={str(p):v for p,v in common.items()},
+                     missing=sorted(missing))
+    return apply_scope(inventory, files, config) if '_scope' in config else (inventory, files)
+
+
+def apply_scope(inventory, files, config):
+    rules = scope.checked(config['_scope'])
+    rows = inventory['results']
+    roots = {Path(row['dir']): row for row in rows}
+    common = {Path(p) for p in inventory['common']}
+    candidates = {p: [] for p in roots}
+    meta, sizes, kept = {}, {}, {}
+    for path, (group, kind) in files.items():
+        if kind == 'git':
+            owner = next(parent for parent in path.parents if parent in common or parent in roots)
+            meta[path] = owner
+            count, size = sizes.get(owner, (0, 0))
+            sizes[owner] = count + 1, size + path.lstat().st_size
+            continue
+        owner = next(parent for parent in path.parents if parent in roots)
+        name = str(path.relative_to(owner))
+        candidates[owner].append((name, path.lstat().st_size, scope.kind_of(name, group)))
+
+    active, required = set(), set()
+    for root, items in candidates.items():
+        row = roots[root]
+        rule = rules['projects'].get(str(root), scope.DEFAULT)
+
+        def keep(name, size, kind, why):
+            if not why:
+                p = root/name
+                kept[p] = files[p]
+
+        totals = scope.evaluate(items, rule, rules['exclude'], keep)
+        row.update(category=scope.classification(row), totals=totals)
+        if row.get('common'):
+            shared = Path(row['common'])
+            row['gitSize'] = sizes.get(shared, (0, 0))[1]
+        if rule['mode'] not in scope.OFF and (totals['count'] or (not items and row.get('common') and rule['mode']=='auto')):
+            active.add(root)
+            if row.get('common'):
+                required.add(shared)
+
+    # An active worktree can depend on the object store of a paused checkout.
+    pending = list(required)
+    while pending:
+        shared = pending.pop()
+        alt = shared/'objects/info/alternates'
+        if alt.exists():
+            for line in alt.read_text().splitlines():
+                linked = (shared/'objects'/line).resolve().parent
+                if linked in common and linked not in required:
+                    required.add(linked)
+                    pending.append(linked)
+    for path, owner in meta.items():
+        if owner in required or owner in active:
+            kept[path] = files[path]
+
+    capture = config.pop('_capture', None)
+    if capture is not None:
+        capture.update(projects=rows, items={str(p): items for p, items in candidates.items()})
+    # Persist only the participating projects inside the encrypted snapshot.
+    selected = [{k:v for k,v in row.items() if k not in ('totals','gitSize','category')}
+                for row in rows if Path(row['dir']) in active]
+    inventory.update(results=selected, common={str(p):inventory['common'][str(p)] for p in required})
+    return inventory, kept
