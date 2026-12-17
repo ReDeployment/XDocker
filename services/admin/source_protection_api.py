@@ -88,8 +88,8 @@ def register_source_protection(app, state, audit):
         for item in report['projects']:
             path = item['dir']
             rule = config['projects'].get(path, scope.DEFAULT)
-            yield dict(item, policy=rule, version=scope.version(config, path),
-                       totals=overrides.get(path, item.get('totals')))
+            totals = overrides.get(path, item.get('totals'))
+            yield dict(item, policy=rule, version=(totals or {}).get('version',''), totals=totals)
 
     def business():
         try:

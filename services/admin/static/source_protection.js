@@ -146,7 +146,7 @@ function sourceBusiness(data){
   return panel('数据库与业务文件',`只读盘点于 ${sourceTime(b.checked)} · ${rows.length} 项。覆盖已识别的容器、挂载和管理库，按实例统计。`,
     '<p class="panel-body">源码快照只保护项目文件。业务库、上传文件、对象存储需要独立备份。一次导出或成功回执无法证明可恢复。这里不执行备份，也不实时探测服务。</p>'+
     `<div class="source-actions scope-tools"><input id="business-query" type="search" aria-label="按实例查找" placeholder="搜索实例" value="${esc(sourceUI.businessQuery)}">${scopeSelect('business-kind','数据类型',choices,sourceUI.businessKind)}</div>`+
-    table(['实例','数据与挂载位置','备份证据'],rows.map(r=>`<tr><td>${esc(r.name)}<small>${esc(({running:'运行中',exited:'已停止',native:'宿主机'})[r.state]||r.state)}</small></td><td>${esc(r.kind)}<small>${esc(r.storage)}</small></td><td>${esc(r.evidence)}${r.at?`<small>${sourceTime(r.at)}</small>`:''}</td></tr>`)));
+    '<div class="scope-list business-list">'+table(['实例','数据与挂载位置','备份证据'],rows.map(r=>`<tr><td>${esc(r.name)}<small>${esc(({running:'运行中',exited:'已停止',native:'宿主机'})[r.state]||r.state)}</small></td><td>${esc(r.kind)}<small>${esc(r.storage)}</small></td><td>${esc(r.evidence)}${r.at?`<small>${sourceTime(r.at)}</small>`:''}</td></tr>`))+'</div>');
 }
 function openScopeDialog(button){
   if($('scope-dialog'))return;
@@ -170,7 +170,7 @@ function openScopeDialog(button){
     <div id="scope-meta">私有文件只展示统计。${p?.selected?'运行目录仅可缩小管理员指定的范围。':''}${p?.gitSize!=null?'关联 Git 库 '+scopeSize(p.gitSize)+'，单独计量。':''}有工作树仍受保护时，共用 Git 历史继续保存，可能包含排除文件的旧版本。${global?'':'规则只作用于当前目录，嵌套项目独立设置。'}</div>
     <div id="scope-result" aria-live="polite"></div>
     ${global?'':`<div class="scope-tools" id="scope-filters" hidden><input type="search" maxlength="240" id="scope-search" aria-label="按相对路径查找" placeholder="搜索文件后回车">
-      ${scopeSelect('scope-kind','文件类型',{'':'全部公开类型',...Object.fromEntries(Object.entries(scopeKinds).filter(([k])=>k!=='private'))},'')}
+      ${scopeSelect('scope-kind','文件类型',{'':'全部可见类型',...Object.fromEntries(Object.entries(scopeKinds).filter(([k])=>k!=='private'))},'')}
       ${scopeSelect('scope-status','是否纳入',{'':'全部候选',in:'已纳入',out:'已排除'},'')}
       <button id="scope-find">查找</button></div>`}
     <div id="scope-files"></div><p id="scope-error" role="alert"></p>
@@ -301,6 +301,8 @@ function renderProtection(){
     if(['schedule','retention'].includes(v))body+='<div class="source-actions"><button id="edit-source-settings" '+(d.writable?'':'disabled')+'>调整计划与保留份数</button>'+(d.writable?'':'调度未就绪、执行中或当前无操作权限')+'</div>';
   }
   $('content').innerHTML=`<div class="source-view"><div class="intro"><p class="muted">北京时间 · 工作目录检查 ${sourceTime(d?.scanned)}${d?.running?' · 正在执行 '+esc(d.running):''}</p><button data-source-refresh>刷新记录</button></div>${alert?`<div class="resource-alert" role="alert">${esc(alert)}</div>`:''}${verticalTabs('source-protection','源码备份分区',Object.entries(protectionTabs).map(([key,label])=>({key,label})),v,body)}</div>`;
+  const active=$('view-source-protection-'+v);
+  if(active&&innerWidth<=720)active.parentElement.scrollLeft=Math.max(0,active.offsetLeft-active.parentElement.offsetLeft-12);
 }
 function sourceConfirm(id){
   const rec=sourceUI.data.history.find(r=>r.snapshots.source===id);

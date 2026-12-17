@@ -91,6 +91,12 @@ async function main(){
   await until("sourceUI.data?.connected && document.querySelector('#view-source-protection-overview')?.getAttribute('aria-selected')==='true'");
   await until('!sourceUI.loading');
   assert(await evaluate("sourceLastDrill('backup1',sourceUI.data.projects[0].dir) && !sourceVerified(sourceUI.data.latest.backup1)"));
+  if(width<=720){
+   assert(await evaluate("getComputedStyle(document.querySelector('#workspace-navigation')).display==='none'"));
+   await click('#sync-nav-toggle');
+   assert(await evaluate("getComputedStyle(document.querySelector('#workspace-navigation')).display!=='none'"));
+   await click('#sync-nav-toggle');
+  }
   await shot('protection-'+width);
   for(const tab of ['scope','storage','schedule','history','verify','retention','business','scope']){
    await click('[data-view="source-protection"][data-view-tab="'+tab+'"]');

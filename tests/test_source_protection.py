@@ -141,6 +141,13 @@ class ProtectionTests(unittest.TestCase):
         self.assertFalse(scope.matches('src/ui/v2/test.log',['src/*.log']))
         self.assertEqual(scope.kind_of('uploads/1.png','tracked'),'media')
         self.assertEqual(scope.kind_of('logs/last.log','private'),'private')
+        self.assertEqual(scope.kind_of('docs/log/notes.md','source'),'docs')
+        self.assertEqual(scope.kind_of('a.log.2','source'),'log')
+        data=[('test.log', 0, 'log'),('notes.md', 1, 'docs')]
+        self.assertEqual(scope.evaluate(data,scope.DEFAULT,['*.tgz'])['version'],'')
+        changed=scope.evaluate(data,scope.DEFAULT,['*.log'])['version']
+        self.assertTrue(changed)
+        self.assertEqual(changed,scope.evaluate(data,scope.DEFAULT,['*.log','*.zip'])['version'])
 
     def test_scope_repeated_scan_and_projection(self):
         self.addCleanup(os.umask,os.umask(0o077))

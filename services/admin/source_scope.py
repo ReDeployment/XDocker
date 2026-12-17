@@ -38,14 +38,6 @@ def checked(config):
     return config
 
 
-def version(config, path):
-    rule = config['projects'].get(path, DEFAULT)
-    if not config['exclude'] and rule == DEFAULT:
-        return ''
-    raw = json.dumps([config['exclude'], rule], sort_keys=True).encode()
-    return sha256(raw).hexdigest()[:20]
-
-
 def classification(row):
     if 'selected' in row:
         return 'runtime'
@@ -61,7 +53,7 @@ def kind_of(name, group):
         return 'private'
     name = name.lower()
     ext = name.rsplit('.', 1)[-1]
-    if re.search(r'(^|/)logs?/|\.log($|\.)', name):
+    if re.search(r'\.log(?:\.\d+)?$', name):
         return 'log'
     if ext in ('db', 'sqlite', 'sqlite3', 'dump', 'pgdump', 'db-wal', 'db-shm', 'bak'):
         return 'database'
@@ -111,9 +103,11 @@ def reason(name, rule, globally):
 
 def evaluate(items, rule, globally, visit=None):
     total = dict(count=0, size=0, skipped=0, skippedSize=0, private=0, types={})
+    omitted = []
     for name, size, kind in items:
         why = reason(name, rule, globally)
         if why:
+            omitted.append(name)
             total['skipped'] += 1
             total['skippedSize'] += size
         else:
@@ -126,4 +120,6 @@ def evaluate(items, rule, globally, visit=None):
             row[1] += size
         if visit:
             visit(name, size, kind, why)
+    # Compare effective omissions. A global edit need not invalidate every receipt.
+    total['version'] = sha256(json.dumps(sorted(omitted)).encode()).hexdigest()[:20] if omitted else ''
     return total

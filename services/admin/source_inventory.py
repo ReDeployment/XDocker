@@ -277,6 +277,8 @@ def apply_scope(inventory, files, config):
 
         totals = scope.evaluate(items, rule, rules['exclude'], keep)
         row.update(category=scope.classification(row), totals=totals)
+        if totals['version']:
+            row['scope_version'] = totals['version']
         if row.get('common'):
             shared = Path(row['common'])
             row['gitSize'] = sizes.get(shared, (0, 0))[1]

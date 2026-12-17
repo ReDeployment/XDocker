@@ -68,3 +68,17 @@
   #scope-dialog :is(th,td) {font-size:12px;padding:7px 4px}
   #scope-dialog th:first-child {width:40%}
 }
+
+.business-list th:last-child {width:37%}
+@media(max-width:720px){
+  .shell:has(.source-view) .sidebar {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:6px 14px}
+  .shell:has(.source-view) #sync-nav-toggle {display:block;min-height:44px;color:white;background:transparent;border:0}
+  .shell:has(.source-view) #workspace-navigation {grid-column:1/-1}
+  .shell:has(.source-view) #sync-nav-toggle[aria-expanded="false"]+nav {display:none}
+  .workspace:has(.source-view)>header {padding:8px 14px;min-height:52px}
+  .workspace:has(.source-view)>header h1 {font-size:20px}
+  .workspace:has(.source-view) main {padding:10px 12px}
+  .source-view .vertical-tab-list {position:relative}
+  .business-list td:last-child {color:#274c84}
+  .scope-buttons button {min-height:40px}
+}
