@@ -150,6 +150,25 @@ class ProtectionTests(unittest.TestCase):
             self.assertNotIn('private',json.dumps(diff))
             self.assertEqual((p/'changed.py').read_text(),'changed')
 
+    def test_busy_poll_leaves_job_and_state_intact(self):
+        self.addCleanup(os.umask,os.umask(0o077))
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp).resolve()
+            sp.save(base/'policy.json',dict(enabled=True,host=sp.socket.gethostname(),
+                devices={k:{'uuid':k} for k in sp.DISKS}))
+            sp.save(base/'request.json',{'snapshot':'c'*64})
+            sp.save(base/'report.json',{'running':'backup1','heartbeat':1})
+            with (base/'runner.lock').open('a') as active:
+                sp.fcntl.flock(active,sp.fcntl.LOCK_EX)
+                with patch('builtins.print') as notice:
+                    sp.run(base,'tick')
+                    notice.assert_called_once()
+                with self.assertRaises(BlockingIOError):
+                    sp.run(base,'backup2')
+            self.assertEqual(sp.read(base/'report.json'),{'running':'backup1','heartbeat':1})
+            self.assertEqual(sp.read(base/'request.json'),{'snapshot':'c'*64})
+            self.assertFalse((base/'last-request.json').exists())
+
     def test_deferred_restore_stays_queued(self):
         self.addCleanup(os.umask,os.umask(0o077))
         with tempfile.TemporaryDirectory() as tmp:

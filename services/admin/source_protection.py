@@ -308,7 +308,14 @@ def run(base, action):
     require(policy['host']==socket.gethostname(), 'wrong-host')
     require(len({policy['devices'][k]['uuid'] for k in DISKS})==2, 'shared-volume')
     with (base/'runner.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            # A poll is advisory. Never consume a request or touch the active writer's state.
+            if action != 'tick':
+                raise
+            print('Source protection is busy. Deferring this poll until the next timer tick.')
+            return
         path = base/'report.json'
         state = read(path) if path.exists() else dict(projects=[], history=[], drills=[], errors={}, latest={})
         now = datetime.now(ZONE)
