@@ -42,6 +42,10 @@ def checked(config):
 def classification(row):
     if 'selected' in row:
         return 'runtime'
+    # Validation jobs unpack a pair of source trees below a random workspace.
+    # Do not opt a real Git checkout out on the basis of a similar name.
+    if not row.get('common') and re.search(r'/\.sample-confirm-[A-Za-z0-9]{6,12}/src/', row['dir']):
+        return 'copy'
     if re.search(r'/(?:artifacts(?:-|/)|\.runtime/|\.dataset-build\.|\.powerx-|tmp/)|\.rollback-', row['dir']):
         return 'copy'
     if row.get('gitdir') != row.get('common') or row.get('category') in ('tree', 'release'):

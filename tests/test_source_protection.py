@@ -176,6 +176,16 @@ class ProtectionTests(unittest.TestCase):
             self.assertEqual(inv.collect(policy),(selected,files))
             self.assertEqual(scope.default_policy(dict(dir=str(workspace/'artifacts/runtime'),selected=2)),scope.DEFAULT)
 
+    def test_validation_source_copies(self):
+        root='/workspace/.sample-confirm-X7a1Cc/src/'
+        for subdir in ('backend','web-admin'):
+            row=dict(dir=root+subdir)
+            self.assertEqual(scope.default_policy(row),scope.DEFAULT_OFF)
+            self.assertEqual(scope.effective_policy(row,dict(projects={row['dir']:scope.DEFAULT})),scope.DEFAULT)
+            self.assertEqual(scope.default_policy(dict(row,common='/repo/.git',gitdir='/repo/.git')),scope.DEFAULT)
+        for path in ('/workspace/sample-confirm-X7a1Cc/src/backend','/workspace/.sample-confirm-X7a1Cc/docs'):
+            self.assertEqual(scope.default_policy(dict(dir=path)),scope.DEFAULT)
+
     def test_default_off_preview_and_opt_in(self):
         self.addCleanup(os.umask,os.umask(0o077))
         from flask import Flask
