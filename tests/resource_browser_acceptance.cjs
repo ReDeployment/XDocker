@@ -103,6 +103,10 @@ async function main(){
    await until("document.querySelector('#view-source-protection-"+tab+"')?.getAttribute('aria-selected')==='true'");
    assert(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'overflow '+width+' '+tab);
    if(tab==='verify'){
+    assert(await evaluate("document.querySelector('.verify-switch').getBoundingClientRect().top>=document.querySelector('.source-view .vertical-tab-list').getBoundingClientRect().bottom || innerWidth>720"),'covered cleanup controls '+width);
+    await click('[data-verify-pane="1"]');
+    assert(await evaluate("!!document.querySelector('.cleanup-summary')"));
+    await click('[data-verify-pane="0"]');
     await click('[data-source-diff]');
     await until("document.querySelector('#source-diff-dialog')?.open");
     assert(await evaluate("document.querySelector('#source-diff-dialog').textContent.includes('edited<script>.py')&&!document.querySelector('#source-diff-dialog script')"));

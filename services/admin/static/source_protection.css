@@ -78,7 +78,8 @@
   .workspace:has(.source-view)>header {padding:8px 14px;min-height:52px}
   .workspace:has(.source-view)>header h1 {font-size:20px}
   .workspace:has(.source-view) main {padding:10px 12px}
-  .source-view .vertical-tab-list {position:relative}
+  .source-view .vertical-tab-list {position:relative;top:auto;margin-bottom:12px}
+  .verify-switch button {min-height:40px}
   .business-list td:last-child {color:#274c84}
   .scope-buttons button {min-height:40px}
 }
