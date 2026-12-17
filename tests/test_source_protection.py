@@ -210,6 +210,75 @@ class ProtectionTests(unittest.TestCase):
             self.assertEqual(client.post(url+'/scope',json=dict(payload('auto'),path='',policy=dict(exclude=['*']))).status_code,400)
             self.assertEqual((base/'catalog.json').stat().st_mode&0o077,0)
 
+    def test_batch_scope_atomic_preview_and_resume(self):
+        self.addCleanup(os.umask,os.umask(0o077))
+        from flask import Flask
+        from source_protection_api import register_source_protection
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp)/'source-protection'
+            base.mkdir(mode=0o700)
+            roots=[Path(tmp)/name for name in ('one','two','unrelated')]
+            for p in roots:
+                p.mkdir()
+                (p/'file.py').write_text('pass')
+                (p/'notes.md').write_text('local')
+            sp.save(base/'policy.json',dict(enabled=True,roots=[],include=list(map(str,roots)),
+                    host=sp.socket.gethostname(),devices={k:{'uuid':k} for k in sp.DISKS}))
+            sp.save(base/'scope.json',dict(scope.EMPTY,projects={
+                str(roots[0]):dict(scope.DEFAULT,mode='only',include=['*.py']),
+                str(roots[1]):dict(scope.DEFAULT,exclude=['*.md'])}))
+            sp.run(base,'scan')
+            app=Flask(__name__)
+            app.config.update(NATIVE_MODE=True,NATIVE_OPERATIONS_ENABLED=True)
+            events=[]
+            register_source_protection(app,tmp,lambda *args:events.append(args))
+            client=app.test_client()
+            url='/api/source-protection'
+            def request_data(operation):
+                d=client.get(url).get_json()
+                return dict(catalog=d['catalog'],revision=d['revision'],indices=[0,1],operation=operation)
+            def preview(data):
+                return client.post(url+'/scope-preview',json=data)
+            def save(data):
+                return client.post(url+'/scope',json=dict(data,confirmation='确认保存')).status_code
+            initial=(base/'scope.json').read_bytes()
+            batch=request_data('excluded')
+            for indices in ([],[True,1],[0,3],[0,-1],[1,1],[0,'1']):
+                self.assertEqual(preview(dict(batch,indices=indices)).status_code,400)
+            self.assertEqual(preview(dict(batch,operation='bad')).status_code,400)
+            self.assertEqual(preview(dict(batch,path='')).status_code,400)
+            self.assertEqual(save(dict(batch,indices=[0,1,2])),400)
+            result=preview(batch).get_json()
+            self.assertEqual([c['count'] for c in result['changes']],[0,0])
+            self.assertTrue(all(c['risk'] for c in result['changes']))
+            batch['preview']=result['preview']
+            self.assertEqual(save(batch),409)
+            batch['reviewed']=True
+            self.assertEqual(save(dict(batch,indices=[1])),409)
+            self.assertEqual(save(dict(batch,catalog='stale')),409)
+            app.config['NATIVE_OPERATIONS_ENABLED']=False
+            self.assertEqual(save(batch),409)
+            app.config['NATIVE_OPERATIONS_ENABLED']=True
+            with (base/'runner.lock').open('a') as lock:
+                sp.fcntl.flock(lock,sp.fcntl.LOCK_EX)
+                self.assertEqual(save(batch),409)
+            self.assertEqual((base/'scope.json').read_bytes(),initial)
+            self.assertEqual(save(batch),200)
+            self.assertEqual(save(batch),409)
+            self.assertEqual(len(events),1)
+            sp.run(base,'scan')
+            self.assertFalse(preview(request_data('paused')).get_json()['changes'])
+            rows=client.get(url).get_json()['projects']
+            self.assertEqual([r['totals']['count'] for r in rows],[0,0,2])
+            resume=request_data('resume')
+            resume['preview']=preview(resume).get_json()['preview']
+            self.assertEqual(save(resume),200)
+            sp.run(base,'scan')
+            rows=client.get(url).get_json()['projects']
+            self.assertEqual([r['totals']['count'] for r in rows],[1,1,2])
+            self.assertEqual(rows[0]['policy']['mode'],'only')
+            self.assertEqual(rows[1]['policy']['exclude'],['*.md'])
+
     def test_selected_files_and_privacy(self):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp).resolve()
