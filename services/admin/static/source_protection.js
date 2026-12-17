@@ -6,7 +6,7 @@ const sourceDisks=['backup1','backup2'];
 const sourceTime=stamp=>stamp?date(stamp*1000):'暂无记录';
 function resetProtection(){
   Object.assign(sourceUI,{data:null,error:'',loading:false,epoch:sourceUI.epoch+1,query:'',filter:'all',repoFilter:'all',page:0,disk:'',project:'',pending:false});
-  $('source-restore-dialog')?.remove();
+  $('source-restore-dialog')?.remove();$('source-settings-dialog')?.remove();
 }
 async function loadProtection(){
   if(!loggedIn||sourceUI.loading)return;
@@ -101,7 +101,7 @@ function renderProtection(){
     if(v==='scope')body=sourceScope(d);
     if(v==='storage')body=panel('备份存储','每盘独立保存源码和私有配置。仅任务执行时核对挂载与仓库身份，刷新页面不会唤醒硬盘。',sourceStorage(d));
     if(v==='schedule')body=panel('备份计划','北京时间 · 最近心跳 '+sourceTime(d.heartbeat),table(['任务','计划窗口','最近结果'],[
-      ['Backup1','每小时整点后',sourceTime(d.latest.backup1?.finished)],['Backup2','每日 04:00 后',sourceTime(d.latest.backup2?.finished)],['隔离演练','每月 2 日 05:00 后轮换',sourceTime(d.drills[0]?.at)]
+      ['Backup1',d.settings.hourly?'每小时整点后':'已暂停',sourceTime(d.latest.backup1?.finished)],['Backup2',d.settings.daily?'每日 '+d.settings.daily_hour+':00 后':'已暂停',sourceTime(d.latest.backup2?.finished)],['隔离演练',d.settings.monthly?'每月 2 日 05:00 后轮换':'已暂停',sourceTime(d.drills[0]?.at)]
     ].map(r=>'<tr>'+r.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>'))+`<p class="panel-body">同一时间运行一项任务。GitHub 推送独立授权，前往 <a href="#code-sync/schedules">推送计划</a> 管理。</p>`);
     if(v==='history'){
       const records=d.history.filter(r=>(!sourceUI.disk||r.disk===sourceUI.disk)&&(!sourceUI.project||r.paths.includes(sourceUI.project)));
@@ -111,7 +111,8 @@ function renderProtection(){
         (!d.writable?'<p class="panel-body">仅管理员在任务空闲、调度正常时可发起恢复。</p>':''));
     }
     if(v==='verify')body=panel('恢复验证','逐文件核对 SHA-256、权限、Git 对象和工作树归属。',table(['恢复时间','快照','核对结果','隔离目录'],d.drills.map(r=>`<tr><td>${sourceTime(r.at)}<small>${esc(r.disk)}</small></td><td>${esc(r.snapshots.source.slice(0,12))}</td><td>${r.files} 个条目 · ${r.repositories} 份 Git 存储<small>${r.directories} 个目录</small></td><td>${esc(r.archive)}/recovered</td></tr>`)));
-    if(v==='retention')body=panel('保留策略','保留预算。当前仅预览，未启用删除或压缩。',table(['磁盘','每小时','每日','每周','每月'],['24','—'].map((h,i)=>`<tr><td>Backup${i+1}</td><td>${h}</td><td>30</td><td>12</td><td>12</td></tr>`)));
+    if(v==='retention')body=panel('保留策略','基于可见快照预览，不自动删除。',table(['磁盘','每小时','每日','每周','每月','预留 / 待核对'],sourceDisks.map((k,i)=>`<tr><td>Backup${i+1}</td><td>${i?'—':d.settings.hours}</td><td>${d.settings.days}</td><td>${d.settings.weeks}</td><td>${d.settings.months}</td><td>${d.preview[k].kept} / ${d.preview[k].review}</td></tr>`)));
+    if(['schedule','retention'].includes(v))body+='<div class="source-actions"><button id="edit-source-settings" '+(d.writable?'':'disabled')+'>调整计划与保留份数</button>'+(d.writable?'':'调度未就绪、执行中或当前无操作权限')+'</div>';
   }
   $('content').innerHTML=`<div class="source-view"><div class="intro"><p class="muted">工作目录检查 · ${sourceTime(d?.scanned)}</p><button data-source-refresh>刷新记录</button></div>${alert?`<div class="resource-alert" role="alert">${esc(alert)}</div>`:''}${verticalTabs('source-protection','源码备份分区',Object.entries(protectionTabs).map(([key,label])=>({key,label})),v,body)}</div>`;
 }
@@ -139,7 +140,11 @@ document.addEventListener('click',e=>{
   const a=e.target.closest('[data-protect-dir], [data-source-open], [data-source-delta], [data-source-restore], [data-source-refresh], [data-source-all]')?.dataset;
   if(!a)return;
   if(a.protectDir!==undefined){sourceUI.query=a.protectDir;sourceUI.filter='all';sourceUI.page=0;return;}
-  if(a.sourceOpen){sourceUI.filter=a.sourceFilter||'all';sourceUI.query='';sourceUI.page=0;sourceUI.project=a.projectPath||'';selectViewModule('source-protection',a.sourceOpen);}
+  if(a.sourceOpen){
+    if(a.sourceOpen==='scope'){sourceUI.filter=a.sourceFilter||'all';sourceUI.query='';sourceUI.page=0;}
+    if(a.sourceOpen==='history'){sourceUI.project=a.projectPath||'';sourceUI.disk='';}
+    selectViewModule('source-protection',a.sourceOpen);
+  }
   if(a.sourceDelta){sourceUI.page+=Number(a.sourceDelta);renderProtection();}
   if(a.sourceRestore)sourceConfirm(a.sourceRestore);
   if(a.sourceRefresh!==undefined)loadProtection();
@@ -154,4 +159,27 @@ document.addEventListener('input',e=>{
   if(e.target.id!=='source-query')return;
   sourceUI.query=e.target.value;const cursor=e.target.selectionStart;sourceUI.page=0;
   renderProtection();$('source-query').focus();$('source-query').setSelectionRange(cursor,cursor);
+});
+
+document.addEventListener('click',e=>{
+  if(e.target.id!=='edit-source-settings'||$('source-settings-dialog'))return;
+  const previous=sourceUI.data.settings;
+  const dlg=document.createElement('dialog');
+  dlg.id='source-settings-dialog';
+  dlg.innerHTML=`<form><h2>调整计划与保留份数</h2>
+    ${[['hourly','Backup1 每小时'],['daily','Backup2 每天'],['monthly','每月恢复验证']].map(([k,title])=>`<label><input type="checkbox" name="${k}" ${previous[k]?'checked':''}>${title}</label>`).join('')}
+    ${[['daily_hour','每日开始时间（北京时间，小时）'],['hours','小时版本'],['days','每日版本'],['weeks','每周版本'],['months','每月版本']].map(([k,title])=>`<label>${title}<input type="number" required min="${k==='daily_hour'?0:1}" max="${k==='daily_hour'?23:365}" value="${previous[k]}" name="${k}"></label>`).join('')}
+    <p>取消勾选将暂停相应自动保护。保留份数用于预览，不会删除已有快照。</p>
+    <p role="alert"></p><div class="dialog-actions"><button type="button">取消</button><button type="submit" class="primary">保存计划</button></div></form>`;
+  document.body.append(dlg);dlg.onclose=()=>dlg.remove();dlg.querySelector('button').onclick=()=>dlg.close();
+  dlg.querySelector('form').onsubmit=async event=>{
+    event.preventDefault();if(sourceUI.pending)return;
+    const form=new FormData(event.currentTarget),settings={};
+    for(const [k,v] of Object.entries(previous))settings[k]=typeof v==='boolean'?form.has(k):Number(form.get(k));
+    sourceUI.pending=true;
+    try{await api('source-protection/settings',{settings,previous,confirmation:'保存计划'});dlg.close();await loadProtection();notice('源码备份计划已保存。');}
+    catch(ex){dlg.querySelector('[role=alert]').textContent=ex.message;}
+    finally{sourceUI.pending=false;}
+  };
+  dlg.showModal();
 });

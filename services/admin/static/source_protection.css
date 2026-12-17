@@ -16,3 +16,8 @@
   .source-view .panel {overflow-x:auto}
   .source-view .intro {flex-wrap:wrap;gap:6px}
 }
+#source-settings-dialog form {display:grid;gap:12px}
+#source-settings-dialog label {display:flex;gap:8px;align-items:center}
+#source-settings-dialog input[type=checkbox]{width:auto}
+#source-settings-dialog input[type=number]{width:92px;margin-left:auto}
+@media(max-width:720px){.source-view .vertical-tab-list{flex-direction:row;position:static}.source-view .vertical-tabview{display:block}.source-view .vertical-tab-list button{width:auto}}

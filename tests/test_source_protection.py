@@ -21,6 +21,14 @@ class ProtectionTests(unittest.TestCase):
         self.assertIsNone(inv.category('uploads/avatars/id.png','added'))
         self.assertIsNone(inv.category('objects/info/commit-graph','git'))
 
+    def test_settings_and_preview(self):
+        from source_protection_api import checked_settings, preview, DEFAULTS
+        for change in ({'daily_hour':24},{'days':0},{'hours':True},{'daily':1},{'path':'/' }):
+            with self.assertRaises(ValueError):
+                checked_settings({**DEFAULTS,**change})
+        rows=[dict(disk='backup1',finished=1700000000-i*3600,snapshots={'source':str(i)}) for i in range(3)]
+        self.assertEqual(preview(rows, DEFAULTS)['backup1'],dict(kept=3,review=0))
+
     def test_calendar(self):
         now=datetime(2026,12,17,3,30,tzinfo=sp.ZONE)
         record={'finished':now.timestamp()-3600}

@@ -105,6 +105,11 @@ async function main(){
   await click('[data-view="source-protection"][data-view-tab="scope"]');
   assert.equal(await evaluate("document.querySelector('#source-query').value"),'project');
  }
+ await click('[data-view="source-protection"][data-view-tab="schedule"]');
+ await click('#edit-source-settings');
+ await evaluate("document.querySelector('#source-settings-dialog input[name=days]').value='32';document.querySelector('#source-settings-dialog form').requestSubmit()");
+ await until("sourceUI.data.settings?.days===32 && !sourceUI.loading");
+ await click('[data-view="source-protection"][data-view-tab="scope"]');
  await click('[data-project-path]');await click('[data-source-restore]');
  await evaluate("document.querySelector('#source-restore-dialog input').value='aaaaaaaaaaaa';document.querySelector('#source-restore-dialog form').requestSubmit()");
  await until('sourceUI.data?.pending');

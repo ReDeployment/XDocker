@@ -215,13 +215,13 @@ def restore(config, record):
     return result
 
 
-def due(disk, record, now):
+def due(disk, record, now, daily_hour=4):
     if not record:
         return True
     then = datetime.fromtimestamp(record['finished'], ZONE)
     if disk == 'backup1':
         return now.replace(minute=0,second=0,microsecond=0)>then
-    return now.hour >= 4 and now.date()>then.date()
+    return now.hour >= daily_hour and now.date()>then.date()
 
 
 def run(base, action):
@@ -249,12 +249,14 @@ def run(base, action):
             if not state['enabled']:
                 save(path,state)
                 return
+            prefs=read(base/'settings.json') if (base/'settings.json').exists() else {}
             # One backup at a time. Let the less frequent disk catch up first.
-            pending=[d for d in reversed(DISKS) if due(d,state['latest'].get(d),now)
+            pending=[d for d in reversed(DISKS) if prefs.get('hourly' if d=='backup1' else 'daily',True)
+                     and due(d,state['latest'].get(d),now,prefs.get('daily_hour',4))
                      and stamp-state.get('attempts',{}).get(d,0)>=1800]
             if pending:
                 action=pending[0]
-            elif now.day>=2 and now.hour>=5 and state.get('drill_month')!=now.strftime('%Y-%m'):
+            elif prefs.get('monthly',True) and now.day>=2 and now.hour>=5 and state.get('drill_month')!=now.strftime('%Y-%m'):
                 action='monthly'
             else:
                 save(path,state)
