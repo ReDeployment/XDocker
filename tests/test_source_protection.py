@@ -460,6 +460,140 @@ class ProtectionTests(unittest.TestCase):
             self.assertNotIn('deferred',state)
             self.assertEqual(state['events'][0]['status'],'失败')
 
+    def test_generated_copy_does_not_enter_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.production_paths(tmp)
+            root=Path(tmp).resolve()/'workspace'
+            repo=root/'real'
+            repo.mkdir(parents=True)
+            (repo/'go.mod').write_text('real')
+            cfg=dict(roots=[str(root)],include=[],_scope=scope.EMPTY,_backup=True)
+            baseline=inv.collect(cfg)
+            generated=root/'.craft-build-qkVdci/src/backend'
+            generated.mkdir(parents=True)
+            for name in ('go.mod','sample.go','.env'):
+                (generated/name).write_text('sample')
+            self.assertEqual(inv.collect(cfg),baseline)
+            capture={}
+            self.assertEqual(inv.collect(dict(cfg,_capture=capture)),baseline)
+            self.assertEqual(len(capture['items'][str(generated)]),3)
+            cfg['_scope']=dict(scope.EMPTY,projects={str(generated):scope.DEFAULT})
+            self.assertIn(generated/'sample.go',inv.collect(cfg)[1])
+            self.assertEqual(scope.classification(dict(dir=str(generated),common='/git',gitdir='/git')),'project')
+            self.assertEqual(scope.classification(dict(dir=str(root/'.craft-build-work/src/project'))),'project')
+
+    def fixture_job(self,kind='drill'):
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        policy={'archive':str(Path(temp.name).resolve())}
+        state={}
+        folder=sp.new_archive(policy,'source-backup1' if kind=='stage' else 'source-restore-backup1')
+        target=folder/'recovered'
+        target.mkdir()
+        (target/'copy').write_text('scratch')
+        (folder/'verification.json').write_text('evidence')
+        item=sp.cleanup.register(state,folder,kind,'backup1',{'source':'a'*64,'private':'b'*64})
+        return policy,state,folder,target,item
+
+    def test_release_verified_drill_only(self):
+        cfg,state,job,target,item=self.fixture_job()
+        (target/'link').symlink_to(job/'verification.json')
+        state['drills']=[dict(resource=item['id'])]
+        sp.cleanup.finish(cfg,item,True)
+        sp.cleanup.release(cfg,item,None,immediate=True)
+        sp.cleanup.compact(state)
+        self.assertEqual(item['status'],'released')
+        self.assertGreater(item['size'],0)
+        self.assertIn('released',state['drills'][0])
+        self.assertFalse(target.exists())
+        self.assertEqual((job/'verification.json').read_text(),'evidence')
+
+    def test_defer_failed_cleanup_and_check_pair(self):
+        cfg,state,job,target,item=self.fixture_job()
+        sp.cleanup.finish(cfg,item,False)
+        self.assertEqual(item['due']-item['finished'],86400)
+        sp.cleanup.release(cfg,item,None)
+        self.assertTrue(target.exists())
+        item['due']=0
+        def missing(*args):
+            raise ValueError('missing-receipt')
+        sp.cleanup.release(cfg,item,missing)
+        self.assertEqual(item['status'],'review')
+        self.assertTrue(target.exists())
+
+    def test_interrupted_job_and_failed_stage(self):
+        cfg,state,job,target,item=self.fixture_job('stage')
+        (job/'source.raw').write_text('names')
+        (job/'source.errors').write_text('failed')
+        sp.maintain(cfg,state,0)
+        self.assertEqual(item['status'],'waiting')
+        item['due']=0
+        with patch.object(sp,'hold_reason',return_value=''):
+            sp.maintain(cfg,state,1)
+        self.assertEqual(item['status'],'released')
+        self.assertFalse((job/'source.raw').exists())
+        self.assertTrue((job/'source.errors').exists())
+        self.assertTrue(target.is_dir())
+
+    def test_changed_busy_and_unsafe_targets_are_not_removed(self):
+        for reason in ('changed','busy','escape','symlink','replaced'):
+            cfg,state,job,target,item=self.fixture_job()
+            sp.cleanup.finish(cfg,item,True)
+            if reason=='replaced':
+                target.rename(job/'store')
+                target.mkdir()
+                (target/'copy').write_text('different')
+                sp.cleanup.finish(cfg,item,True)
+            if reason=='changed':
+                (target/'copy').write_text('important')
+            if reason=='escape':
+                item['name']='../'+item['name']
+            if reason=='symlink':
+                target.rename(job/'store')
+                target.symlink_to(job/'store')
+            with patch.object(sp.cleanup,'in_use',return_value=reason=='busy'):
+                sp.cleanup.release(cfg,item,lambda *a:None)
+            self.assertIn(item['status'],['review','waiting'])
+            self.assertTrue((target/'copy').exists())
+
+    def test_manual_release_request_has_no_path(self):
+        from flask import Flask
+        from source_protection_api import register_source_protection
+        cfg,state,job,target,item=self.fixture_job('manual')
+        sp.cleanup.finish(cfg,item,True)
+        sp.cleanup.release(cfg,item,None)
+        self.assertTrue(target.exists())
+        self.assertEqual(item['status'],'kept')
+        state.update(enabled=True,heartbeat=sp.time.time())
+        base=job/'source-protection'
+        base.mkdir(mode=0o700)
+        sp.save(base/'report.json',state)
+        app=Flask(__name__)
+        app.config.update(NATIVE_MODE=True,NATIVE_OPERATIONS_ENABLED=False)
+        register_source_protection(app,str(job),lambda *a:None)
+        client=app.test_client()
+        request=dict(id=item['id'],confirmation=item['id'][:12])
+        def post(**change):
+            return client.post('/api/source-protection/release',json={**request,**change}).status_code
+        self.assertEqual(post(),409)
+        app.config['NATIVE_OPERATIONS_ENABLED']=True
+        self.assertEqual(post(path=str(target)),400)
+        self.assertEqual(post(confirmation='wrong'),400)
+        self.assertEqual(post(),202)
+        self.assertEqual(post(),409)
+        queued=sp.read(base/'report.json')['temporary'][0]
+        self.assertEqual(queued['status'],'queued')
+        sp.cleanup.release(cfg,queued,lambda *a:None)
+        self.assertFalse(target.exists())
+
+    def test_monthly_reuses_only_exact_pair_in_same_month(self):
+        now=datetime(2026,12,17,13,tzinfo=sp.ZONE)
+        rec=dict(disk='backup1',snapshots={'source':'a','private':'b'})
+        state=dict(drills=[dict(rec,at=now.timestamp())])
+        self.assertTrue(sp.same_drill(state,rec,now))
+        self.assertFalse(sp.same_drill(state,dict(rec,snapshots={'source':'a','private':'c'}),now))
+        self.assertFalse(sp.same_drill(state,rec,now.replace(month=11)))
+
     def test_visibility_review(self):
         from code_sync import visibility_review
         with tempfile.TemporaryDirectory() as tmp:

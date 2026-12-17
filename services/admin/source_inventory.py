@@ -134,6 +134,12 @@ def collect(config):
     boundary = roots + explicit
     missing, files, rows, common = set(), {}, [], {}
     projects = discover(roots, explicit, missing)
+    project_rules = scope.checked(config['_scope']) if '_scope' in config else None
+    # Collect candidate names for the UI. The consistency recheck only needs
+    # included files. Never relax checks for a Git checkout or an explicit opt-in.
+    def skip_copy(p):
+        return (project_rules is not None and scope.generated_copy(p) and not os.path.lexists(p/'.git')
+                and scope.effective_policy(dict(dir=str(p)), project_rules)['mode'] in scope.OFF)
 
     for base, rules in selected.items():
         if not allowed(base, [base]) or not base.is_dir():
@@ -203,7 +209,8 @@ def collect(config):
     while todo:
         p = todo.pop()
         if not os.path.lexists(p/'.git'):
-            walk(p, 'files')
+            if not (config.get('_backup') and '_capture' not in config and skip_copy(p)):
+                walk(p, 'files')
             rows.append(dict(dir=str(p), remote=False, branch='文件目录', head='', changed=None, ahead=None))
             continue
         if (p/'.git').is_symlink():
@@ -240,6 +247,10 @@ def collect(config):
             for line in alt.read_text().splitlines():
                 if (shared/'objects'/line).resolve() not in {p/'objects' for p in common}:
                     missing.add(str(alt))
+    # A disappearing, opted-out copy must not invalidate an otherwise stable
+    # backup in the second inventory pass.
+    missing = {name for name in missing if not (scope.generated_copy(name)
+               and any(Path(name).is_relative_to(p) and skip_copy(p) for p in projects))}
     if not files or not rows:
         raise ValueError('empty-inventory')
     inventory = dict(results=sorted(rows, key=lambda r:r['dir']), common={str(p):v for p,v in common.items()},
@@ -263,7 +274,15 @@ def apply_scope(inventory, files, config):
             continue
         owner = next(parent for parent in path.parents if parent in roots)
         name = str(path.relative_to(owner))
-        candidates[owner].append((name, path.lstat().st_size, scope.kind_of(name, group)))
+        try:
+            size = path.lstat().st_size
+        except FileNotFoundError:
+            row = roots[owner]
+            if (not row.get('common') and 'selected' not in row and scope.generated_copy(owner)
+                    and scope.effective_policy(row, rules)['mode'] in scope.OFF):
+                continue
+            raise
+        candidates[owner].append((name, size, scope.kind_of(name, group)))
 
     active, required = set(), set()
     for root, items in candidates.items():

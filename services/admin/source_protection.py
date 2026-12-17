@@ -12,6 +12,7 @@ import tempfile
 import time
 import uuid
 import source_scope as scope
+import source_cleanup as cleanup
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -101,6 +102,7 @@ def make_lists(folder, inventory, files):
 def backup(config, disk, folder):
     config = dict(config)
     config.setdefault('_scope', scope.EMPTY)
+    config['_backup']=True
     inventory, files = collect(config)
     require(any(g=='source' for g,_ in files.values()), 'empty-protection-scope')
     make_lists(folder, inventory, files)
@@ -139,7 +141,7 @@ def backup(config, disk, folder):
     save(folder/'receipt.json',record)
     # After matching both stores, keep the receipt and encrypted manifest.
     # Avoid accumulating ~56 MiB of local staging lists on every hourly run.
-    for name in ('private.raw','source.raw','manifest.jsonl','private.jsonl','source.jsonl'):
+    for name in cleanup.STAGING:
         (folder/name).unlink()
     return inventory, record
 
@@ -275,10 +277,10 @@ def event(state, task, status, reason=''):
     state['events'] = [item, *state.get('events', [])][:64]
 
 
-def restore(config, record):
+def restore(config, record, *, folder=None):
     require(record.get('status')=='complete', 'incomplete-pair')
     disk = record['disk']
-    folder = new_archive(config,'source-restore-'+disk)
+    folder = folder or new_archive(config,'source-restore-'+disk)
     require(shutil.disk_usage(folder).free>50*1024**3,'restore-space')
     target = directory(folder/'recovered')
     for group in GROUPS:
@@ -296,6 +298,38 @@ def restore(config, record):
         result['comparison'] = {'unavailable': True}
     save(folder/'verification.json',result)
     return result
+
+
+def same_drill(state, record, now):
+    return any(proof['disk']==record['disk'] and proof['snapshots']==record['snapshots']
+               and datetime.fromtimestamp(proof['at'],ZONE).strftime('%Y-%m')==now.strftime('%Y-%m')
+               for proof in state['drills'])
+
+
+def maintain(policy, state, stamp):
+    def check_pair(item, folder):
+        for group in GROUPS:
+            sid = item['snapshots'][group]
+            require(HEX.fullmatch(sid),'snapshot-id')
+            results = json.loads(restic(policy,item['disk'],group,
+                                         ['snapshots','--json',sid],folder/'cleanup.errors'))
+            require(len(results)==1 and results[0]['id']==sid,'missing-receipt')
+
+    for item in state.get('temporary',[]):
+        if item['status']=='running':
+            # Only the lock owner can reach this point after a crash.
+            cleanup.finish(policy,item,False)
+        elif item['status'] in ('waiting','queued') and max(item.get('due',0),item.get('retry',0))<=stamp:
+            if hold_reason():
+                return
+            try:
+                cleanup.release(policy,item,check_pair)
+            except (KeyError,TypeError,subprocess.SubprocessError):
+                item['status']='review'
+            if item['status']=='released':
+                event(state,'cleanup','已回收',item['id'][:12])
+            break
+    cleanup.compact(state)
 
 
 def due(disk, record, now, daily_hour=4):
@@ -332,6 +366,9 @@ def run(base, action):
         if interrupted:
             event(state, interrupted, '中断')
             state['errors']['interrupt'] = '上次执行中断，请核对回执'
+        if action=='tick' and state.get('temporary'):
+            maintain(policy,state,stamp)
+            save(path,state)
         request = base/'request.json'
         scheduled = action=='tick'
         if action=='tick' and request.exists():
@@ -349,6 +386,12 @@ def run(base, action):
             if pending:
                 action=pending[0]
             elif prefs.get('monthly',True) and now.day>=2 and now.hour>=5 and state.get('drill_month')!=now.strftime('%Y-%m'):
+                rec=state['latest'].get(DISKS[now.month%2])
+                if rec and same_drill(state, rec, now):
+                    state['drill_month']=now.strftime('%Y-%m')
+                    event(state,'monthly','复用本月验证')
+                    save(path,state)
+                    return
                 action='monthly'
             else:
                 save(path,state)
@@ -368,6 +411,8 @@ def run(base, action):
         state['running']=action
         state.setdefault('attempts',{})[action]=stamp
         save(path,state)
+        scratch=None
+        success=False
         try:
             file = base/'scope.json'
             policy['_scope'] = scope.checked(read(file)) if file.exists() or file.is_symlink() else scope.EMPTY
@@ -378,6 +423,8 @@ def run(base, action):
             elif action in DISKS:
                 check_volume(action,policy['devices'][action])
                 folder=new_archive(policy,'source-'+action)
+                scratch=cleanup.register(state,folder,'stage',action)
+                save(path,state)
                 inventory, rec=backup(policy,action,folder)
                 state['latest'][action]=rec
                 state['history']=([rec]+state['history'])[:512]
@@ -391,7 +438,13 @@ def run(base, action):
                     if action=='monthly':
                         state['drill_month']=now.strftime('%Y-%m')
                         save(path,state)
-                proof=restore(policy,rec)
+                folder=new_archive(policy,'source-restore-'+rec['disk'])
+                directory(folder/'recovered')
+                scratch=cleanup.register(state,folder,'manual' if action=='restore' else 'drill',
+                                         rec['disk'],rec['snapshots'])
+                save(path,state)
+                proof=restore(policy,rec,folder=folder)
+                proof['resource']=scratch['id']
                 proof['paths']=rec['paths']
                 proof['source_finished']=rec['finished']
                 state['drills']=([proof]+state['drills'])[:48]
@@ -399,6 +452,7 @@ def run(base, action):
                 catalog = uuid.uuid4().hex
                 save(base/'catalog.json', dict(id=catalog, items=capture['items']))
                 state.update(projects=capture['projects'], missing=inventory['missing'], scanned=stamp, catalog=catalog)
+            success=True
             if state['errors'].pop(action,None):
                 event(state,action,'已恢复')
         except Exception as exc:
@@ -408,6 +462,11 @@ def run(base, action):
             state['errors'][action]=code
             raise
         finally:
+            if scratch is not None:
+                cleanup.finish(policy,scratch,success)
+                if success and scratch['kind']=='drill' and scratch['status']=='waiting':
+                    cleanup.release(policy,scratch,None,immediate=True)
+                cleanup.compact(state)
             state.pop('running',None)
             state['heartbeat']=int(time.time())
             save(path,state)
