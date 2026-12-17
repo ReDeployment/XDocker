@@ -14,6 +14,131 @@ async function sitesPage(name='overview'){await evaluate(`location.hash='sites/$
 async function form(values,operation=false){await evaluate(`(()=>{const f=document.querySelector(${operation?JSON.stringify('#hub-operation-form'):JSON.stringify('#hub-form')});for(const [k,v] of Object.entries(${JSON.stringify(values)})){const e=f.elements.namedItem(k);if(e.type==='checkbox')e.checked=v;else e.value=v;}f.requestSubmit(f.querySelector('button[type=submit]'));})()`);}
 async function shot(name){if(process.env.HUB_UI_ARTIFACTS){fs.mkdirSync(process.env.HUB_UI_ARTIFACTS,{recursive:true});const r=await rpc('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(process.env.HUB_UI_ARTIFACTS,name+'.png'),Buffer.from(r.data,'base64'));}}
 async function stop(child){if(!child||child.exitCode!==null)return;try{process.kill(-child.pid,'SIGINT');}catch{}for(let i=0;i<30&&child.exitCode===null;i++)await sleep(100);if(child.exitCode===null){try{process.kill(-child.pid,'SIGKILL');}catch{}}}
+async function checkOverviewList(width){
+ // Exercise a full list independently of the two real Flask fixture registrations.
+ await until('!refreshing&&!serviceHubUI.loading&&!overviewCheck?.running');
+ await evaluate(`(()=>{
+   const original=api,hub=serviceHubUI.data,originalSnapshot=snapshot;
+   const projects=Array.from({length:34},(_,i)=>({
+     id:'fixture-'+i,domain:'site-'+i+'.home.test',endpoint:'target-'+i,revision:1,
+     enabled:i!==2,endpoint_available:true
+   }));
+   const endpoints=Object.fromEntries(projects.map((p,i)=>[p.endpoint,{scheme:'http',host:'127.0.0.1',port:3000+i}]));
+   projects[3].endpoint='missing';projects[3].endpoint_available=false;
+   projects[4].domain='long-site-name-for-wrapping-at-narrow-widths.home.test';
+   const containers=Array.from({length:12},(_,i)=>({
+     project:i<7?'marketplace-home':'powerx-home',service:'worker-'+i,
+     name:'container-'+i,state:i===10?'exited':'running'
+   }));
+   const demo=window.demoOverview={calls:[],restore:()=>{
+     api=original;snapshot=originalSnapshot;serviceHubUI.data=hub;overviewCheck=null;render();
+   }};
+   snapshot=demo.snapshot={...snapshot,log_services:containers};
+   demo.hub={...hub,projects,endpoints,configuration_writable:false};
+   api=async(path,...args)=>{
+     if(path==='snapshot')return demo.snapshot;
+     if(path==='service-hub'){
+       if(demo.fail)throw Error('fixture unavailable');
+       return demo.hub;
+     }
+     if(path.startsWith('service-hub/projects/')&&path.endsWith('/health')){
+       const id=path.split('/')[2];
+       demo.calls.push(id);
+       if(id==='fixture-30')throw Error('主机授权已变化');
+       const offline=id==='fixture-32';
+       return {result:{state:offline?'unreachable':'healthy',status:offline?null:200,at:Date.now()/1000}};
+     }
+     return original(path,...args);
+   };
+   overviewCheck=null;
+   return loadServiceHub();
+ })()`);
+ const contents=()=>evaluate(`[...document.querySelectorAll('[data-overview-site]')].map(r=>r.innerText)`);
+ assert.equal((await contents()).length,8);
+ assert((await contents()).some(r=>r.includes('未检查')&&r.includes('127.0.0.1:3000')));
+ assert((await contents()).some(r=>r.includes('未启用')));
+ assert((await contents())[0].includes('目标已失效'));
+ assert(await evaluate("document.querySelector('[data-overview-check]').disabled&&demoOverview.calls.length===0"));
+ await evaluate("demoOverview.hub.configuration_writable=true;loadServiceHub()");
+ await until("overviewCheck&&!overviewCheck.running&&!serviceHubUI.loading");
+ const first=await contents();
+ assert(first[0].includes('site-32.home.test')&&first[0].includes('127.0.0.1:3032')&&first[0].includes('无法连接'));
+ assert(first.slice(0,3).some(r=>r.includes('site-30.home.test')&&r.includes('检查失败')));
+ assert(first.some(r=>r.includes('连接正常')));
+ const containers=()=>evaluate(`[...document.querySelectorAll('[data-overview-container]')].map(r=>r.innerText)`);
+ const containerFirst=await containers();
+ assert.equal(containerFirst.length,8);
+ assert(containerFirst[0].includes('container-10')&&containerFirst[0].includes('已停止'));
+ assert(await evaluate("document.querySelector('.kpi strong').textContent==='11'&&document.querySelector('.kpi small').textContent.includes('12')"));
+ assert(await evaluate("[...document.querySelectorAll('.overview-table')].every(t=>t.scrollWidth<=t.clientWidth+1)&&document.documentElement.scrollWidth<=innerWidth+2"));
+ const aligned=()=>evaluate(`(()=>{
+   const pagers=[...document.querySelectorAll('.overview-pager')];
+   return pagers.length===2&&pagers.every(p=>p.querySelector('button').offsetTop===p.lastElementChild.offsetTop)&&
+     (innerWidth<=1100||Math.abs(pagers[0].getBoundingClientRect().top-pagers[1].getBoundingClientRect().top)<1);
+ })()`);
+ assert(await aligned());
+ await evaluate("document.querySelector('.overview-columns .panel:last-child').scrollIntoView({block:'start'})");
+ await shot(width===390?'mobile-overview-list':'desktop-overview-list');
+ if(width===390){
+   await evaluate("document.querySelector('.overview-columns .panel').scrollIntoView({block:'end'})");
+   await shot('mobile-containers-overview-list');
+ }
+ const nextContainer='[data-overview-list=containers] [data-overview-page="1"]';
+ const nextSite='[data-overview-list=sites] [data-overview-page="1"]';
+ await evaluate(`document.querySelector('${nextContainer}').focus()`);
+ await click(nextContainer);
+ await evaluate('refresh()');
+ assert.equal(await evaluate('document.activeElement.closest(".overview-pager").dataset.overviewList'),'containers');
+ assert.equal(await evaluate('document.activeElement.dataset.overviewPage'),'-1');
+ assert(await evaluate("document.querySelector('[data-overview-list=containers]').textContent.includes('共 12 个 · 第 2 / 2 页')"));
+ const containerLast=await containers();
+ assert.equal(containerLast.length,4);
+ assert.equal(new Set([...containerFirst,...containerLast]).size,12);
+ assert(await aligned());
+ assert.deepEqual(await contents(),first);
+ await evaluate(`document.querySelector('${nextSite}').focus()`);
+ await click(nextSite);
+ await evaluate('refresh()');
+ assert.equal(await evaluate('document.activeElement.closest(".overview-pager").dataset.overviewList'),'sites');
+ assert.equal(await evaluate('document.activeElement.dataset.overviewPage'),'1');
+ assert.equal(await evaluate('demoOverview.calls.length'),32,'Polling must not replay probes');
+ assert(await evaluate("document.querySelector('[data-overview-list=sites]').textContent.includes('第 2 / 5 页')"));
+ assert.deepEqual(await containers(),containerLast);
+ await click('[data-overview-list=containers] [data-overview-page="-1"]');
+ assert.deepEqual(await containers(),containerFirst);
+ await click(nextContainer);
+ await evaluate("demoOverview.snapshot.container_inventory_available=false;render()");
+ assert(await evaluate("!document.querySelector('[data-overview-list=containers]')&&document.querySelector('#content').textContent.includes('无法读取 Docker 容器清单')"));
+ await evaluate("demoOverview.snapshot.container_inventory_available=true;demoOverview.snapshot.log_services.length=8;render()");
+ assert.equal((await containers()).length,8);
+ assert(await evaluate("!document.querySelector('[data-overview-list=containers]')"));
+ await evaluate("demoOverview.snapshot.log_services=[];render()");
+ assert(await evaluate("document.querySelector('#content').textContent.includes('当前没有托管容器')"));
+ const all=[...first,...await contents()];
+ for(let page=3;page<=5;page++){
+   await click(nextSite);
+   all.push(...await contents());
+ }
+ assert.equal(all.length,35);
+ assert.equal(new Set(all.map(row=>row.split(/\s/)[0])).size,35);
+ assert(all.some(r=>r.includes('legacy.example.test')&&r.includes('legacy-web')));
+ assert(await evaluate("document.querySelector('[data-overview-list=sites] button:last-child').disabled"));
+ await click('[data-overview-list=sites] [data-overview-page="-1"]');
+ await evaluate("demoOverview.fail=true;loadServiceHub()");
+ assert(await evaluate("document.querySelector('.overview-summary [role=alert]')&&document.querySelector('[data-overview-check]').disabled"));
+ await evaluate("demoOverview.fail=false;demoOverview.hub.projects=[]");
+ await click('.overview-summary [data-hub-refresh]');
+ await until("!serviceHubUI.loading&&document.querySelectorAll('[data-overview-site]').length===1&&!document.querySelector('.overview-pager')");
+ assert(await evaluate(`(()=>{
+   const legacy=snapshot.sites;
+   snapshot.sites=[];
+   render();
+   const empty=document.querySelector('#content').textContent.includes('暂无已登记的网站入口。')&&document.querySelector('[data-overview-check]').disabled;
+   snapshot.sites=legacy;
+   demoOverview.restore();delete window.demoOverview;window.scrollTo(0,0);
+   return empty;
+ })()`));
+}
 async function main(){
  assert(chromeBin,'Set CHROME_BIN');assert.equal(typeof WebSocket,'function','Node 22+ required');
  fixture=cp.spawn(process.env.PYTHON||'python3',['-B','tests/service_hub_browser_fixture.py'],{cwd:root,detached:true,stdio:['ignore','pipe','pipe'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
@@ -157,11 +282,17 @@ async function main(){
   await evaluate("location.hash='overview'");
   await until("document.querySelector('[data-overview-check]:enabled')&&document.querySelector('.kpi strong')?.textContent==='1'");
   assert(await evaluate("document.querySelector('#content').textContent.includes('demo / gateway')&&!document.querySelector('[data-probe=all]')"));
+  await until("document.querySelector('[data-overview-progress]')?.textContent.includes('本轮完成 2/2')&&!serviceHubUI.loading");
+  assert(await evaluate("document.querySelector('[data-overview-site]').textContent.includes('padelu-admin.home.test')&&document.querySelector('[data-overview-site]').textContent.includes('HTTP 403')"));
+  assert(await evaluate("[...document.querySelectorAll('[data-overview-site]')].some(r=>r.textContent.includes('browser.home.test')&&r.textContent.includes('127.0.0.1:3000')&&r.textContent.includes('连接正常'))"));
+  await evaluate("window.autoRun=overviewCheck");
   await click('[data-overview-check]');
+  assert(await evaluate("autoRun!==overviewCheck"));
   await until("document.querySelector('[data-overview-progress]')?.textContent.includes('本轮完成 2/2 · 正常 1 · 异常 1')");
   assert(await evaluate("document.querySelector('#content').textContent.includes('HTTP 403')"));
   assert(await evaluate("document.documentElement.scrollWidth<=innerWidth+2"));
   await shot(width===390?'mobile-native-overview':'desktop-native-overview');
+  await checkOverviewList(width);
   await click('a[href="#services/logs"]');
   await until("document.querySelector('.container-log-row')?.textContent.includes('demo / gateway')");
   await evaluate("location.hash='services'");
@@ -410,6 +541,6 @@ async function main(){
    return {rows:bindings.length,readOnly,disabled,unavailable:root.textContent.includes('不可操作')&&!root.querySelector('button')};
  })()`);
  assert.deepEqual(permissions,{rows:1,readOnly:true,disabled:true,unavailable:true});
- assert.deepEqual(exceptions,[]);console.log(JSON.stringify({passed:true,desktop:'1440x1000',mobile:'390x844',hubPanes:3,sitePanes:2,unifiedSources:true,legacyGatewayRedirect:true,domain403Visible:true,gatewayRecoveryVisible:true,drafts:true,registerWithoutStart:true,health:true,gatewayPreviewAndApply:'isolated-adapter',serviceRestart:'one-fixed-grant',logRedaction:true,readGrantThenBind:true,batchReadGrants:true,reviewGrantAndBind:true,mergedProjectEntries:true,manualProjectMerge:true,dockerRequired:false,consoleExceptions:0}));
+ assert.deepEqual(exceptions,[]);console.log(JSON.stringify({passed:true,desktop:'1440x1000',mobile:'390x844',hubPanes:3,sitePanes:2,overviewEntries:35,overviewPages:5,overviewContainers:12,containerPages:2,unifiedSources:true,legacyGatewayRedirect:true,domain403Visible:true,gatewayRecoveryVisible:true,drafts:true,registerWithoutStart:true,health:true,gatewayPreviewAndApply:'isolated-adapter',serviceRestart:'one-fixed-grant',logRedaction:true,readGrantThenBind:true,batchReadGrants:true,reviewGrantAndBind:true,mergedProjectEntries:true,manualProjectMerge:true,dockerRequired:false,consoleExceptions:0}));
 }
 main().catch(async e=>{console.error(e.stack);if(ws&&session){try{console.error(JSON.stringify({exceptions,ui:await evaluate(`({login:document.querySelector('#login-error')?.textContent,content:document.querySelector('#content')?.innerText?.slice(0,1500),error:typeof serviceHubUI==='object'?serviceHubUI.error:'not loaded',formError:document.querySelector('#hub-form-error')?.textContent})`)}));await shot('failure');}catch{}}process.exitCode=1;}).finally(async()=>{if(ws)ws.close();await stop(chrome);await stop(fixture);if(fixture&&fixture.exitCode!==0){console.error('Fixture read-only assertion failed');process.exitCode=1;}if(tmp)fs.rmSync(tmp,{recursive:true,force:true});});
