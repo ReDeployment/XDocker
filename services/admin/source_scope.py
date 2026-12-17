@@ -5,7 +5,8 @@ import json
 import re
 
 DEFAULT = dict(mode='auto', include=[], exclude=[])
-OFF = ('paused', 'excluded')
+DEFAULT_OFF = dict(DEFAULT, mode='default_off')
+OFF = ('paused', 'excluded', 'default_off')
 EMPTY = dict(revision='initial', projects={}, exclude=[])
 
 
@@ -13,7 +14,7 @@ def validate(value, global_only=False):
     fields = {'exclude'} if global_only else set(DEFAULT)
     if not isinstance(value, dict) or set(value) != fields:
         raise ValueError('invalid-scope')
-    if not global_only and value['mode'] not in ('auto', 'only', *OFF):
+    if not global_only and value['mode'] not in ('auto', 'only', 'paused', 'excluded'):
         raise ValueError('invalid-mode')
     for key in fields - {'mode'}:
         rules = value[key]
@@ -43,9 +44,25 @@ def classification(row):
         return 'runtime'
     if re.search(r'/(?:artifacts(?:-|/)|\.runtime/|\.dataset-build\.|\.powerx-|tmp/)|\.rollback-', row['dir']):
         return 'copy'
-    if row.get('gitdir') != row.get('common'):
-        return 'tree'
+    if row.get('gitdir') != row.get('common') or row.get('category') in ('tree', 'release'):
+        return 'release' if '/releases/' in row['dir'] else 'tree'
     return 'project'
+
+
+def default_policy(row):
+    # A worktree may share a Git store with active code. Only its own files opt out.
+    return DEFAULT_OFF if classification(row) in ('copy', 'release') else DEFAULT
+
+
+def effective_policy(row, config):
+    return config['projects'].get(row['dir'], default_policy(row))
+
+
+def inactive_totals(totals):
+    # Old catalogs can predate the opt-in policy. Do not present stale selected counts.
+    return dict(count=0, size=0, private=0, types={}, version='',
+                skipped=totals['count'] + totals['skipped'],
+                skippedSize=totals['size'] + totals['skippedSize'])
 
 
 def kind_of(name, group):
@@ -120,6 +137,8 @@ def evaluate(items, rule, globally, visit=None):
             row[1] += size
         if visit:
             visit(name, size, kind, why)
+    if rule['mode'] == 'default_off':
+        return inactive_totals(total)
     # Compare effective omissions. A global edit need not invalidate every receipt.
     total['version'] = sha256(json.dumps(sorted(omitted)).encode()).hexdigest()[:20] if omitted else ''
     return total

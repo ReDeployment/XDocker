@@ -41,7 +41,7 @@ def main():
         from source_scope import evaluate, DEFAULT
         items=[['test<script>.go',12,'code'],['logs/a.log',2,'log'],['.env',10,'private']]
         project.update(category='project',totals=evaluate(items,DEFAULT,[]))
-        second=dict(project,dir='/fixture/home/second',category='tree')
+        second=dict(project,dir='/fixture/artifacts/local/second',category='copy')
         projects=[project,second]+[dict(project,dir=f'/fixture/releases/case-{i}/source',category='tree',
                                       common='/fixture/app/.git') for i in range(15)]
         atomic_json(source/'catalog.json',dict(id='abc',items={p['dir']:items for p in projects}))

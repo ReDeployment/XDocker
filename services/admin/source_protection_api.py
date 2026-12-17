@@ -89,9 +89,12 @@ def register_source_protection(app, state, audit):
         overrides = config.get('estimates', {}) if config.get('catalog') == report.get('catalog') else {}
         for item in report['projects']:
             path = item['dir']
-            rule = config['projects'].get(path, scope.DEFAULT)
+            rule = scope.effective_policy(item, config)
             totals = overrides.get(path, item.get('totals'))
-            yield dict(item, policy=rule, version=(totals or {}).get('version',''), totals=totals)
+            if totals and rule['mode'] == 'default_off':
+                totals = scope.inactive_totals(totals)
+            yield dict(item, category=scope.classification(item), policy=rule,
+                       version=(totals or {}).get('version',''), totals=totals)
 
     def business():
         try:
@@ -125,7 +128,7 @@ def register_source_protection(app, state, audit):
                     continue
                 mode = new['resume'].pop(path, 'only' if previous['include'] else 'auto')
             else:
-                if mode == action or (mode == 'excluded' and action == 'paused'):
+                if mode == action or (mode in ('excluded', 'default_off') and action == 'paused'):
                     continue
                 if mode not in scope.OFF:
                     new['resume'][path] = mode
@@ -169,16 +172,27 @@ def register_source_protection(app, state, audit):
         path = body['path']
         if not isinstance(path,str) or (path and path not in rows):
             raise ValueError('unknown-path')
-        rule = scope.validate(body['policy'], not path)
+        # Default-off is derived, never written as an explicit permanent exclusion.
+        inherit = bool(path and body['policy'] == scope.DEFAULT_OFF)
+        if inherit:
+            rule = scope.default_policy(rows[path])
+            if rule != scope.DEFAULT_OFF:
+                raise ValueError('invalid-category')
+        else:
+            rule = scope.validate(body['policy'], not path)
         new = dict(old, projects=dict(old['projects']), catalog=catalog['id'])
         if path:
             previous = rows[path]['policy']['mode']
             new['resume'] = dict(old.get('resume', {}))
-            if rule['mode'] not in scope.OFF:
+            if inherit:
                 new['resume'].pop(path, None)
-            elif previous not in scope.OFF:
-                new['resume'][path] = previous
-            new['projects'][path] = rule
+                new['projects'].pop(path, None)
+            else:
+                if rule['mode'] not in scope.OFF:
+                    new['resume'].pop(path, None)
+                elif previous not in scope.OFF:
+                    new['resume'][path] = previous
+                new['projects'][path] = rule
         else:
             new['exclude'] = rule['exclude']
         estimates = {p:r['totals'] for p,r in rows.items()}
@@ -200,7 +214,7 @@ def register_source_protection(app, state, audit):
             found += 1
 
         for p in ([path] if path else rows):
-            local = new['projects'].get(p, scope.DEFAULT)
+            local = scope.effective_policy(rows[p], new)
             before = estimates[p]
             after = scope.evaluate(catalog['items'][p], local, new['exclude'], visit if path and not save else None)
             estimates[p] = after

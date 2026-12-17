@@ -99,6 +99,8 @@ def make_lists(folder, inventory, files):
 
 
 def backup(config, disk, folder):
+    config = dict(config)
+    config.setdefault('_scope', scope.EMPTY)
     inventory, files = collect(config)
     require(any(g=='source' for g,_ in files.values()), 'empty-protection-scope')
     make_lists(folder, inventory, files)
