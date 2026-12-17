@@ -17,6 +17,9 @@ class ProtectionTests(unittest.TestCase):
         self.assertEqual(inv.category('app/.env.local','ignored'),'private')
         self.assertEqual(inv.category('src/password.txt','tracked'),'private')
         self.assertEqual(inv.category('vendor/lib.go','tracked'),'source')
+        self.assertIsNone(inv.category('src/.gomodcache/demo/cache.go','ignored'))
+        self.assertIsNone(inv.category('.gomodcache/demo/.env','added'))
+        self.assertEqual(inv.category('.gomodcache/fixture.go','tracked'),'source')
         self.assertEqual(inv.category('migrations/01.sql','ignored'),'private')
         self.assertIsNone(inv.category('node_modules/new.js','added'))
         self.assertIsNone(inv.category('uploads/avatars/id.png','added'))
@@ -507,6 +510,29 @@ class ProtectionTests(unittest.TestCase):
         self.assertIn('released',state['drills'][0])
         self.assertFalse(target.exists())
         self.assertEqual((job/'verification.json').read_text(),'evidence')
+
+    def test_readonly_directory_release_never_chmods_link_destination(self):
+        cfg,state,job,target,item=self.fixture_job()
+        readonly=target/'readonly'
+        readonly.mkdir()
+        (readonly/'fixture').write_text('temporary')
+        outside=job/'keep'
+        outside.mkdir()
+        (outside/'data').write_text('unchanged')
+        (readonly/'external').symlink_to(outside,target_is_directory=True)
+        readonly.chmod(0o555)
+        outside.chmod(0o555)
+        try:
+            sp.cleanup.finish(cfg,item,True)
+            sp.cleanup.release(cfg,item,None,immediate=True)
+            self.assertEqual(item['status'],'released')
+            self.assertFalse(target.exists())
+            self.assertEqual(outside.stat().st_mode & 0o777,0o555)
+            self.assertEqual((outside/'data').read_text(),'unchanged')
+        finally:
+            outside.chmod(0o755)
+            if readonly.is_dir():
+                readonly.chmod(0o755)
 
     def test_defer_failed_cleanup_and_check_pair(self):
         cfg,state,job,target,item=self.fixture_job()

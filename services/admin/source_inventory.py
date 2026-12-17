@@ -11,7 +11,7 @@ import source_scope as scope
 EXCLUDE = set("""
 .git .cache node_modules .pnpm-store .nuxt .output .next .yarn .venv venv site-packages
 __pycache__ .pytest_cache .mypy_cache .ruff_cache .turbo .local .runtime .tools .px-plugin
-go-cache go-build .go-cache .gocache .gocache-home .go-build .gradle .tox .data .migrations
+go-cache go-build .gomodcache .go-cache .gocache .gocache-home .go-build .gradle .tox .data .migrations
 artifacts .artifacts volumes uploads backups pgdata postgres-data mysql-data .publisher-dependencies
 playwright-report test-results .npm .pnpm .vite .tmp tmp logs coverage dist target
 ingestion-packages
