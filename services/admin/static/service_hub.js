@@ -14,8 +14,8 @@ Object.assign(hubMessages,{
 });
 const hubText=value=>hubMessages[value]||value;
 const hubButton=(text,data={},blocked=false)=>`<button type="button" ${Object.entries(data).map(([k,v])=>`data-hub-${k}="${esc(v)}"`).join(' ')} ${blocked||serviceHubUI.busy?'disabled':''}>${esc(text)}</button>`;
-let overviewCheck=null;
-function resetServiceHub(){serviceHubUI.serviceFilter='all';overviewCheck=null;serviceHubUI.data=null;serviceHubUI.error='';serviceHubUI.drafts={};serviceHubUI.editor=null;sitesUI.source='all';sitesUI.project='';sitesUI.lastView='';$('hub-dialog')?.close();}
+let overviewCheck=null,overviewPage=1;
+function resetServiceHub(){serviceHubUI.serviceFilter='all';overviewCheck=null;overviewPage=1;serviceHubUI.data=null;serviceHubUI.error='';serviceHubUI.drafts={};serviceHubUI.editor=null;sitesUI.source='all';sitesUI.project='';sitesUI.lastView='';$('hub-dialog')?.close();}
 async function loadServiceHub(){
  if(!loggedIn||serviceHubUI.loading)return;serviceHubUI.loading=true;
  const inspect=current==='service-hub'&&moduleViews['service-hub']==='services';
@@ -23,7 +23,17 @@ async function loadServiceHub(){
    if(inspect&&!data.project_services)data.project_services={candidates:{},unavailable:['unsupported']};
    if(loggedIn){serviceHubUI.data=data;serviceHubUI.error='';}}
  catch(error){serviceHubUI.error=error.message;}
- finally{serviceHubUI.loading=false;if(loggedIn){if(current==='service-hub')renderServiceHubPage();if(current==='sites')renderSitesPage();if(current==='overview')render();}}
+ finally{
+   serviceHubUI.loading=false;
+   if(loggedIn){
+     if(current==='service-hub')renderServiceHubPage();
+     if(current==='sites')renderSitesPage();
+     if(current==='overview'){
+       if(!overviewCheck&&canCheckOverview())checkNativeOverviewSites();
+       else render();
+     }
+   }
+ }
 }
 const hubEndpoint=(alias,d=serviceHubUI.data)=>{const e=d?.endpoints[alias];return e?`${e.scheme}://${hubEndpointAddress(e)}`:'接入地址待核对';};
 function hubEntry(project,data,applied){const port=project.tls?data.gateway?.https_port:data.gateway?.http_port,suffix=port===(project.tls?443:80)?'':':'+port;return applied&&project.enabled&&port?`<a href="${project.tls?'https':'http'}://${esc(project.domain)}${suffix}" target="_blank" rel="noreferrer">${esc(project.domain)} ↗</a>`:esc(project.domain);}
@@ -40,60 +50,141 @@ function hubRecoveryRows(gateway){
  const label={ready:'自动恢复检查正常','not-configured':'尚未应用网关配置','waiting-address':'等待监听地址就绪',retrying:'正在重试',blocked:'等待人工核对',stale:'检查已过期',unavailable:'检查状态不可用'}[r?.state]||'尚未报告';
  return `<div class="stack-row"><span>自动恢复</span><strong>${esc(label)}</strong></div>${r?.next_check_at?`<div class="stack-row"><span>${r.state==='stale'?'原定检查':'下次检查'}</span><span>${date(r.next_check_at*1000)}</span></div>`:''}`;
 }
+const overviewPageSize=8;
+
+function overviewSites(hub){
+  const run=overviewCheck;
+  const sites=(hub?.projects||[]).map(p=>{
+    const target=hubEndpoint(p.endpoint,hub);
+    const base={domain:p.domain,target};
+    if(!p.enabled)return {...base,label:'未启用'};
+    if(!p.endpoint_available||!hub.endpoints[p.endpoint])return {...base,label:'目标已失效',type:'warn',issue:true};
+    const check=run?.results.get(p.id);
+    const saved=p.health||p.last_health;
+    const result=check&&check.revision===p.revision&&run.policy===hub.policy_sha256&&
+      (!saved||saved.at<=check.at)?check:null;
+    if(result?.error)return {...base,label:'检查失败',type:'warn',detail:result.error,issue:true};
+    const health=result?.health||saved;
+    if(!health)return {...base,label:'未检查',unchecked:true};
+    const ok=health.state==='healthy';
+    const label=ok?'连接正常':health.status?'HTTP '+health.status:'无法连接';
+    return {...base,label,type:ok?'good':'bad',issue:!ok,detail:date(health.at*1000)};
+  });
+  // Deployment sites expose a service name and a separate public probe, not a hub endpoint.
+  for(const s of snapshot.sites||[]){
+    const probe=s.enabled&&s.probe;
+    const issue=probe?.status==='failed';
+    sites.push({domain:s.domain,target:'部署服务 · '+s.service,issue,
+      label:!s.enabled?'未启用':!probe?'未检查':issue?'公网异常':'公网可达',
+      type:probe?(issue?'bad':'good'):'',detail:probe?date(probe.at):'',unchecked:s.enabled&&!probe});
+  }
+  const priority=s=>s.type==='bad'?0:s.issue?1:2;
+  return sites.sort((a,b)=>priority(a)-priority(b));
+}
+
+function overviewSitePanel(sites,hub){
+  const run=overviewCheck;
+  const total=sites.length,pages=Math.max(1,Math.ceil(total/overviewPageSize));
+  overviewPage=Math.min(overviewPage,pages);
+  const start=(overviewPage-1)*overviewPageSize;
+  const rows=sites.slice(start,start+overviewPageSize).map(s=>`<tr data-overview-site>
+    <td><strong>${esc(s.domain)}</strong><small>${esc(s.target)}</small></td>
+    <td>${badge(s.label,s.type)}${s.detail?`<small>${esc(s.detail)}</small>`:''}</td>
+  </tr>`).join('');
+  const pager=pages>1?`<div role="navigation" class="overview-pager" aria-label="站点分页">
+    <span>共 ${total} 个 · 第 ${overviewPage} / ${pages} 页</span>
+    <button data-overview-page="-1" ${overviewPage===1?'disabled':''}>上一页</button>
+    <button data-overview-page="1" ${overviewPage===pages?'disabled':''}>下一页</button>
+  </div>`:'';
+  let progress='';
+  if(run){
+    const status=run.running?'正在检查':run.interrupted?'检查中断':'本轮完成';
+    const failed=run.results.size-run.healthy-run.errors;
+    progress=`${status} ${run.results.size}/${run.total} · 正常 ${run.healthy} · 异常 ${failed}`;
+    if(run.errors)progress+=' · 检查失败 '+run.errors;
+    if(total>run.total)progress+=' · 另 '+(total-run.total)+' 个未参与';
+  }
+  const error=serviceHubUI.error?`<p role="alert">入口读取失败，${esc(hubText(serviceHubUI.error))} <button data-hub-refresh="yes">重试</button></p>`:'';
+  const message=!hub&&!error?'正在读取网站入口…':hub&&!hub.configuration_writable?'当前为只读模式，仅显示已有检查记录。':progress;
+  const content=rows?`<table class="overview-sites"><thead><tr><th>网站域名 / 转发目标</th><th>连接状态 / 检查时间</th></tr></thead><tbody>${rows}</tbody></table>`:
+    hub&&!error?'<p class="empty">暂无已登记的网站入口。</p>':'';
+  return panel('站点连接检查','打开概览时检查已启用的独立项目转发目标',
+    `<div class="overview-summary">${error}<p role="status" data-overview-progress>${message}</p></div>${content}${pager}`,
+    '<a href="#sites/overview">网站入口</a>');
+}
+
 function renderNativeOverview(){
   const hub=serviceHubUI.data;
-  const projects=(hub?.projects||[]).filter(p=>p.enabled);
+  const sites=overviewSites(hub);
   const haveProjects=!!hub&&!serviceHubUI.error;
   const containers=[...(snapshot.log_services||[])].sort((a,b)=>a.project.localeCompare(b.project)||a.service.localeCompare(b.service));
   const haveContainers=snapshot.container_inventory_available!==false&&snapshot.engine.available!==false;
-  const observations=projects.map(p=>({domain:p.domain,health:p.health||p.last_health}));
-  const failures=observations.filter(p=>p.health&&p.health.state!=='healthy');
+  const issues=sites.filter(s=>s.issue).length;
+  const hasResults=issues>0||sites.some(s=>s.type==='good');
+  const unchecked=sites.filter(s=>s.unchecked).length;
   const cards=[
     ['运行容器',haveContainers?containers.filter(c=>c.state==='running').length:'—',haveContainers?`共 ${containers.length} 个托管容器`:'Docker 清单不可用'],
-    ['网站入口',haveProjects?projects.length:'—','已启用的独立项目'],
-    ['上次检查异常',haveProjects?failures.length:'—','按各入口最近一次结果统计'],
-    ['尚未检查',haveProjects?observations.filter(p=>!p.health).length:'—','尚无连接检查结果的入口'],
+    ['网站入口',haveProjects?sites.length:'—','全部登记的域名'],
+    ['需要关注',haveProjects&&hasResults?issues:'—','连接异常、检查失败或目标失效'],
+    ['尚未检查',haveProjects?unchecked:'—','暂无结果的已启用入口'],
   ];
   const rows=containers.map(c=>`<div class="stack-row"><div><strong>${esc(c.project)} / ${esc(c.service)}</strong><small>${esc(c.name)}</small></div>${stateBadge(c.state)}</div>`).join('');
-  const run=overviewCheck;
-  const problems=run?run.failures:failures.map(p=>({domain:p.domain,message:p.health.status?'HTTP '+p.health.status:'目标不可达'}));
-  const summary=run?`${run.running?'正在检查':'本轮完成'} ${run.done}/${run.total} · 正常 ${run.done-run.failures.length} · 异常 ${run.failures.length}`:'各入口最近一次检查';
-  const error=serviceHubUI.error?esc(hubText(serviceHubUI.error)):!hub?'正在读取项目登记…':'';
-  const problemRows=problems.map(p=>`<div class="stack-row"><strong>${esc(p.domain)}</strong><span>${esc(p.message)}</span></div>`).join('');
-  const empty=run?.running?'检查中…':!projects.length?'暂无已启用入口。':observations.every(p=>!p.health)&&!run?'尚未检查入口。':'当前检查记录中没有异常入口。';
-  const button=`<button class="primary" data-overview-check ${!haveProjects||!projects.length||!hub.configuration_writable||run?.running||!connection.ready?'disabled':''}>${run?.running?'正在检查…':'检查所有站点'}</button>`;
-  return `<div class="intro"><h2>运行概览</h2>${button}</div><div class="kpis">${cards.map(([label,value,note])=>`<article class="kpi"><div class="kpi-label">${label}</div><strong>${value}</strong><small>${note}</small></article>`).join('')}</div><div class="columns">`+
+  const button=`<button class="primary" data-overview-check ${!canCheckOverview()?'disabled':''}>${overviewCheck?.running?'正在检查…':'检查所有站点'}</button>`;
+  return `<div class="intro"><h2>运行概览</h2>${button}</div><div class="kpis">${cards.map(([label,value,note])=>`<article class="kpi"><div class="kpi-label">${label}</div><strong>${value}</strong><small>${note}</small></article>`).join('')}</div><div class="columns overview-columns">`+
     panel('服务运行状态','XDocker 启动的容器',`<div class="panel-body">${haveContainers?(rows||'当前没有托管容器。'):'无法读取 Docker 容器清单，请重新检查连接。'}</div>`,'<a href="#services/logs">容器日志</a>')+
-    panel('站点连接检查','已登记的应用目标',`<div class="panel-body"><p role="status" data-overview-progress>${summary}</p>${error?`<p role="alert">${error}</p>`:''}${problemRows||(!error?`<p class="muted">${empty}</p>`:'')}</div>`,'<a href="#sites/overview">网站入口</a>')+'</div>';
+    overviewSitePanel(sites,hub)+'</div>';
+}
+
+function canCheckOverview(){
+  const hub=serviceHubUI.data;
+  return current==='overview'&&loggedIn&&snapshot?.runtime_mode==='native'&&connection.ready&&
+    !serviceHubUI.error&&hub?.configuration_writable&&!overviewCheck?.running&&
+    hub.projects.some(p=>p.enabled&&p.endpoint_available);
 }
 
 async function checkNativeOverviewSites(){
+  if(!canCheckOverview())return;
   const hub=serviceHubUI.data;
-  if(overviewCheck?.running||!loggedIn||snapshot?.runtime_mode!=='native'||!hub?.configuration_writable||serviceHubUI.error)return;
-  const projects=hub.projects.filter(p=>p.enabled);
-  if(!projects.length)return;
-  const run={running:true,total:projects.length,done:0,failures:[]};
+  const projects=hub.projects.filter(p=>p.enabled&&p.endpoint_available);
+  const run={running:true,policy:hub.policy_sha256,total:projects.length,results:new Map(),healthy:0,errors:0};
   overviewCheck=run;
-  const paint=()=>{if(current==='overview'&&loggedIn)render();};
+  const paint=()=>{if(current==='overview'&&loggedIn&&overviewCheck===run)render();};
   paint();
-  for(const p of projects){
-    if(overviewCheck!==run||!loggedIn)return;
-    try{
-      const {result}=await api('service-hub/projects/'+encodeURIComponent(p.id)+'/health',{});
-      if(result.state!=='healthy')run.failures.push({domain:p.domain,message:result.status?'HTTP '+result.status:'目标不可达'});
-    }catch(error){
-      run.failures.push({domain:p.domain,message:hubText(error.message)});
+  async function worker(){
+    while(projects.length&&overviewCheck===run&&loggedIn&&connection.ready&&!serviceHubUI.error){
+      const p=projects.shift();
+      const check={revision:p.revision};
+      try{
+        const {result}=await api('service-hub/projects/'+encodeURIComponent(p.id)+'/health',{});
+        check.health=result;
+        check.at=result.at;
+        if(result.state==='healthy')run.healthy++;
+      }catch(error){
+        check.error=hubText(error.message);
+        check.at=Date.now()/1000;
+        run.errors++;
+      }
+      run.results.set(p.id,check);
+      paint();
     }
-    run.done++;
-    if(overviewCheck===run)paint();
   }
+  await Promise.all(Array.from({length:3},worker));
   if(overviewCheck!==run)return;
   run.running=false;
+  run.interrupted=projects.length>0;
   paint();
   await loadServiceHub();
 }
+
+// The shell refreshes every five seconds. Only entering the overview starts a new automatic run.
+window.addEventListener('hashchange',()=>{if(current!=='overview')overviewCheck=null;});
 document.addEventListener('click',event=>{
   if(event.target.closest('[data-overview-check]:enabled'))checkNativeOverviewSites();
+  const page=event.target.closest('[data-overview-page]:enabled');
+  if(page){
+    overviewPage=Math.max(1,overviewPage+Number(page.dataset.overviewPage));
+    render();
+  }
 });
 
 function projectHealth(project){

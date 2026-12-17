@@ -76,3 +76,28 @@
 #hub-merge-project-form .merge-options{max-height:200px;overflow:auto;overscroll-behavior:contain}
 #hub-merge-project-form [hidden]{display:none}
 #hub-merge-project-form [data-merge-manual]{margin-bottom:10px}
+
+.overview-columns{align-items:start}
+.overview-columns .panel-head a{flex:none}
+.overview-summary{padding:0 20px;color:#52647e;font-size:12px;overflow-wrap:anywhere}
+.overview-summary p:not(:empty){margin:12px 0}
+.overview-summary [role=alert]{color:var(--red)}
+.overview-sites{table-layout:fixed}
+.overview-sites th,.overview-sites td{padding:12px 20px;overflow-wrap:anywhere}
+.overview-sites th:last-child,.overview-sites td:last-child{text-align:right;width:40%;padding-left:0}
+.overview-sites small{max-width:none;color:#52647e;font-size:11px}
+.overview-sites .badge{font-size:11px;color:#52647e}
+.overview-sites .badge.bad{color:#b62736}
+.overview-sites .badge.warn{color:#88550a}
+.overview-sites .badge.good{color:#116e54}
+.overview-sites th{color:#52647e}
+.overview-pager{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 20px;font-size:12px}
+.overview-pager span{margin-right:auto;color:#52647e}
+@media(min-width:1101px){.overview-columns{grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}}
+@media(max-width:1100px){.overview-columns .panel:last-child{grid-row:1}}
+@media(max-width:720px){
+ .overview-sites th,.overview-sites td{padding:12px}
+ .overview-sites th:last-child,.overview-sites td:last-child{width:42%}
+ .overview-pager{padding:12px;gap:6px}
+ .overview-pager button{min-height:40px;padding:8px 10px}
+}

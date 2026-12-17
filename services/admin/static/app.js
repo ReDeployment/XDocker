@@ -134,7 +134,12 @@ function render(){
   const enabled=sites.filter(s=>s.enabled), activeCerts=certs.filter(c=>c.enabled);
   let html='';
   if(current==='overview'&&snapshot.runtime_mode==='native'){
+    const pageDirection=document.activeElement?.dataset?.overviewPage;
     $('content').innerHTML=renderNativeOverview();
+    if(pageDirection){
+      const pager=document.querySelector('.overview-pager');
+      (pager?.querySelector('[data-overview-page="'+pageDirection+'"]:enabled')||pager?.querySelector('button:enabled'))?.focus({preventScroll:true});
+    }
     return;
   }
   if(current==='overview'){
