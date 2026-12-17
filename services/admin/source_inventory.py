@@ -112,7 +112,8 @@ def discover(roots, explicit, missing):
             if has_git or (MARKERS.intersection(names) and not any(p in found for p in path.parents)):
                 found.add(path)
             dirs[:] = [d for d in dirs if not excluded(d) and d not in
-                       ('data', 'vendor', 'build', 'db', 'database', 'storage', 'local-development', 'artifacts') and
+                       ('data', 'vendor', 'build', 'db', 'database', 'storage', 'local-development', 'artifacts',
+                        'CRMData', 'EcommerceData', 'MarketplaceData') and
                        not d.startswith(('.powerx-', '.court-mate-', '.dataset-build.'))]
     for p in explicit:
         if p.is_dir() and allowed(p, [*roots, *explicit]):

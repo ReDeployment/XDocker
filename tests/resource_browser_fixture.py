@@ -1,5 +1,6 @@
 """Disposable monitoring reports + real Admin, no host/process/Docker access."""
 import json
+import time
 from pathlib import Path
 import sys
 import tempfile
@@ -26,6 +27,15 @@ def main():
         metrics=private_directory(root/'metrics');report=sample_report();report['gpu']=gpu_fixture();report['storage']=storage_fixture();atomic_json(metrics/'report.json',report);write_history(metrics,report)
         docker=FakeDocker();app=create_app({'TESTING':True,'STATE':str(state),'CONFIG':str(config),
             'REPORTS':str(root/'reports'),'HOST_METRICS':str(metrics)},docker)
+        # Real authenticated API, isolated files and no running scheduler.
+        app.config.update(NATIVE_MODE=True,NATIVE_OPERATIONS_ENABLED=True)
+        source=private_directory(state/'source-protection')
+        stamp=int(time.time())
+        project=dict(dir='/fixture/home/project',branch='main',head='1'*40,remote=False,changed=2,ahead=1)
+        rec=dict(at=stamp,finished=stamp,free=10**12,count=12,status='complete',disk='backup1',
+                 snapshots={'source':'a'*64,'private':'b'*64},paths=[project['dir']])
+        atomic_json(source/'report.json',dict(scanned=stamp,heartbeat=stamp,enabled=True,
+                    projects=[project],missing=[],latest={'backup1':rec},history=[rec],drills=[],errors={}))
         server=make_server('127.0.0.1',0,app,threaded=True,request_handler=Quiet)
         print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}/#resources','fixture_token':token}),flush=True)
         try:server.serve_forever()

@@ -22,7 +22,8 @@ function repositoryOverview(activity){
   const available=all.filter(r=>r.branch_count!=null);
   const missing=all.length-available.length;
   const scopes={all:'全部登记',observed:'已识别仓库',missing:'目录待核对'};
-  const list=all.filter(r=>repositoryView.scope==='all'||(repositoryView.scope==='missing')===(r.branch_count==null))
+  const protection=typeof protectionMatch==='function'&&sourceUI.data?.connected;
+  const list=all.filter(r=>!protection||protectionMatch(r)).filter(r=>repositoryView.scope==='all'||(repositoryView.scope==='missing')===(r.branch_count==null))
     .sort((a,b)=>(b.parallel??b.active??-1)-(a.parallel??a.active??-1)||(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name));
   const progress=activity.progress;
   const running=progress.state==='running';
@@ -30,7 +31,7 @@ function repositoryOverview(activity){
     activity.pending?'等待检查':progress.state==='failed'?'检查失败，等待重试':
     activity.at?'上次检查 '+observationDate(activity.at):'等待首次检查';
   const header=`<div class="repo-tools"><div><strong>${available.length} 个仓库 · ${missing} 项目录待核对</strong><small role="status">${state} · 每日 02:00（上海时间）</small></div>
-    <div class="actions"><select aria-label="筛选仓库" id="repo-scope">${activityOptions(scopes,repositoryView.scope)}</select>
+    <div class="actions">${protection?protectionFilters(true):''}<select aria-label="筛选仓库" id="repo-scope">${activityOptions(scopes,repositoryView.scope)}</select>
     <button type="button" data-repo-refresh ${!activity.available||running||activity.pending?'disabled':''}>立即检查</button></div></div>`;
   const rows=list.map(r=>{
     const identity=repoButton(r,'all',r.name,r.name+' · 查看仓库详情')+`<small>${esc(r.repository||r.notes[0]||'目录待核对')}</small>`;
@@ -43,7 +44,7 @@ function repositoryOverview(activity){
         r.name+' · 查看待发布提交')+'</small>':r.branch_count==null?'待核实':'未设置';
     const parallel=r.parallel==null?'待检查':repoButton(r,'parallel',(r.partial?'已发现 ':'')+r.parallel+' 条分支',r.name+' · 查看并行开发分支');
     const basis=r.partial&&r.branch_count!=null?'<small>'+esc(r.basis==='GitHub'?'部分数据待核实':'按本机记录')+'</small>':'';
-    return '<tr>'+activityCell('仓库',identity)+activityCell('当前开发分支',branch)+
+    return '<tr>'+activityCell('仓库',identity+(protection?protectionBadge(r):''))+activityCell('当前开发分支',branch)+
       activityCell('开发主干',development)+activityCell('发布分支',release)+activityCell('并行开发',parallel+basis)+'</tr>';
   });
   return `<section class="panel repo-panel">${header}${table(['仓库','当前开发分支','开发主干','发布分支','并行开发'],rows)}</section>`;

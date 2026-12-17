@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll XDocker source recovery queue and backup windows
+
+[Timer]
+OnStartupSec=5min
+OnUnitInactiveSec=5min
+AccuracySec=30s
+Unit=xdocker-source-protection.service
+
+[Install]
+WantedBy=timers.target

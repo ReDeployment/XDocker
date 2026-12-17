@@ -130,6 +130,10 @@ def backup(config, disk, folder):
                   free=check_volume(disk,config['devices'][disk]),
                   paths=[x['dir'] for x in inventory['results']])
     save(folder/'receipt.json',record)
+    # After matching both stores, keep the receipt and encrypted manifest.
+    # Avoid accumulating ~56 MiB of local staging lists on every hourly run.
+    for name in ('private.raw','source.raw','manifest.jsonl','private.jsonl','source.jsonl'):
+        (folder/name).unlink()
     return inventory, record
 
 
@@ -250,7 +254,7 @@ def run(base, action):
                      and stamp-state.get('attempts',{}).get(d,0)>=1800]
             if pending:
                 action=pending[0]
-            elif now.day>=2 and now.hour==5 and state.get('drill_month')!=now.strftime('%Y-%m'):
+            elif now.day>=2 and now.hour>=5 and state.get('drill_month')!=now.strftime('%Y-%m'):
                 action='monthly'
             else:
                 save(path,state)
