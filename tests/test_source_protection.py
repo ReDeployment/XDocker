@@ -474,6 +474,9 @@ class ProtectionTests(unittest.TestCase):
             for name in ('go.mod','sample.go','.env'):
                 (generated/name).write_text('sample')
             self.assertEqual(inv.collect(cfg),baseline)
+            capture={}
+            self.assertEqual(inv.collect(dict(cfg,_capture=capture)),baseline)
+            self.assertEqual(len(capture['items'][str(generated)]),3)
             cfg['_scope']=dict(scope.EMPTY,projects={str(generated):scope.DEFAULT})
             self.assertIn(generated/'sample.go',inv.collect(cfg)[1])
             self.assertEqual(scope.classification(dict(dir=str(generated),common='/git',gitdir='/git')),'project')
@@ -533,9 +536,14 @@ class ProtectionTests(unittest.TestCase):
         self.assertTrue(target.is_dir())
 
     def test_changed_busy_and_unsafe_targets_are_not_removed(self):
-        for reason in ('changed','busy','escape','symlink'):
+        for reason in ('changed','busy','escape','symlink','replaced'):
             cfg,state,job,target,item=self.fixture_job()
             sp.cleanup.finish(cfg,item,True)
+            if reason=='replaced':
+                target.rename(job/'store')
+                target.mkdir()
+                (target/'copy').write_text('different')
+                sp.cleanup.finish(cfg,item,True)
             if reason=='changed':
                 (target/'copy').write_text('important')
             if reason=='escape':

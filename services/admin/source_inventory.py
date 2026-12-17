@@ -135,8 +135,8 @@ def collect(config):
     missing, files, rows, common = set(), {}, [], {}
     projects = discover(roots, explicit, missing)
     project_rules = scope.checked(config['_scope']) if '_scope' in config else None
-    # Ephemeral trees can vanish even during the first walk. Don't stat their
-    # contents for hourly jobs. Keep real checkouts and explicit opt-ins.
+    # Collect candidate names for the UI. The consistency recheck only needs
+    # included files. Never relax checks for a Git checkout or an explicit opt-in.
     def skip_copy(p):
         return (project_rules is not None and scope.generated_copy(p) and not os.path.lexists(p/'.git')
                 and scope.effective_policy(dict(dir=str(p)), project_rules)['mode'] in scope.OFF)
@@ -209,7 +209,7 @@ def collect(config):
     while todo:
         p = todo.pop()
         if not os.path.lexists(p/'.git'):
-            if not (config.get('_backup') and skip_copy(p)):
+            if not (config.get('_backup') and '_capture' not in config and skip_copy(p)):
                 walk(p, 'files')
             rows.append(dict(dir=str(p), remote=False, branch='文件目录', head='', changed=None, ahead=None))
             continue
@@ -274,7 +274,15 @@ def apply_scope(inventory, files, config):
             continue
         owner = next(parent for parent in path.parents if parent in roots)
         name = str(path.relative_to(owner))
-        candidates[owner].append((name, path.lstat().st_size, scope.kind_of(name, group)))
+        try:
+            size = path.lstat().st_size
+        except FileNotFoundError:
+            row = roots[owner]
+            if (not row.get('common') and 'selected' not in row and scope.generated_copy(owner)
+                    and scope.effective_policy(row, rules)['mode'] in scope.OFF):
+                continue
+            raise
+        candidates[owner].append((name, size, scope.kind_of(name, group)))
 
     active, required = set(), set()
     for root, items in candidates.items():

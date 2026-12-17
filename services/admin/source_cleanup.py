@@ -17,6 +17,9 @@ def register(state, folder, kind, disk, pair=None):
     item = dict(id=uuid.uuid4().hex, name=folder.name, kind=kind, disk=disk,
                 owner=[info.st_dev, info.st_ino], at=int(time.time()), status='running',
                 snapshots=pair or {}, size=0)
+    if kind!='stage':
+        target = (folder/'recovered').lstat()
+        item['target'] = [target.st_dev,target.st_ino]
     rows = state.setdefault('temporary', [])
     rows.insert(0, item)
     return item
@@ -34,6 +37,11 @@ def folder_for(policy, item):
             or [info.st_dev, info.st_ino]!=item['owner'] or info.st_uid!=os.getuid()
             or info.st_mode & 0o077 or root.stat().st_dev!=info.st_dev):
         raise ValueError('unsafe-job')
+    if item['kind']!='stage':
+        target = (folder/'recovered').lstat()
+        if (not stat.S_ISDIR(target.st_mode) or [target.st_dev,target.st_ino]!=item['target']
+                or target.st_dev!=info.st_dev):
+            raise ValueError('replaced-target')
     return folder
 
 
