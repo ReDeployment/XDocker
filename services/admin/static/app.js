@@ -135,9 +135,10 @@ function render(){
   let html='';
   if(current==='overview'&&snapshot.runtime_mode==='native'){
     const pageDirection=document.activeElement?.dataset?.overviewPage;
+    const list=document.activeElement?.closest('[data-overview-list]')?.dataset.overviewList;
     $('content').innerHTML=renderNativeOverview();
-    if(pageDirection){
-      const pager=document.querySelector('.overview-pager');
+    if(pageDirection&&list){
+      const pager=document.querySelector(`[data-overview-list="${list}"]`);
       (pager?.querySelector('[data-overview-page="'+pageDirection+'"]:enabled')||pager?.querySelector('button:enabled'))?.focus({preventScroll:true});
     }
     return;

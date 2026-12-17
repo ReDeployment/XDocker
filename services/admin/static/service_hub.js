@@ -14,8 +14,9 @@ Object.assign(hubMessages,{
 });
 const hubText=value=>hubMessages[value]||value;
 const hubButton=(text,data={},blocked=false)=>`<button type="button" ${Object.entries(data).map(([k,v])=>`data-hub-${k}="${esc(v)}"`).join(' ')} ${blocked||serviceHubUI.busy?'disabled':''}>${esc(text)}</button>`;
-let overviewCheck=null,overviewPage=1;
-function resetServiceHub(){serviceHubUI.serviceFilter='all';overviewCheck=null;overviewPage=1;serviceHubUI.data=null;serviceHubUI.error='';serviceHubUI.drafts={};serviceHubUI.editor=null;sitesUI.source='all';sitesUI.project='';sitesUI.lastView='';$('hub-dialog')?.close();}
+let overviewCheck=null;
+const overviewPages={containers:1,sites:1};
+function resetServiceHub(){serviceHubUI.serviceFilter='all';overviewCheck=null;overviewPages.containers=overviewPages.sites=1;serviceHubUI.data=null;serviceHubUI.error='';serviceHubUI.drafts={};serviceHubUI.editor=null;sitesUI.source='all';sitesUI.project='';sitesUI.lastView='';$('hub-dialog')?.close();}
 async function loadServiceHub(){
  if(!loggedIn||serviceHubUI.loading)return;serviceHubUI.loading=true;
  const inspect=current==='service-hub'&&moduleViews['service-hub']==='services';
@@ -82,20 +83,39 @@ function overviewSites(hub){
   return sites.sort((a,b)=>priority(a)-priority(b));
 }
 
+function overviewTable(list, label, items, title, status, row){
+  const total=items.length,pages=Math.max(1,Math.ceil(total/overviewPageSize));
+  const page=Math.min(overviewPages[list],pages);
+  overviewPages[list]=page;
+  if(!total)return '';
+  const start=(page-1)*overviewPageSize;
+  const rows=items.slice(start,start+overviewPageSize).map(row).join('');
+  const pager=pages>1?`<div role="navigation" class="overview-pager" data-overview-list="${list}" aria-label="${label}分页">
+    <span>共 ${total} 个 · 第 ${page} / ${pages} 页</span>
+    <button data-overview-page="-1" ${page===1?'disabled':''}>上一页</button>
+    <button data-overview-page="1" ${page===pages?'disabled':''}>下一页</button>
+  </div>`:'';
+  return `<table class="overview-table" aria-label="${label}"><thead><tr><th>${title}</th><th>${status}</th></tr></thead><tbody>${rows}</tbody></table>${pager}`;
+}
+
+function overviewContainerPanel(containers,running,available){
+  const body=available?overviewTable('containers','容器',containers,'项目 / 服务及容器名','运行状态',c=>`<tr data-overview-container>
+    <td><strong>${esc(c.project)} / ${esc(c.service)}</strong><small>${esc(c.name)}</small></td>
+    <td>${stateBadge(c.state)}</td>
+  </tr>`):'';
+  const summary=body?`运行中 ${running} · 未运行 ${containers.length-running}`:
+    available?'当前没有托管容器。':'无法读取 Docker 容器清单，请重新检查连接。';
+  return panel('服务运行状态','XDocker 启动的容器',
+    `<div class="overview-summary"><p>${summary}</p></div>${body}`,
+    '<a href="#services/logs">容器日志</a>');
+}
+
 function overviewSitePanel(sites,hub){
-  const run=overviewCheck;
-  const total=sites.length,pages=Math.max(1,Math.ceil(total/overviewPageSize));
-  overviewPage=Math.min(overviewPage,pages);
-  const start=(overviewPage-1)*overviewPageSize;
-  const rows=sites.slice(start,start+overviewPageSize).map(s=>`<tr data-overview-site>
+  const run=overviewCheck,total=sites.length;
+  const table=overviewTable('sites','站点',sites,'网站域名 / 转发目标','连接状态 / 检查时间',s=>`<tr data-overview-site>
     <td><strong>${esc(s.domain)}</strong><small>${esc(s.target)}</small></td>
     <td>${badge(s.label,s.type)}${s.detail?`<small>${esc(s.detail)}</small>`:''}</td>
-  </tr>`).join('');
-  const pager=pages>1?`<div role="navigation" class="overview-pager" aria-label="站点分页">
-    <span>共 ${total} 个 · 第 ${overviewPage} / ${pages} 页</span>
-    <button data-overview-page="-1" ${overviewPage===1?'disabled':''}>上一页</button>
-    <button data-overview-page="1" ${overviewPage===pages?'disabled':''}>下一页</button>
-  </div>`:'';
+  </tr>`);
   let progress='';
   if(run){
     const status=run.running?'正在检查':run.interrupted?'检查中断':'本轮完成';
@@ -106,10 +126,9 @@ function overviewSitePanel(sites,hub){
   }
   const error=serviceHubUI.error?`<p role="alert">入口读取失败，${esc(hubText(serviceHubUI.error))} <button data-hub-refresh="yes">重试</button></p>`:'';
   const message=!hub&&!error?'正在读取网站入口…':hub&&!hub.configuration_writable?'当前为只读模式，仅显示已有检查记录。':progress;
-  const content=rows?`<table class="overview-sites"><thead><tr><th>网站域名 / 转发目标</th><th>连接状态 / 检查时间</th></tr></thead><tbody>${rows}</tbody></table>`:
-    hub&&!error?'<p class="empty">暂无已登记的网站入口。</p>':'';
+  const content=table||(hub&&!error?'<p class="empty">暂无已登记的网站入口。</p>':'');
   return panel('站点连接检查','打开概览时检查已启用的独立项目转发目标',
-    `<div class="overview-summary">${error}<p role="status" data-overview-progress>${message}</p></div>${content}${pager}`,
+    `<div class="overview-summary">${error}<p role="status" data-overview-progress>${message}</p></div>${content}`,
     '<a href="#sites/overview">网站入口</a>');
 }
 
@@ -117,21 +136,23 @@ function renderNativeOverview(){
   const hub=serviceHubUI.data;
   const sites=overviewSites(hub);
   const haveProjects=!!hub&&!serviceHubUI.error;
-  const containers=[...(snapshot.log_services||[])].sort((a,b)=>a.project.localeCompare(b.project)||a.service.localeCompare(b.service));
+  const containers=[...(snapshot.log_services||[])].sort((a,b)=>
+    Number(a.state==='running')-Number(b.state==='running')||
+    a.project.localeCompare(b.project)||a.service.localeCompare(b.service));
+  const running=containers.filter(c=>c.state==='running').length;
   const haveContainers=snapshot.container_inventory_available!==false&&snapshot.engine.available!==false;
   const issues=sites.filter(s=>s.issue).length;
   const hasResults=issues>0||sites.some(s=>s.type==='good');
   const unchecked=sites.filter(s=>s.unchecked).length;
   const cards=[
-    ['运行容器',haveContainers?containers.filter(c=>c.state==='running').length:'—',haveContainers?`共 ${containers.length} 个托管容器`:'Docker 清单不可用'],
+    ['运行容器',haveContainers?running:'—',haveContainers?`共 ${containers.length} 个托管容器`:'Docker 清单不可用'],
     ['网站入口',haveProjects?sites.length:'—','全部登记的域名'],
     ['需要关注',haveProjects&&hasResults?issues:'—','连接异常、检查失败或目标失效'],
     ['尚未检查',haveProjects?unchecked:'—','暂无结果的已启用入口'],
   ];
-  const rows=containers.map(c=>`<div class="stack-row"><div><strong>${esc(c.project)} / ${esc(c.service)}</strong><small>${esc(c.name)}</small></div>${stateBadge(c.state)}</div>`).join('');
   const button=`<button class="primary" data-overview-check ${!canCheckOverview()?'disabled':''}>${overviewCheck?.running?'正在检查…':'检查所有站点'}</button>`;
   return `<div class="intro"><h2>运行概览</h2>${button}</div><div class="kpis">${cards.map(([label,value,note])=>`<article class="kpi"><div class="kpi-label">${label}</div><strong>${value}</strong><small>${note}</small></article>`).join('')}</div><div class="columns overview-columns">`+
-    panel('服务运行状态','XDocker 启动的容器',`<div class="panel-body">${haveContainers?(rows||'当前没有托管容器。'):'无法读取 Docker 容器清单，请重新检查连接。'}</div>`,'<a href="#services/logs">容器日志</a>')+
+    overviewContainerPanel(containers,running,haveContainers)+
     overviewSitePanel(sites,hub)+'</div>';
 }
 
@@ -182,7 +203,8 @@ document.addEventListener('click',event=>{
   if(event.target.closest('[data-overview-check]:enabled'))checkNativeOverviewSites();
   const page=event.target.closest('[data-overview-page]:enabled');
   if(page){
-    overviewPage=Math.max(1,overviewPage+Number(page.dataset.overviewPage));
+    const list=page.closest('[data-overview-list]').dataset.overviewList;
+    overviewPages[list]=Math.max(1,overviewPages[list]+Number(page.dataset.overviewPage));
     render();
   }
 });
