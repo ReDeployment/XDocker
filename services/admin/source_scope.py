@@ -39,12 +39,17 @@ def checked(config):
     return config
 
 
+def generated_copy(path):
+    # Match only randomized staging roots and their source subtrees.
+    return re.search(r'/\.(?:sample-confirm|craft-build)-[A-Za-z0-9]{6,12}/src/', str(path)) is not None
+
+
 def classification(row):
     if 'selected' in row:
         return 'runtime'
     # Validation jobs unpack a pair of source trees below a random workspace.
     # Do not opt a real Git checkout out on the basis of a similar name.
-    if not row.get('common') and re.search(r'/\.sample-confirm-[A-Za-z0-9]{6,12}/src/', row['dir']):
+    if not row.get('common') and generated_copy(row['dir']):
         return 'copy'
     if re.search(r'/(?:artifacts(?:-|/)|\.runtime/|\.dataset-build\.|\.powerx-|tmp/)|\.rollback-', row['dir']):
         return 'copy'

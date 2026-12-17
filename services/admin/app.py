@@ -189,7 +189,7 @@ def create_app(settings=None, docker=None):
         g.csrf = row['csrf']
         if request.method == 'POST' and not hmac.compare_digest(request.headers.get('X-CSRF-Token', ''), g.csrf):
             return jsonify(error='操作验证已失效，请刷新页面。'), 403
-        if app.config['NATIVE_MODE'] and request.method=='POST' and request.path not in ('/api/login','/api/logout','/api/source-protection/restore','/api/source-protection/settings','/api/source-protection/scope-preview','/api/source-protection/scope') and not request.path.startswith(('/api/resources/','/api/service-hub/','/api/code-sync/')):
+        if app.config['NATIVE_MODE'] and request.method=='POST' and request.path not in ('/api/login','/api/logout','/api/source-protection/restore','/api/source-protection/release','/api/source-protection/settings','/api/source-protection/scope-preview','/api/source-protection/scope') and not request.path.startswith(('/api/resources/','/api/service-hub/','/api/code-sync/')):
             return jsonify(error='原生实例仅开放独立服务、资源监控与代码同步操作。'),409
 
     @app.after_request

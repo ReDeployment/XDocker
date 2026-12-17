@@ -280,6 +280,8 @@ def register_source_protection(app, state, audit):
                            scanned=report.get('scanned'), heartbeat=report['heartbeat'], enabled=report['enabled'],
                            running=report.get('running'),errors=report['errors'],
                            latest=latest,history=[public_record(r) for r in history],
+                           temporary=[{k:r[k] for k in ('id','kind','disk','at','status','size','released',
+                                      'due','retry','name') if k in r} for r in report.get('temporary',[])],
                            drills=report['drills'])
         except (ValueError, KeyError, TypeError, OSError):
             return jsonify(error='无法读取源码备份记录，请检查采集结果和权限。'),503
@@ -304,6 +306,29 @@ def register_source_protection(app, state, audit):
             return jsonify(saved=True)
         except (ValueError,TypeError,OSError,KeyError):
             return jsonify(error='设置无效或任务正在执行。'),409
+
+    @app.post('/api/source-protection/release')
+    def release_temporary_copy():
+        body=request.get_json()
+        if (not isinstance(body,dict) or set(body)!={'id','confirmation'}
+                or not isinstance(body['id'],str) or not re.fullmatch('[0-9a-f]{32}',body['id'])
+                or body['confirmation']!=body['id'][:12]):
+            return jsonify(error='请核对恢复副本编号。'),400
+        try:
+            with (base/'runner.lock').open('a') as fd:
+                fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                report=current()
+                if not writable(report):
+                    return jsonify(error='当前未开放回收，或有任务正在执行。'),409
+                item=next((r for r in report.get('temporary',[]) if r['id']==body['id']),None)
+                if not item or item['kind']!='manual' or item['status'] not in ('kept','manual_failed'):
+                    return jsonify(error='恢复副本状态已变更，请刷新后核对。'),409
+                item['status']='queued'
+                atomic_json(base/'report.json',report)
+            audit('source-release',body['id'][:12],'queued')
+            return jsonify(queued=True),202
+        except (ValueError,TypeError,KeyError,OSError):
+            return jsonify(error='回收请求未登记，请检查任务状态。'),409
 
     @app.post('/api/source-protection/restore')
     def protection_restore():

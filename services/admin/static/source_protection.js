@@ -1,12 +1,12 @@
 'use strict';
-const sourceUI={data:null,error:'',loading:false,epoch:0,query:'',category:'',repository:'',selected:new Set(),businessKind:'',businessQuery:'',filter:'active',repoFilter:'all',page:0,disk:'',pending:false};
+const sourceUI={cleanup:false,data:null,error:'',loading:false,epoch:0,query:'',category:'',repository:'',selected:new Set(),businessKind:'',businessQuery:'',filter:'active',repoFilter:'all',page:0,disk:'',pending:false};
 const protectionTabs={overview:'备份概览',scope:'保护范围',storage:'备份存储',schedule:'备份计划',history:'历史快照',verify:'恢复验证',retention:'保留策略',business:'业务数据盘点'};
 const sourceLabels={active:'保护中',off:'未启用保护',review:'未保护 · 需核对',all:'全部状态',default_off:'默认不保护',auto:'自动保护',only:'仅选文件',paused:'已暂停',excluded:'永久排除',logs:'含日志',media:'含媒体或上传',archives:'含压缩包',local:'未配置远端',changed:'有未提交修改',ahead:'本机有待推送提交',missing:'未双盘保护',late:'备份已过期',failed:'恢复验证失败'};
 const sourceDisks=['backup1','backup2'];
 const sourceTime=stamp=>stamp?new Date(stamp*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'暂无记录';
 function resetProtection(){
-  Object.assign(sourceUI,{data:null,error:'',loading:false,epoch:sourceUI.epoch+1,query:'',category:'',repository:'',selected:new Set(),businessKind:'',businessQuery:'',filter:'active',repoFilter:'all',page:0,disk:'',project:'',pending:false});
-  $('scope-batch-dialog')?.remove();$('scope-dialog')?.remove();$('source-restore-dialog')?.remove();$('source-settings-dialog')?.remove();$('source-diff-dialog')?.remove();
+  Object.assign(sourceUI,{cleanup:false,data:null,error:'',loading:false,epoch:sourceUI.epoch+1,query:'',category:'',repository:'',selected:new Set(),businessKind:'',businessQuery:'',filter:'active',repoFilter:'all',page:0,disk:'',project:'',pending:false});
+  $('source-release-dialog')?.remove();$('scope-batch-dialog')?.remove();$('scope-dialog')?.remove();$('source-restore-dialog')?.remove();$('source-settings-dialog')?.remove();$('source-diff-dialog')?.remove();
 }
 async function loadProtection(){
   if(!loggedIn||sourceUI.loading)return;
@@ -67,16 +67,71 @@ function sourceDiff(index){
   dlg.querySelector('button').onclick=()=>dlg.close();
   dlg.showModal();
 }
+function sourceVerify(d){
+  const rows=d.temporary||[], show=sourceUI.cleanup;
+  const total=filter=>scopeSize(rows.filter(filter).reduce((sum,r)=>sum+r.size,0));
+  const controls='<div class="scope-summary verify-switch" role="group" aria-label="恢复验证视图">'+
+    ['验证记录','临时文件与回收'].map((label,i)=>'<button data-verify-pane="'+i+'" aria-pressed="'+(!!show===!!i)+'">'+label+'</button>').join('')+'</div>';
+  if(!show)return controls+sourceDrills(d);
+  const kinds={stage:'备份临时清单',drill:'自动演练',manual:'手动恢复'};
+  const statuses={running:'处理中',released:'已回收',waiting:'等待自动回收',kept:'等待手动确认',manual_failed:'恢复未完成，手动核对',queued:'已登记回收',review:'需核对，已暂停回收'};
+  const summary='<div class="cleanup-summary">'+[
+    ['当前占用',total(r=>r.status!=='released')],['预计自动释放',total(r=>r.status==='waiting')],
+    ['最近记录已释放',total(r=>r.status==='released')]].map(([title,value])=>'<div>'+title+'<strong>'+value+'</strong></div>').join('')+'</div>';
+  const content=rows.map(r=>{
+    const can=r.kind==='manual'&&['kept','manual_failed'].includes(r.status);
+    const when=r.released||r.retry||r.due;
+    return '<li><div><strong>'+esc(kinds[r.kind])+' · '+esc(r.disk)+'</strong><small>'+sourceTime(r.at)+'</small>'+
+      '<small>'+esc(r.name)+'</small></div><div>'+scopeSize(r.size)+'<small>'+esc(statuses[r.status])+'</small>'+
+      (when&&r.status!=='review'?'<small>'+(r.released?'完成于 ':'最早 ')+sourceTime(when)+'</small>':'')+'</div>'+
+      (can?'<button data-release-copy="'+esc(r.id)+'" '+(d.writable?'':'disabled')+'>回收副本</button>':'')+'</li>';
+  }).join('');
+  return controls+panel('临时文件与回收','演练通过后立即释放。失败或中断后至少保留 24 小时。手动恢复的文件需要确认回收，已改动的副本会保留待核对。',
+    summary+(d.writable?'':'<p class="panel-body">仅在有管理权限、调度正常且任务空闲时可登记回收。</p>')+
+    (content?'<ul class="cleanup-rows">'+content+'</ul>':'<p class="panel-body">暂无临时文件记录</p>'));
+}
+function confirmRelease(id){
+  const row=sourceUI.data?.temporary?.find(r=>r.id===id);
+  if(!row||!sourceUI.data.writable||$('source-release-dialog'))return;
+  const dlg=document.createElement('dialog');
+  dlg.id='source-release-dialog';
+  dlg.innerHTML='<form><h2>回收手动恢复副本</h2><p>'+esc(row.name)+'/recovered</p>'+
+    '<p>将删除该目录内的恢复文件，预计释放 '+scopeSize(row.size)+'。源项目、外置盘快照和验证报告保留。请先取回需要的文件。</p>'+
+    '<label>输入副本编号 <code>'+esc(id.slice(0,12))+'</code><input required autocomplete="off"></label><p role="alert"></p>'+
+    '<div class="dialog-actions"><button type="button">取消</button><button type="submit">确认回收</button></div></form>';
+  document.body.append(dlg);
+  dlg.onclose=()=>dlg.remove();
+  dlg.querySelector('button').onclick=()=>dlg.close();
+  dlg.querySelector('form').onsubmit=async e=>{
+    e.preventDefault();
+    if(sourceUI.pending)return;
+    const confirmation=dlg.querySelector('input').value, error=dlg.querySelector('[role=alert]');
+    if(confirmation!==id.slice(0,12)){error.textContent='副本编号不匹配。';return;}
+    sourceUI.pending=true;
+    const submit=dlg.querySelector('[type=submit]');submit.disabled=true;
+    try{await api('source-protection/release',{id,confirmation});dlg.close();await loadProtection();}
+    catch(ex){error.textContent=ex.message;}finally{sourceUI.pending=false;submit.disabled=false;}
+  };
+  dlg.showModal();
+}
+document.addEventListener('click',e=>{
+  const tab=e.target.closest('[data-verify-pane]'),copy=e.target.closest('[data-release-copy]');
+  if(tab){sourceUI.cleanup=tab.dataset.verifyPane==='1';renderProtection();
+    document.querySelector('.verify-switch [aria-pressed="true"]')?.focus({preventScroll:true});}
+  if(copy)confirmRelease(copy.dataset.releaseCopy);
+});
 function sourceDrills(d){
   return panel('恢复验证','每一行均已核对文件摘要、权限、Git 对象和工作树归属。文件差异另与当时工作区比较。',
     table(['恢复时间','来源快照','核对结果','隔离目录'],d.drills.map((r,i)=>{
+      const temp=(d.temporary||[]).find(t=>t.id===r.resource);
+      const location=r.released||temp?.status==='released'?'副本已回收，验证报告保留':esc(r.archive)+'/recovered';
       const diff=r.comparison;
       const action=!diff?'此前未比对工作区':diff.unavailable?'工作区无法比对':
         '<button data-source-diff="'+i+'">查看文件差异（'+(diff.added+diff.absent+diff.changed+diff.unknown)+'）</button>';
       return '<tr><td>'+sourceTime(r.at)+'<small>'+esc(r.disk)+'</small></td><td>'+esc(r.snapshots.source.slice(0,12))+
         '<small>'+esc(r.snapshots.private.slice(0,12))+'</small></td><td>'+badge('恢复通过','good')+
         '<small>'+r.files+' 个条目 · '+r.repositories+' 份 Git 存储 · '+r.directories+' 个目录</small>'+action+
-        '</td><td>'+esc(r.archive)+'/recovered</td></tr>';
+        '</td><td>'+location+'</td></tr>';
     })));
 }
 function sourceEvents(events){
@@ -440,7 +495,7 @@ function renderProtection(){
     const late=d.projects.filter(p=>sourceFilter(p,'late')).length;
     const verified=d.projects.filter(p=>!scopeOff(p)&&sourceDisks.every(k=>sourceLastDrill(k,p.dir))).length;
     alert=[alert,d.deferred?'任务延后 · '+d.deferred.reason+'，约 5 分钟后复查':'',...Object.entries(d.errors).map(([k,e])=>k+' · '+e),d.pending?'已登记隔离恢复，等待执行':'',
-      !d.enabled?'自动计划未启用':'',d.enabled&&!d.running&&Date.now()/1000-d.heartbeat>900?'调度心跳已过期':'',
+      (d.temporary||[]).some(r=>r.status==='review')?'有临时文件待核对，请查看恢复验证中的临时文件与回收':'',!d.enabled?'自动计划未启用':'',d.enabled&&!d.running&&Date.now()/1000-d.heartbeat>900?'调度心跳已过期':'',
       missing?missing+' 个目录缺少双盘快照':'',late?late+' 个目录的备份已过期':''].filter(Boolean).join('　');
     if(v==='overview'){
       const cards=[['已双盘保存',n-missing,'scope'],['未双盘保护',missing,'scope','missing'],['异常任务',Object.keys(d.errors).length,'schedule'],['两盘均曾恢复',verified,'verify']];
@@ -462,7 +517,7 @@ function renderProtection(){
         table(['时间 / 来源','源码 / 私有快照','条目','操作'],records.map(r=>`<tr><td>${sourceTime(r.finished)}<small>${esc(r.disk)}</small></td><td>${esc(r.snapshots.source.slice(0,12))}<small>${esc(r.snapshots.private.slice(0,12))}</small></td><td>${r.count}<small>${sourceVerified(r)?badge('恢复通过','good'):'待演练'}</small></td><td><button data-source-restore="${esc(r.snapshots.source)}" ${d.writable&&!d.pending?'':'disabled'}>恢复到独立目录</button></td></tr>`))+
         (!d.writable?'<p class="panel-body">仅管理员在任务空闲、调度正常时可发起恢复。</p>':''));
     }
-    if(v==='verify')body=sourceDrills(d);
+    if(v==='verify')body=sourceVerify(d);
     if(v==='retention')body=panel('保留策略','保留已验证的版本与每个目录的最近副本。仅预览可见记录，不自动删除。',table(['磁盘','每小时','每日','每周','每月','预留 / 待核对'],sourceDisks.map((k,i)=>`<tr><td>Backup${i+1}</td><td>${i?'—':d.settings.hours}</td><td>${d.settings.days}</td><td>${d.settings.weeks}</td><td>${d.settings.months}</td><td>${d.preview[k].kept} / ${d.preview[k].review}</td></tr>`)));
     if(v==='retention'){
       const candidates=d.history.filter(r=>d.preview[r.disk]?.candidates?.includes(r.snapshots.source));
@@ -481,7 +536,7 @@ function sourceConfirm(id){
   if(!rec||$('source-restore-dialog'))return;
   const dlg=document.createElement('dialog');
   dlg.id='source-restore-dialog';
-  dlg.innerHTML=`<form><h2>确认隔离恢复</h2><p>${esc(rec.disk)} · ${sourceTime(rec.finished)}</p><p>将整份快照及私有配置恢复至受限的新目录，包含 ${rec.count} 个条目。不会覆盖原项目。</p><label>输入快照前 12 位 <code>${esc(id.slice(0,12))}</code><input required autocomplete="off" name="code"></label><p role="alert"></p><div class="dialog-actions"><button type="button">取消</button><button class="primary" type="submit">确认恢复</button></div></form>`;
+  dlg.innerHTML=`<form><h2>确认隔离恢复</h2><p>${esc(rec.disk)} · ${sourceTime(rec.finished)}</p><p>将整份快照及私有配置恢复至受限的新目录，包含 ${rec.count} 个条目。不会覆盖原项目。手动恢复副本保留至你在「恢复验证」中确认回收。</p><label>输入快照前 12 位 <code>${esc(id.slice(0,12))}</code><input required autocomplete="off" name="code"></label><p role="alert"></p><div class="dialog-actions"><button type="button">取消</button><button class="primary" type="submit">确认恢复</button></div></form>`;
   document.body.append(dlg);
   dlg.onclose=()=>dlg.remove();
   dlg.querySelector('button').onclick=()=>dlg.close();

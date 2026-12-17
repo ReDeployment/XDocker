@@ -127,3 +127,15 @@
 .scope-summary button {padding:6px 12px;min-height:34px;font-size:13px}
 .scope-summary button[aria-pressed=true] {background:#eaf1ff;border-color:#94b5fb;color:#194fb9}
 .scope-summary button[data-scope-group=review] {color:#954318}
+
+.verify-switch {padding:0 0 14px}
+.cleanup-summary,.cleanup-rows li {display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:16px 20px}
+.cleanup-summary div,.cleanup-rows li div {flex:1 1 120px;min-width:0}
+.cleanup-summary strong {display:block;font-size:18px;margin-top:6px}
+.cleanup-rows {list-style:none;margin:0;padding:0}
+.cleanup-rows li {border-top:1px solid var(--line);overflow-wrap:anywhere}
+.cleanup-rows li div:first-child {flex:2 1 245px}
+.cleanup-rows small {display:block;color:var(--muted);margin-top:4px}
+#source-release-dialog {width:min(460px,92vw);overflow-wrap:anywhere}
+#source-release-dialog input {display:block;width:100%;margin-top:10px}
+#source-release-dialog [role=alert] {color:#982e22}
