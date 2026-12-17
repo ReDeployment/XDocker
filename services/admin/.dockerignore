@@ -55,5 +55,6 @@ static/**
 !repository_activity.py
 !static/repository_activity.js
 !source_protection_api.py
+!source_scope.py
 !static/source_protection.js
 !static/source_protection.css
