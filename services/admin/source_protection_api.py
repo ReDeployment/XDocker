@@ -24,7 +24,7 @@ def checked_settings(data):
     return data
 
 
-def preview(records,settings):
+def preview(records,settings,drills=None):
     # Display-only. Keep any version outside the visible window untouched.
     result={}
     tz=datetime.timezone(datetime.timedelta(hours=8))
@@ -41,7 +41,21 @@ def preview(records,settings):
                 if bucket not in buckets and len(buckets)<settings[key]:
                     buckets.add(bucket)
                     kept.add(r['snapshots']['source'])
-        result[disk]=dict(kept=len(kept),review=len(rows)-len(kept))
+        # Always retain a known good restore and the last copy of each directory.
+        if drills is not None:
+            protected=set()
+            for r in rows:
+                paths=set(r.get('paths',[]))
+                if paths-protected:
+                    kept.add(r['snapshots']['source'])
+                protected.update(paths)
+            for verified in drills:
+                if verified['disk']==disk:
+                    kept.add(verified['snapshots']['source'])
+        candidates=[r['snapshots']['source'] for r in rows if r['snapshots']['source'] not in kept]
+        result[disk]=dict(kept=len(rows)-len(candidates),review=len(candidates))
+        if drills is not None:
+            result[disk]['candidates']=candidates
     return result
 
 
@@ -55,7 +69,7 @@ def register_source_protection(app, state, audit):
             raise ValueError('unsafe')
         if not (base/'report.json').exists():
             return None
-        return read_json(base/'report.json', 16*1024*1024)
+        return read_json(base/'report.json', 32*1024*1024)
 
     def writable(report):
         return bool(report and report.get('enabled') and app.config.get('NATIVE_OPERATIONS_ENABLED')
@@ -74,7 +88,8 @@ def register_source_protection(app, state, audit):
             latest=report['latest']
             config=base/'settings.json'
             settings=checked_settings(read_json(config)) if config.exists() else DEFAULTS
-            return jsonify(connected=True,settings=settings,preview=preview(history,settings), writable=writable(report), pending=(base/'request.json').exists(),
+            return jsonify(connected=True,settings=settings,preview=preview(history,settings,report['drills']), writable=writable(report), pending=(base/'request.json').exists(),
+                           events=report.get('events',[]), deferred=report.get('deferred'),
                            projects=report['projects'], missing=report.get('missing',[]),
                            scanned=report.get('scanned'), heartbeat=report['heartbeat'], enabled=report['enabled'],
                            running=report.get('running'),errors=report['errors'],

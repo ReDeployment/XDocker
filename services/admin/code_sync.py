@@ -46,6 +46,19 @@ def next_daily(hour,minute,timezone,now=None):
     return at.timestamp()
 
 
+def visibility_review(path):
+    """Only show dated repository visibility, never import credentials or grants."""
+    try:
+        rows = read_json(path)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(rows, list):
+        return {}
+    return {r['repository'].lower(): {'private':r['private'], 'at':r['at']}
+            for r in rows if isinstance(r, dict) and isinstance(r.get('repository'), str)
+            and type(r.get('private')) is bool and type(r.get('at')) is int}
+
+
 class CodeSync:
     def __init__(self,state,operations=False,transport=None,transfer=None):
         self.state=Path(state).resolve();self.store=SyncStore(state);self.root=self.store.root
@@ -98,6 +111,7 @@ class CodeSync:
         value={table:self.store.all(table) for table in ('sources','devices','targets','schedules','jobs','credentials')}
         for row in value['schedules']:row['last_error']=self.store.metadata('schedule:'+row['id'])
         return {**value,
+                'visibility_review':visibility_review(self.root/'visibility-review.json'),
                 'archives':[p.name for p in sorted((self.root/'archives').glob('*.json'),key=lambda p:p.stat().st_mtime,reverse=True)[:1000]],
                 'inventory':self.inventory(),'projects':list(self.registry.read_hub()['projects'].values()),
                 'policy':{'execution':policy['execution'],'source_roots':policy['source_roots'],'identities':list(policy['identities']),

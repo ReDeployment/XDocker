@@ -21,3 +21,10 @@
 #source-settings-dialog input[type=checkbox]{width:auto}
 #source-settings-dialog input[type=number]{width:92px;margin-left:auto}
 @media(max-width:720px){.source-view .vertical-tab-list{flex-direction:row;position:static}.source-view .vertical-tabview{display:block}.source-view .vertical-tab-list button{width:auto}}
+
+#source-diff-dialog{width:min(840px,94vw);max-height:85vh;overflow:auto}
+#source-diff-dialog :is(td,p,small){white-space:normal;overflow-wrap:anywhere}
+#source-diff-dialog table{table-layout:fixed;width:100%;min-width:0}
+#source-diff-dialog th:first-child{width:28%}
+.source-events{margin:12px 0}
+.source-events summary{cursor:pointer;padding:10px}
