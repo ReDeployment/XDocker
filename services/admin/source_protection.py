@@ -132,7 +132,8 @@ def backup(config, disk, folder):
     record.update(status='complete', finished=int(time.time()),
                   free=check_volume(disk,config['devices'][disk]),
                   paths=[x['dir'] for x in inventory['results'] if not x.get('incomplete')])
-    record['scope_versions'] = {p:scope.version(config.get('_scope',scope.EMPTY),p) for p in record['paths']}
+    record['scope_versions'] = {row['dir']:row['scope_version'] for row in inventory['results']
+                                if row.get('scope_version') and not row.get('incomplete')}
     save(folder/'receipt.json',record)
     # After matching both stores, keep the receipt and encrypted manifest.
     # Avoid accumulating ~56 MiB of local staging lists on every hourly run.
