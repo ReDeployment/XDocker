@@ -42,10 +42,12 @@ def main():
         items=[['test<script>.go',12,'code'],['logs/a.log',2,'log'],['.env',10,'private']]
         project.update(category='project',totals=evaluate(items,DEFAULT,[]))
         second=dict(project,dir='/fixture/home/second',category='tree')
-        atomic_json(source/'catalog.json',dict(id='abc',items={p['dir']:items for p in (project,second)}))
+        projects=[project,second]+[dict(project,dir=f'/fixture/releases/case-{i}/source',category='tree',
+                                      common='/fixture/app/.git') for i in range(15)]
+        atomic_json(source/'catalog.json',dict(id='abc',items={p['dir']:items for p in projects}))
         atomic_json(source/'business-inventory.json',dict(checked=stamp,rows=[dict(name='sample-pg',kind='PostgreSQL',state='running',evidence='待核对')]))
         atomic_json(source/'report.json',dict(catalog='abc',scanned=stamp,heartbeat=stamp,enabled=True,
-                    projects=[project,second],missing=[],latest={'backup1':rec},history=[rec],drills=[drill],errors={}))
+                    projects=projects,missing=[],latest={'backup1':rec},history=[rec],drills=[drill],errors={}))
         server=make_server('127.0.0.1',0,app,threaded=True,request_handler=Quiet)
         print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}/#resources','fixture_token':token}),flush=True)
         try:server.serve_forever()

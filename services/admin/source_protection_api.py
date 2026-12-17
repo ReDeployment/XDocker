@@ -1,5 +1,7 @@
 """Read summaries only. Admin can request a known pair, never a path or restic command."""
 import uuid
+import hashlib
+import json
 import source_scope as scope
 from pathlib import Path
 import re
@@ -99,6 +101,58 @@ def register_source_protection(app, state, audit):
         except (ValueError, TypeError, KeyError, AttributeError, OSError):
             return None
 
+    def batch_scope(body, save, old, rows, catalog):
+        # Indices are bound to this exact ordered scan. Even long paths fit the POST limit.
+        indices = body['indices']
+        action = body['operation']
+        if (action not in ('paused', 'excluded', 'resume') or not isinstance(indices, list)
+                or not 1 <= len(indices) <= len(rows)
+                or any(type(i) is not int or i < 0 or i >= len(rows) for i in indices)
+                or len(set(indices)) != len(indices) or 'path' in body or 'policy' in body):
+            return jsonify(error='请重新选择有效目录及批量操作。'),400
+        ordered = list(rows)
+        new = dict(old, projects=dict(old['projects']), catalog=catalog['id'],
+                   resume=dict(old.get('resume', {})))
+        estimates = {p:r['totals'] for p,r in rows.items()}
+        changes, blocked = [], []
+        for index in indices:
+            path = ordered[index]
+            row = rows[path]
+            previous = row['policy']
+            mode = previous['mode']
+            if action == 'resume':
+                if mode not in scope.OFF:
+                    continue
+                mode = new['resume'].pop(path, 'only' if previous['include'] else 'auto')
+            else:
+                if mode == action or (mode == 'excluded' and action == 'paused'):
+                    continue
+                if mode not in scope.OFF:
+                    new['resume'][path] = mode
+                mode = action
+            local = scope.validate(dict(previous, mode=mode))
+            after = scope.evaluate(catalog['items'][path], local, new['exclude'])
+            if mode not in scope.OFF and not after['count']:
+                blocked.append(path)
+            risk = mode in scope.OFF and previous['mode'] not in scope.OFF and bool(
+                row.get('changed') or row.get('ahead') or not row.get('remote') or row.get('incomplete'))
+            changes.append(dict(index=index, mode=mode, risk=risk, count=after['count'], size=after['size']))
+            estimates[path] = after
+            new['projects'][path] = local
+        if not any(t['count'] for t in estimates.values()):
+            blocked.append('至少保留一个有效目录')
+        key = hashlib.sha256(json.dumps([catalog['id'],old['revision'],action,indices,changes]).encode()).hexdigest()
+        if not save:
+            return jsonify(changes=changes,blocked=blocked,preview=key)
+        if not changes or blocked:
+            return jsonify(error='没有可提交的变更，或保护范围将被清空。'),400
+        if body.get('preview') != key or (any(c['risk'] for c in changes) and body.get('reviewed') is not True):
+            return jsonify(error='请重新预览并确认需要留意的目录。'),409
+        new.update(revision=uuid.uuid4().hex, estimates=estimates)
+        atomic_json(base/'scope.json', new)
+        audit('source-scope-batch', '\n'.join(ordered[c['index']] for c in changes), action)
+        return jsonify(saved=True, revision=new['revision'], count=len(changes))
+
     def scope_request(body, save):
         report = current()
         if not report or not report.get('catalog') or (save and not writable(report)):
@@ -106,16 +160,24 @@ def register_source_protection(app, state, audit):
         old = rules()
         if body.get('revision') != old['revision'] or body.get('catalog') != report['catalog']:
             return jsonify(error='保护规则或盘点已更新，请刷新后重新预览。'),409
-        path = body['path']
         rows = {p['dir']:p for p in project_rows(report, old)}
-        if not isinstance(path,str) or (path and path not in rows):
-            raise ValueError('unknown-path')
-        rule = scope.validate(body['policy'], not path)
         catalog = read_json(base/'catalog.json', 96*1024*1024)
         if catalog['id'] != report['catalog'] or set(catalog['items']) != set(rows):
             return jsonify(error='文件清单已更新，请刷新。'),409
+        if 'indices' in body:
+            return batch_scope(body, save, old, rows, catalog)
+        path = body['path']
+        if not isinstance(path,str) or (path and path not in rows):
+            raise ValueError('unknown-path')
+        rule = scope.validate(body['policy'], not path)
         new = dict(old, projects=dict(old['projects']), catalog=catalog['id'])
         if path:
+            previous = rows[path]['policy']['mode']
+            new['resume'] = dict(old.get('resume', {}))
+            if rule['mode'] not in scope.OFF:
+                new['resume'].pop(path, None)
+            elif previous not in scope.OFF:
+                new['resume'][path] = previous
             new['projects'][path] = rule
         else:
             new['exclude'] = rule['exclude']

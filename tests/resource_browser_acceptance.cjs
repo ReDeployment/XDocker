@@ -110,6 +110,45 @@ async function main(){
     await until("!document.querySelector('#source-diff-dialog')");
    }
   }
+  const changeFilter=async(id,value)=>evaluate("(()=>{const e=document.getElementById("+JSON.stringify(id)+");e.value="+JSON.stringify(value)+";e.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+  await evaluate("document.querySelector('#source-query').value='';document.querySelector('#source-query').dispatchEvent(new Event('input',{bubbles:true}))");
+  await changeFilter('scope-repository','/fixture/app/.git');
+  await changeFilter('scope-category','release');
+  await click('[data-scope-pick]');
+  assert(await evaluate("document.querySelector('#scope-page').indeterminate"));
+  await click('#scope-page');
+  assert.equal(await evaluate("sourceUI.selected.size"),12);
+  await click('[data-source-delta="1"]');
+  await click('[data-scope-pick]');
+  assert.equal(await evaluate("sourceUI.selected.size"),13);
+  await click('#scope-all');
+  assert.equal(await evaluate("sourceUI.selected.size"),15);
+  await changeFilter('scope-category','runtime');
+  assert(await evaluate("document.querySelector('#scope-toolbar').textContent.includes('筛选外 15')"));
+  await changeFilter('scope-category','release');
+  await click('[data-view="source-protection"][data-view-tab="business"]');
+  await click('[data-view="source-protection"][data-view-tab="scope"]');
+  assert(await evaluate("document.querySelector('#scope-page').checked && document.documentElement.scrollWidth<=innerWidth+1"));
+  await click('#scope-batch');
+  await changeFilter('batch-action','excluded');
+  await click('#batch-preview');
+  await until("!document.querySelector('#batch-warning').hidden");
+  assert(await evaluate("document.querySelector('#batch-save').disabled && document.querySelector('#scope-batch-dialog').scrollWidth<=document.querySelector('#scope-batch-dialog').clientWidth+1"));
+  await shot('batch-'+width);
+  await click('#batch-cancel');await until("!document.querySelector('#scope-batch-dialog')");
+  assert(await evaluate("sourceUI.selected.size===15 && sourceUI.data.projects[2].policy.mode==='auto'"));
+  for(const mode of ['paused','resume','excluded','resume']){
+    await click('#scope-all');await click('#scope-batch');
+    await changeFilter('batch-action',mode);await click('#batch-preview');
+    if(mode!=='resume'){await until("!document.querySelector('#batch-warning').hidden");await click('#batch-reviewed');}
+    await until("!document.querySelector('#batch-save').disabled");
+    await click('#batch-save');
+    await until("!document.querySelector('#scope-batch-dialog')&&!sourceUI.loading&&sourceUI.selected.size===0");
+    assert(await evaluate("sourceUI.data.projects.slice(2).every(p=>p.policy.mode==='"+(mode==='resume'?'auto':mode)+"') && sourceUI.data.projects[0].policy.mode==='auto'"));
+  }
+  await click('#scope-all');await click('#scope-clear');
+  assert.equal(await evaluate("sourceUI.selected.size"),0);
+  await changeFilter('scope-category','');await changeFilter('scope-repository','');
   await evaluate("document.querySelector('#source-query').value='project';document.querySelector('#source-query').dispatchEvent(new Event('input',{bubbles:true}))");
   await click('[data-scope-content]');
   await until("document.querySelector('#scope-files').textContent.includes('test<script>.go')");
@@ -144,7 +183,7 @@ async function main(){
  await evaluate("document.querySelector('#source-restore-dialog input').value='aaaaaaaaaaaa';document.querySelector('#source-restore-dialog form').requestSubmit()");
  await until('sourceUI.data?.pending');
  assert.deepEqual(exceptions,[]);
- console.log(JSON.stringify({passed:true,sourceProtectionTabs:8,scopeControls:true,isolatedRestoreQueued:true,desktop:'1440x1000',mobile:'390x844',panes:6,gpu:true,storage:true,automountStates:true,smartSensorStates:true,registration:true,history:true,drafts:true,staleVisible:true,runtimeMutation:false,consoleExceptions:0}));
+ console.log(JSON.stringify({passed:true,sourceProtectionTabs:8,scopeControls:true,batchScope:true,isolatedRestoreQueued:true,desktop:'1440x1000',mobile:'390x844',panes:6,gpu:true,storage:true,automountStates:true,smartSensorStates:true,registration:true,history:true,drafts:true,staleVisible:true,runtimeMutation:false,consoleExceptions:0}));
 }
 async function checkSmartStates(size){
  await evaluate(`(()=>{window.savedSensorStorage=structuredClone(resourcesUI.data.report.storage);const s=resourcesUI.data.report.storage;s.devices.find(d=>d.name==='sdb').temperature_celsius=42;s.devices.find(d=>d.name==='sdb').health='warning';s.devices.find(d=>d.name==='sdb').sensor={state:'ready',source:'smart',alerts:['past-temperature-threshold']};s.devices.find(d=>d.name==='sdc').sensor={state:'sleeping',source:'smart',alerts:[]};renderResourcesPage()})()`);

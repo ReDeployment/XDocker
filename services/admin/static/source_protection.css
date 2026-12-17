@@ -82,3 +82,43 @@
   .business-list td:last-child {color:#274c84}
   .scope-buttons button {min-height:40px}
 }
+
+.scope-filters #scope-repository {max-width:min(230px,100%)}
+.scope-filters input {flex:1 1 190px}
+.source-view .panel:has(#scope-toolbar) {overflow:clip}
+#scope-toolbar {display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:10px 16px;border-block:1px solid #dae5f8;background:#f4f8ff;position:sticky;top:0;z-index:2;font-size:13px}
+#scope-toolbar span {color:#224688}
+#scope-toolbar label,.scope-pick,#batch-warning:not([hidden]) {display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--ink);font-size:13px}
+.scope-pick {align-items:baseline;font-size:14px}
+#scope-toolbar input,.scope-pick input,#batch-warning input {width:17px;height:17px;margin:0;flex:none;accent-color:var(--blue);cursor:pointer}
+.scope-pick input {align-self:flex-start;margin-top:3px}
+.scope-list tr:has([data-scope-pick]:checked) td {background:#f0f6ff}
+.scope-list td:has(.scope-pick) small {margin-left:25px}
+#scope-toolbar button {padding:6px 10px;min-height:34px;white-space:normal}
+#scope-toolbar #scope-batch {margin-left:auto}
+#scope-toolbar b,#batch-items b,#batch-warning {color:#984219}
+#scope-batch-dialog {width:min(820px,96vw);max-height:92vh;overflow:auto;overflow-wrap:anywhere;color:var(--ink);padding:22px}
+#scope-batch-dialog .detail-head {display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:8px}
+#batch-title {font-size:18px;margin:0}
+#batch-hint {font-size:13px;color:#50607b;margin:10px 0}
+#batch-items .table-scroll {max-height:38vh;overflow:auto}
+#batch-items table {table-layout:fixed;width:100%;min-width:0}
+#batch-items th:first-child {width:50%}
+#batch-items th,#batch-items td {padding:9px 8px;white-space:normal;overflow-wrap:anywhere}
+#batch-items th {position:sticky;top:0;background:var(--paper)}
+#batch-items small {overflow-wrap:anywhere;white-space:normal}
+#batch-summary:not(:empty) {background:#eef5ff;color:#214987;padding:10px 12px;margin:8px 0;border-radius:8px}
+#batch-warning:not([hidden]) {margin-top:12px;padding:10px;background:#fff5e6;border-radius:8px}
+#batch-error {color:#982e22;margin-top:8px}
+#scope-batch-dialog .dialog-actions {margin-top:10px}
+@media (max-width:800px){
+  #scope-toolbar {gap:6px;padding:8px;position:static}
+  #scope-toolbar button {font-size:12px;padding:7px;min-height:38px}
+  #scope-toolbar #scope-batch {margin-left:0}
+  .scope-list tr:has([data-scope-pick]:checked) {background:#f0f6ff}
+  .scope-filters #scope-repository {max-width:100%}
+  #scope-batch-dialog {padding:14px}
+  #batch-items th,#batch-items td {font-size:12px;padding:7px 4px}
+  #batch-items th:first-child {width:43%}
+  #batch-items .table-scroll {max-height:32vh}
+}
