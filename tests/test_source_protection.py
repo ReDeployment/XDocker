@@ -65,8 +65,17 @@ class ProtectionTests(unittest.TestCase):
             self.assertNotIn(top/'uploads/customer.txt',files)
             self.assertEqual(len(files),4)
 
+    def production_paths(self, tmp):
+        # Only the fixture's parent is temporary. Classify the directories inside it.
+        classify = scope.classification
+        root = Path(tmp).resolve()
+        def classify_workspace(row):
+            return classify(dict(row,dir=str(Path('/workspace')/Path(row['dir']).relative_to(root))))
+        self.enterContext(patch.object(scope, 'classification', side_effect=classify_workspace))
+
     def test_verify_offline(self):
         with tempfile.TemporaryDirectory() as tmp:
+            self.production_paths(tmp)
             root=Path(tmp).resolve()
             projects=root/'sources'
             repo=projects/'repo'
@@ -126,6 +135,87 @@ class ProtectionTests(unittest.TestCase):
             state=inv.worktree_state(sp.inside(target,str(tree)))
             self.assertEqual((state['staged'],state['modified'],state['new']),(1,1,1))
 
+    def test_release_and_temporary_defaults_in_runner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.production_paths(tmp)
+            workspace=Path(tmp).resolve()
+            repo=workspace/'main'
+            repo.mkdir()
+            def git(*args):
+                subprocess.run(['git','-C',str(repo),'-c','core.hooksPath=/dev/null',
+                                '-c','user.name=Fixture','-c','user.email=dev@example.org',*args],
+                               check=True,capture_output=True)
+            git('init','-b','trunk')
+            (repo/'app.py').write_text('tracked')
+            git('add','app.py')
+            git('commit','-m','fixture')
+            dev=workspace/'trees/feature'
+            release=workspace/'releases/v1/source'
+            copy=workspace/'artifacts/job/source'
+            for p in [release,dev,copy]:
+                git('worktree','add','--detach',str(p))
+                (p/'untracked.go').write_text('work')
+                (p/'.env').write_text('fixture')
+            capture={}
+            policy=dict(roots=[str(workspace)],include=[str(copy)],_scope=scope.EMPTY,_capture=capture)
+            selected,files=inv.collect(policy)
+            self.assertEqual({r['dir'] for r in selected['results']},{str(repo),str(dev)})
+            self.assertEqual({r['category'] for r in capture['projects']},{'project','tree','release','copy'})
+            self.assertIn(repo/'.git/config',files)
+            self.assertIn(dev/'.git',files)
+            self.assertIn(dev/'untracked.go',files)
+            self.assertFalse(any(p.is_relative_to(release) or p.is_relative_to(copy) for p in files))
+            self.assertTrue(all(r['totals']['count']==0 for r in capture['projects'] if r['category'] in ('release','copy')))
+            policy['_scope']=dict(scope.EMPTY,projects={str(release):scope.DEFAULT,
+                str(copy):dict(scope.DEFAULT,mode='only',include=['*.py'])})
+            selected,files=inv.collect(policy)
+            self.assertEqual(len(selected['results']),4)
+            self.assertIn(release/'.env',files)
+            self.assertIn(copy/'app.py',files)
+            self.assertNotIn(copy/'untracked.go',files)
+            self.assertEqual(inv.collect(policy),(selected,files))
+            self.assertEqual(scope.default_policy(dict(dir=str(workspace/'artifacts/runtime'),selected=2)),scope.DEFAULT)
+
+    def test_default_off_preview_and_opt_in(self):
+        self.addCleanup(os.umask,os.umask(0o077))
+        from flask import Flask
+        from source_protection_api import register_source_protection
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp)/'source-protection'
+            base.mkdir(mode=0o700)
+            names=['/fixture/main','/fixture/releases/build/source','/fixture/artifacts/build/source']
+            items=[['code.py',11,'code'],['.env',3,'private']]
+            rows=[dict(dir=p,category='tree',remote=True,totals=scope.evaluate(items,scope.DEFAULT,[])) for p in names]
+            # Simulate a pre-upgrade catalog with auto totals and an existing exclusion.
+            sp.save(base/'catalog.json',dict(id='scan1',items={p:items for p in names}))
+            sp.save(base/'report.json',dict(projects=rows,catalog='scan1',history=[],drills=[],latest={},
+                                          enabled=True,heartbeat=time.time(),errors={}))
+            manual=dict(scope.DEFAULT,mode='excluded')
+            sp.save(base/'scope.json',dict(scope.EMPTY,projects={names[2]:manual}))
+            app=Flask(__name__)
+            app.config.update(NATIVE_MODE=True,NATIVE_OPERATIONS_ENABLED=True)
+            register_source_protection(app,tmp,lambda *args:None)
+            client=app.test_client()
+            url='/api/source-protection'
+            def get():
+                return client.get(url).get_json()
+            def payload(path,rule):
+                return dict(path=path,policy=rule,revision=get()['revision'],catalog='scan1',confirmation='确认保存')
+            self.assertEqual([r['policy']['mode'] for r in get()['projects']],['auto','default_off','excluded'])
+            r=get()['projects'][1]
+            self.assertEqual((r['category'],r['totals']['count'],r['totals']['skippedSize']),('release',0,14))
+            result=client.post(url+'/scope-preview',json=payload(names[1],scope.DEFAULT_OFF)).get_json()
+            self.assertEqual(result['files'],[['code.py',11,'code','default_off']])
+            self.assertEqual(client.post(url+'/scope',json=payload(names[0],scope.DEFAULT_OFF)).status_code,400)
+            self.assertEqual(client.post(url+'/scope',json=payload('',dict(exclude=['*.log']))).status_code,200)
+            self.assertEqual(get()['projects'][1]['totals']['count'],0)
+            self.assertEqual(client.post(url+'/scope',json=payload(names[1],scope.DEFAULT)).status_code,200)
+            self.assertEqual(get()['projects'][1]['totals']['count'],2)
+            self.assertEqual(client.post(url+'/scope',json=payload(names[1],scope.DEFAULT_OFF)).status_code,200)
+            self.assertEqual(sp.read(base/'scope.json')['projects'],{names[2]:manual})
+            self.assertEqual(get()['projects'][1]['totals']['count'],0)
+
     def test_scope_matches_and_security(self):
         for rule in ['/tmp','../x','.git/','a/../b','**/foo','src//x','[a]','']:
             with self.assertRaises(ValueError):
@@ -154,6 +244,7 @@ class ProtectionTests(unittest.TestCase):
         from flask import Flask
         from source_protection_api import register_source_protection
         with tempfile.TemporaryDirectory() as tmp:
+            self.production_paths(tmp)
             base=Path(tmp)/'source-protection'
             base.mkdir(mode=0o700)
             project=Path(tmp)/'project'
@@ -215,6 +306,7 @@ class ProtectionTests(unittest.TestCase):
         from flask import Flask
         from source_protection_api import register_source_protection
         with tempfile.TemporaryDirectory() as tmp:
+            self.production_paths(tmp)
             base=Path(tmp)/'source-protection'
             base.mkdir(mode=0o700)
             roots=[Path(tmp)/name for name in ('one','two','unrelated')]

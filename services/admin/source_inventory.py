@@ -268,7 +268,7 @@ def apply_scope(inventory, files, config):
     active, required = set(), set()
     for root, items in candidates.items():
         row = roots[root]
-        rule = rules['projects'].get(str(root), scope.DEFAULT)
+        rule = scope.effective_policy(row, rules)
 
         def keep(name, size, kind, why):
             if not why:
