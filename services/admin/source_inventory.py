@@ -304,7 +304,7 @@ def apply_scope(inventory, files, config):
     if capture is not None:
         capture.update(projects=rows, items={str(p): items for p, items in candidates.items()})
     # Persist only the participating projects inside the encrypted snapshot.
-    selected = [{k:v for k,v in row.items() if k not in ('totals','gitSize')}
+    selected = [{k:v for k,v in row.items() if k not in ('totals','gitSize','category')}
                 for row in rows if Path(row['dir']) in active]
     inventory.update(results=selected, common={str(p):inventory['common'][str(p)] for p in required})
     return inventory, kept

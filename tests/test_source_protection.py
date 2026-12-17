@@ -294,9 +294,10 @@ class ProtectionTests(unittest.TestCase):
     def test_restic_warning_stops_pair(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp)
+            (folder/'example.py').write_text('example')
             def warned(config,disk,group,args,log,out):
                 log.write_text('does not exist, skipping')
-            with patch.object(sp,'restic',warned),patch.object(sp,'collect',return_value=({},{Path('example.py'):('source','tracked')})):
+            with patch.object(sp,'restic',warned),patch.object(sp,'collect',return_value=({},{folder/'example.py':('source','tracked')})):
                 with self.assertRaisesRegex(ValueError,'read-warnings'):
                     sp.backup({},'backup1',folder)
 
