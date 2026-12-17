@@ -90,11 +90,19 @@ async function main(){
   await evaluate("location.hash='source-protection/overview'");
   await until("sourceUI.data?.connected && document.querySelector('#view-source-protection-overview')?.getAttribute('aria-selected')==='true'");
   await until('!sourceUI.loading');
+  assert(await evaluate("sourceLastDrill('backup1',sourceUI.data.projects[0].dir) && !sourceVerified(sourceUI.data.latest.backup1)"));
   await shot('protection-'+width);
   for(const tab of ['scope','storage','schedule','history','verify','retention','scope']){
    await click('[data-view="source-protection"][data-view-tab="'+tab+'"]');
    await until("document.querySelector('#view-source-protection-"+tab+"')?.getAttribute('aria-selected')==='true'");
    assert(await evaluate('document.documentElement.scrollWidth<=innerWidth+1'),'overflow '+width+' '+tab);
+   if(tab==='verify'){
+    await click('[data-source-diff]');
+    await until("document.querySelector('#source-diff-dialog')?.open");
+    assert(await evaluate("document.querySelector('#source-diff-dialog').textContent.includes('edited<script>.py')&&!document.querySelector('#source-diff-dialog script')"));
+    await click('#source-diff-dialog button');
+    await until("!document.querySelector('#source-diff-dialog')");
+   }
   }
   await evaluate("document.querySelector('#source-query').value='project';document.querySelector('#source-query').dispatchEvent(new Event('input',{bubbles:true}))");
   await click('[data-project-path]');

@@ -128,7 +128,7 @@ def backup(config, disk, folder):
             require(checksum(p)==digest and p.lstat().st_mode & 0o777==mode, 'source-changed')
     record.update(status='complete', finished=int(time.time()),
                   free=check_volume(disk,config['devices'][disk]),
-                  paths=[x['dir'] for x in inventory['results']])
+                  paths=[x['dir'] for x in inventory['results'] if not x.get('incomplete')])
     save(folder/'receipt.json',record)
     # After matching both stores, keep the receipt and encrypted manifest.
     # Avoid accumulating ~56 MiB of local staging lists on every hourly run.
@@ -197,6 +197,77 @@ def verify(target, evidence):
     return {'files':count,'repositories':len(seen),'directories':len(inventory['results'])}
 
 
+def compare_workspace(config, target, evidence):
+    """Compare eligible code at drill time. Never open a live path from a snapshot."""
+    folder = inside(target, evidence)
+    old = read(folder/'inventory.json')
+    current, files = collect(config)
+    roots = {row['dir'] for row in current['results']} & {row['dir'] for row in old['results']}
+    # Exclude entire missing project roots, private files and Git internals.
+    all_roots = {Path(row['dir']) for inv in (old, current) for row in inv['results']}
+    def eligible(p):
+        root = next((parent for parent in p.parents if parent in all_roots), None)
+        return str(root) in roots
+
+    remaining = {p for p, (group, kind) in files.items() if group=='source' and kind!='git'}
+    result = dict(at=int(time.time()), changed=0, added=0, absent=0, unknown=0,
+                  examples=[], compared=len(roots), unmatched=len(all_roots)-len(roots))
+
+    def record(reason, path):
+        result[reason] += 1
+        if len(result['examples']) < 80 and len(str(path)) <= 360:
+            result['examples'].append([reason, str(path)])
+
+    with (folder/'manifest.jsonl').open() as manifest:
+        for line in manifest:
+            name, group, kind, digest, mode = json.loads(line)
+            p = Path(name)
+            if kind=='git' or group!='source':
+                remaining.discard(p)
+                continue
+            if p not in remaining:
+                if p not in files and eligible(p):
+                    record('absent', p)
+                continue
+            remaining.remove(p)
+            try:
+                if p.parent.resolve()!=p.parent:
+                    record('unknown', p)
+                elif checksum(p)!=digest or p.lstat().st_mode & 0o777 != mode:
+                    record('changed', p)
+            except (OSError, ValueError):
+                record('unknown', p)
+    for p in sorted(remaining):
+        if eligible(p):
+            record('added', p)
+    return result
+
+
+def hold_reason():
+    """Defer new work during sustained contention. No live job is interrupted."""
+    memory = Path('/proc/meminfo').read_text()
+    available = re.search(r'^MemAvailable:\s+(\d+)', memory, re.M)
+    if available and int(available[1]) < 12 * 1024**2:
+        return '可用内存不足 12 GiB'
+    pressure = Path('/proc/pressure/io')
+    if pressure.exists():
+        full = re.search(r'^full .*?avg60=([\d.]+)', pressure.read_text(), re.M)
+        if full and float(full[1]) >= 10:
+            return '过去一分钟 I/O 完全阻塞比例达到 10%'
+    for proc in Path('/proc').glob('[0-9]*/comm'):
+        try:
+            if proc.read_text().strip() in ('pg_dump', 'pg_dumpall', 'mysqldump', 'mariadb-dump', 'restic'):
+                return '正在执行其他备份'
+        except (OSError, UnicodeError):
+            continue
+    return ''
+
+
+def event(state, task, status, reason=''):
+    item = dict(task=task, status=status, reason=reason, at=int(time.time()))
+    state['events'] = [item, *state.get('events', [])][:64]
+
+
 def restore(config, record):
     require(record.get('status')=='complete', 'incomplete-pair')
     disk = record['disk']
@@ -211,6 +282,11 @@ def restore(config, record):
                    folder/(group+'.errors'),out)
     result = verify(target, record['archive'])
     result.update(disk=disk, at=int(time.time()), archive=str(folder), snapshots=record['snapshots'])
+    # A live checkout can change or be offline even after a successful drill.
+    try:
+        result['comparison'] = compare_workspace(config, target, record['archive'])
+    except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):
+        result['comparison'] = {'unavailable': True}
     save(folder/'verification.json',result)
     return result
 
@@ -238,12 +314,14 @@ def run(base, action):
         now = datetime.now(ZONE)
         stamp = int(now.timestamp())
         state.update(heartbeat=stamp, enabled=bool(policy.get('enabled')))
-        if state.pop('running', None):
+        interrupted = state.pop('running', None)
+        if interrupted:
+            event(state, interrupted, '中断')
             state['errors']['interrupt'] = '上次执行中断，请核对回执'
         request = base/'request.json'
+        scheduled = action=='tick'
         if action=='tick' and request.exists():
             job=read(request)
-            request.rename(base/'last-request.json')
             action='restore'
         elif action=='tick':
             if not state['enabled']:
@@ -261,6 +339,18 @@ def run(base, action):
             else:
                 save(path,state)
                 return
+        if scheduled:
+            reason = hold_reason()
+            if reason:
+                if state.get('deferred', {}).get('reason') != reason:
+                    event(state, action, '延后', reason)
+                state['deferred'] = dict(reason=reason, task=action, at=stamp)
+                save(path,state)
+                return
+        if state.pop('deferred', None):
+            event(state, action, '继续')
+        if action=='restore':
+            request.rename(base/'last-request.json')
         state['running']=action
         state.setdefault('attempts',{})[action]=stamp
         save(path,state)
@@ -274,7 +364,7 @@ def run(base, action):
                 inventory, rec=backup(policy,action,folder)
                 state.update(projects=inventory['results'],missing=inventory['missing'],scanned=stamp)
                 state['latest'][action]=rec
-                state['history']=([rec]+state['history'])[:256]
+                state['history']=([rec]+state['history'])[:512]
             elif action in ('restore','monthly','verify1','verify2'):
                 if action=='restore':
                     rec=next((r for r in state['history'] if r['snapshots']['source']==job['snapshot']),None)
@@ -286,11 +376,15 @@ def run(base, action):
                         state['drill_month']=now.strftime('%Y-%m')
                         save(path,state)
                 proof=restore(policy,rec)
+                proof['paths']=rec['paths']
+                proof['source_finished']=rec['finished']
                 state['drills']=([proof]+state['drills'])[:48]
-            state['errors'].pop(action,None)
+            if state['errors'].pop(action,None):
+                event(state,action,'已恢复')
         except Exception as exc:
             message=str(exc)
             code=message if isinstance(exc,ValueError) and re.fullmatch('[a-z0-9-]{1,60}',message) else type(exc).__name__
+            event(state,action,'失败',code)
             state['errors'][action]=code
             raise
         finally:

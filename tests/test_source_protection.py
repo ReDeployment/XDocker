@@ -29,6 +29,13 @@ class ProtectionTests(unittest.TestCase):
         rows=[dict(disk='backup1',finished=1700000000-i*3600,snapshots={'source':str(i)}) for i in range(3)]
         self.assertEqual(preview(rows, DEFAULTS)['backup1'],dict(kept=3,review=0))
 
+    def test_retention_protects_verified_and_only_copy(self):
+        from source_protection_api import preview, DEFAULTS
+        rows=[dict(disk='backup1',finished=1700000000-i,paths=['only'] if i==1 else ['common'],
+                   snapshots={'source':str(i)}) for i in range(4)]
+        report=preview(rows,DEFAULTS,[rows[2]])['backup1']
+        self.assertEqual(report,dict(kept=3,review=1,candidates=['3']))
+
     def test_calendar(self):
         now=datetime(2026,12,17,3,30,tzinfo=sp.ZONE)
         record={'finished':now.timestamp()-3600}
@@ -100,6 +107,75 @@ class ProtectionTests(unittest.TestCase):
             self.assertEqual(proof['directories'],3)
             state=inv.worktree_state(sp.inside(target,str(tree)))
             self.assertEqual((state['staged'],state['modified'],state['new']),(1,1,1))
+
+    def test_selected_files_and_privacy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp).resolve()
+            (base/'script.py').write_text('ok')
+            (base/'tls.key').write_text('fixture')
+            (base/'user').mkdir()
+            (base/'user/preferences.json').write_text('{}')
+            (base/'model.bin').write_bytes(b'test')
+            policy={'roots':[], 'include':[], 'selected':{str(base):{'code':True,'private':['tls.key']}}}
+            inventory,files=inv.collect(policy)
+            self.assertEqual(inventory['results'][0]['selected'],2)
+            self.assertEqual(set(files),{base/'script.py',base/'tls.key'})
+            self.assertEqual(files[base/'tls.key'][0],'private')
+            policy['selected'][str(base)]['files']=['missing.py']
+            self.assertTrue(inv.collect(policy)[0]['results'][0]['incomplete'])
+            (base/'link').symlink_to(base/'user/preferences.json')
+            for path in ('../test.py','/etc/hosts','link'):
+                policy['selected'][str(base)]['files']=[path]
+                with self.assertRaisesRegex(ValueError,'unsafe-selection'):
+                    inv.collect(policy)
+
+    def test_drift_report_and_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            p=root/'project'
+            folder=root/'evidence'
+            folder.mkdir()
+            p.mkdir()
+            policy={'roots':[],'include':[str(p)]}
+            for name in ['keep.py','changed.py','gone.py','.env']:
+                (p/name).write_text('old')
+            sp.make_lists(folder,*inv.collect(policy))
+            (p/'changed.py').write_text('changed')
+            (p/'gone.py').unlink()
+            (p/'added.py').write_text('new')
+            (p/'.env').write_text('private')
+            diff=sp.compare_workspace(policy,root,'/evidence')
+            self.assertEqual((diff['changed'],diff['absent'],diff['added'],diff['unknown']),(1,1,1,0))
+            self.assertNotIn('.env',json.dumps(diff))
+            self.assertNotIn('private',json.dumps(diff))
+            self.assertEqual((p/'changed.py').read_text(),'changed')
+
+    def test_deferred_restore_stays_queued(self):
+        self.addCleanup(os.umask,os.umask(0o077))
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp).resolve()
+            sp.save(base/'policy.json',dict(enabled=True,host=sp.socket.gethostname(),
+                devices={k:{'uuid':k} for k in sp.DISKS}))
+            sp.save(base/'request.json',{'snapshot':'a'*64})
+            with patch.object(sp,'hold_reason',return_value='busy'):
+                sp.run(base,'tick')
+                sp.run(base,'tick')
+            self.assertTrue((base/'request.json').exists())
+            self.assertEqual(len(sp.read(base/'report.json')['events']),1)
+            with patch.object(sp,'hold_reason',return_value=''),self.assertRaisesRegex(ValueError,'snapshot-expired'):
+                sp.run(base,'tick')
+            state=sp.read(base/'report.json')
+            self.assertNotIn('deferred',state)
+            self.assertEqual(state['events'][0]['status'],'失败')
+
+    def test_visibility_review(self):
+        from code_sync import visibility_review
+        with tempfile.TemporaryDirectory() as tmp:
+            file=Path(tmp)/'review.json'
+            self.assertEqual(visibility_review(file),{})
+            sp.save(file,[dict(repository='Example/App',at=42,private=False,extra='excluded'),
+                          dict(repository='Example/Unknown',at=42,private=None)])
+            self.assertEqual(visibility_review(file),{'example/app':{'at':42,'private':False}})
 
     def test_restic_warning_stops_pair(self):
         with tempfile.TemporaryDirectory() as tmp:

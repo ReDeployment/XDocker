@@ -34,8 +34,12 @@ def main():
         project=dict(dir='/fixture/home/project',branch='main',head='1'*40,remote=False,changed=2,ahead=1)
         rec=dict(at=stamp,finished=stamp,free=10**12,count=12,status='complete',disk='backup1',
                  snapshots={'source':'a'*64,'private':'b'*64},paths=[project['dir']])
+        drill=dict(at=stamp, disk='backup1', snapshots={'source':'c'*64,'private':'d'*64},
+                   paths=[project['dir']],archive='/fixture/proof',repositories=1,files=12,directories=1,
+                   comparison=dict(at=stamp,changed=1,added=0,absent=0,unknown=0,compared=1,unmatched=0,
+                                   examples=[['changed','/fixture/home/project/edited<script>.py']]))
         atomic_json(source/'report.json',dict(scanned=stamp,heartbeat=stamp,enabled=True,
-                    projects=[project],missing=[],latest={'backup1':rec},history=[rec],drills=[],errors={}))
+                    projects=[project],missing=[],latest={'backup1':rec},history=[rec],drills=[drill],errors={}))
         server=make_server('127.0.0.1',0,app,threaded=True,request_handler=Quiet)
         print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}/#resources','fixture_token':token}),flush=True)
         try:server.serve_forever()

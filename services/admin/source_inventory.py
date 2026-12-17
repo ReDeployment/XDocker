@@ -126,9 +126,52 @@ def discover(roots, explicit, missing):
 def collect(config):
     roots = [Path(s) for s in config['roots']]
     explicit = [Path(s) for s in config['include']]
+    # Runtime entries may share a directory with uploads, keys and binaries.
+    # Only the administrator's explicit allowlist applies to these paths.
+    selected = {Path(p): rules for p, rules in config.get('selected', {}).items()}
     boundary = roots + explicit
     missing, files, rows, common = set(), {}, [], {}
     projects = discover(roots, explicit, missing)
+
+    for base, rules in selected.items():
+        if not allowed(base, [base]) or not base.is_dir():
+            missing.add(str(base))
+            continue
+        if base in projects or any(base.is_relative_to(p) for p in boundary):
+            raise ValueError('overlapping-selection')
+        paths = set()
+        if rules.get('code'):
+            for folder, dirs, names in os.walk(base, onerror=lambda e: missing.add(e.filename)):
+                dirs[:] = [d for d in dirs if not excluded(d) and d not in
+                           {'user', 'input', 'output', 'models', 'temp', 'storage', 'data', 'vendor'}
+                           and not (Path(folder)/d).is_symlink()]
+                for name in names:
+                    p = Path(folder)/name
+                    if p.suffix[1:].lower() in FORMATS and not p.is_symlink():
+                        paths.add(str(p.relative_to(base)))
+        private = set(rules.get('private', []))
+        paths.update(private)
+        paths.update(rules.get('files', []))
+        count = 0
+        for name in sorted(paths):
+            p = base/name
+            if (Path(name).is_absolute() or '..' in Path(name).parts or p.resolve() != p
+                    or '.git' in Path(name).parts):
+                raise ValueError('unsafe-selection')
+            if not p.is_file():
+                missing.add(str(p))
+                continue
+            group = 'private' if name in private else category(name, 'files')
+            if group is None:
+                raise ValueError('invalid-selection')
+            files[p] = (group, 'files')
+            count += 1
+        if count:
+            rows.append(dict(dir=str(base), remote=False, branch='指定文件', head='',
+                             changed=None, ahead=None, selected=count,
+                             incomplete=any(Path(m).is_relative_to(base) for m in missing)))
+        else:
+            missing.add(str(base))
 
     def add(base, relative, kind):
         p = base / relative
