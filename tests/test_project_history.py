@@ -1,4 +1,5 @@
 """In-process tests for project identities and paginated workstation views."""
+import json
 from pathlib import Path
 import sys
 import time
@@ -37,7 +38,9 @@ class ProjectHistoryTests(unittest.TestCase):
         (self.root/'enabled').write_text('fixture')
         self.now = int(time.time()) - 2
         with ws.database(self.root, init=True) as db:
-            db.execute('INSERT INTO samples VALUES(?,?)', (self.now, '{"rd":20,"wr":800}'))
+            sample = dict(at=self.now, ready=True, free=24*ws.GIB, psi=0, sustained=0,
+                          disks={'/': 50}, rd=20, wr=800)
+            db.execute('INSERT INTO samples VALUES(?,?)', (self.now, json.dumps(sample)))
             db.executemany('INSERT INTO usage VALUES(?,?,?,?,?,?,?,?)', [
                 (self.now, 'process', 'craft' if i % 2 else 'com.powerx.plugin.craft',
                  f'actor{i:03}', 120-i, i, i/2, 4096-i) for i in range(120)])
