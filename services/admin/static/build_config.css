@@ -1,0 +1,37 @@
+#build-ui .panel-head,.bc-buttons,.bc-foot,.bc-dialog .dialog-actions {
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap
+}
+#build-ui .panel-head>div:first-child {flex:1 1 260px;min-width:0}
+#build-ui .panel-head .badge {vertical-align:middle}
+.bc-foot,.bc-success {margin:0;padding:16px 20px;color:var(--muted);font-size:13px;line-height:1.6;justify-content:space-between}
+.bc-foot a {color:var(--blue);font-weight:600}
+.bc-success {background:#e7f6f1;color:#056646;border-radius:10px;margin-bottom:16px}
+.bc-projects {list-style:none;margin:0;padding:0}
+.bc-row {display:grid;grid-template-columns:1fr 1fr auto;gap:16px;align-items:center;border-bottom:1px solid var(--line);padding:18px 20px;font-size:14px;line-height:1.6}
+.bc-row>div {min-width:0}
+.bc-row strong {margin-right:4px}
+.bc-dialog {width:min(540px,94vw);max-height:90dvh;overflow:auto;overflow-wrap:anywhere}
+.bc-dialog h3 {margin:0 0 20px}
+.bc-dialog p,.bc-error {font-size:14px;line-height:1.6}
+.bc-dialog label,.bc-dialog legend {display:block;font-size:13px;color:#425674}
+.bc-dialog label {margin:10px 0}
+.bc-dialog fieldset {border:1px solid var(--line);border-radius:10px;display:grid;grid-template-columns:1fr 1fr;min-width:0;margin:16px 0;padding:8px 14px}
+.bc-dialog fieldset label {display:flex;gap:8px;align-items:center;margin:6px 0}
+.bc-dialog input[type=checkbox] {width:18px;height:18px;margin:0;accent-color:var(--blue)}
+.bc-dialog input:not([type=checkbox]),.bc-dialog select,.bc-dialog textarea {
+  display:block;width:100%;border:1px solid #cdd9ea;border-radius:8px;padding:10px;font:inherit;font-size:15px;color:#12253e;background:white;margin-top:5px
+}
+.bc-dialog textarea {font:14px/1.5 monospace;resize:vertical}
+.bc-dialog .bc-effect,.bc-preview {background:#f1f6ff;color:#194684;border-radius:8px;padding:12px}
+.bc-error {color:#a23610}
+@media (max-width:1150px) {
+  .bc-row {grid-template-columns:1fr 1fr}
+  .bc-row .bc-buttons {grid-column:1/-1}
+}
+@media (max-width:560px) {
+  .bc-row {grid-template-columns:1fr;padding:16px;gap:10px}
+  .bc-dialog {padding:18px}
+  .bc-buttons {gap:6px}
+  .bc-buttons button {font-size:13px;padding:10px}
+  .bc-dialog fieldset {grid-template-columns:1fr}
+}

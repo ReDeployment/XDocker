@@ -11,7 +11,6 @@ import shutil
 import signal
 import socket
 import sqlite3
-import stat
 import subprocess as sp
 import sys
 import tempfile
@@ -22,7 +21,8 @@ NODE_CONFIG = Path.home()/'.config/xdocker/build-node.json'
 RUNNER = REPO/'scripts/workstation-run.py'
 PROTOCOL = 'xdocker-build/1'
 sys.path.insert(0,str(REPO/'services/admin'))
-from workstation import CGROOT, KINDS, block, enabled, latest, policy
+from workstation import CGROOT, KINDS, block, latest, policy
+from build_config import authorize, locations as node_locations, private, read_config
 from docker_api import Docker, DockerError
 
 
@@ -31,23 +31,8 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def private(path):
-    info = path.lstat()
-    require(path.is_absolute() and path.resolve()==path and stat.S_ISDIR(info.st_mode)
-            and info.st_uid==os.getuid() and not info.st_mode & 0o077, '需要当前用户的私有目录 '+str(path))
-
-
 def locations():
-    info = NODE_CONFIG.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and not info.st_mode & 0o077,
-            '节点配置须为当前用户的私有文件')
-    settings = json.loads(NODE_CONFIG.read_text())
-    state = Path(settings['state'])
-    root = Path(settings['runtime'].replace('{uid}',str(os.getuid())))
-    private(root)
-    private(state)
-    require(enabled(state) and (state/'usage.sqlite3').is_file(), '工作站调度未启用')
-    return state,root
+    return node_locations(NODE_CONFIG)
 
 
 def status(params):
@@ -70,19 +55,25 @@ def status(params):
                           '-' if r['code'] is None else r['code'],r['reason'] or '')
             return 0
         p,sample = policy(db), latest(db)
+        rule = read_config(db)['node']
     now = int(time.time())
     limits = sp.check_output(['systemctl','--user','show','xdockerwork.slice',
                               '-p','CPUQuotaPerSecUSec','-p','MemoryMax'],text=True,timeout=8)
     budget = dict(line.split('=',1) for line in limits.splitlines())
     reasons = {k:block(k,sample,p,now) for k in KINDS}
-    ok = bool(sample and sample.get('ready') and 0 <= now-sample['at'] <= 60
+    for k in KINDS:
+        if not rule['enabled']:
+            reasons[k] = '构建节点已暂停接收新任务'
+        elif k not in rule['kinds']:
+            reasons[k] = '节点未开放该类型'
+    ok = bool(rule['enabled'] and sample and sample.get('ready') and 0 <= now-sample['at'] <= 60
               and sample.get('boot')==Path('/proc/sys/kernel/random/boot_id').read_text().strip()
               and RUNNER.is_file() and shutil.which('systemd-run')
               and budget.get('CPUQuotaPerSecUSec') not in ('infinity',None)
               and budget.get('MemoryMax','').isdigit() and int(budget['MemoryMax']) <= 32*1024**3)
     data = dict(protocol=PROTOCOL,hostname=socket.gethostname(),user=os.getuid(),runtime=str(root),
                 available=shutil.disk_usage(root).free,ready=ok,sample_at=sample.get('at'),
-                limits=budget,blocked=reasons)
+                limits=budget,blocked=reasons,node=rule)
     if fmt=='json':
         print(json.dumps(data,ensure_ascii=False))
     else:
@@ -296,6 +287,10 @@ def main(argv):
     project,kind,source,wait = params
     require(kind in KINDS and int(wait)>=0,'调度不可用或参数错误')
     state,_ = locations()
+    effective = authorize(state, project, kind, int(wait))
+    if effective < int(wait):
+        print(f'xdocker-build: 排队上限已缩短为 {effective} 秒', file=sys.stderr)
+    wait = str(effective)
     os.execv(sys.executable,[sys.executable,'-IB',str(RUNNER),'--state',str(state),'--project',project,'--kind',kind,
              '--source',source,'--wait',wait,'--',sys.executable,'-IB',str(Path(__file__).resolve()),
              PROTOCOL,hostname,'worker',project,kind,source])

@@ -31,6 +31,7 @@ from resource_monitor import register_resources
 from service_hub_api import register_service_hub
 from code_sync_api import register_code_sync
 from workstation import register_workstation
+from build_config import register_build_config
 from source_protection_api import register_source_protection
 
 PROJECT = 'xdocker-web-hosting'
@@ -171,6 +172,7 @@ def create_app(settings=None, docker=None):
     register_code_sync(app,state,audit)
     register_source_protection(app,state,audit)
     register_workstation(app,state,audit)
+    register_build_config(app,state,audit)
 
     @app.before_request
     def authentication():
