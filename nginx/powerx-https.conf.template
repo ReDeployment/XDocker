@@ -10,6 +10,7 @@ server {
 }
 server {
     listen 443 ssl;
+    http2 on;
     server_name __DOMAIN__;
     ssl_certificate /etc/letsencrypt/live/__CERT_NAME__/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/__CERT_NAME__/privkey.pem;
@@ -28,6 +29,15 @@ server {
     location ~ ^/(api(?:/|$)|ws(?:/|$)|media(?:/|$)|healthz$) {
         set $powerx_api http://__INSTANCE__-backend:8080;
         proxy_pass $powerx_api;
+    }
+    # Compress public Nuxt styles and scripts only; leave dynamic and streaming responses unchanged.
+    location ~ ^/_nuxt/.*\.(?:css|m?js)$ {
+        gzip on;
+        gzip_types text/css application/javascript text/javascript;
+        gzip_vary on;
+        gzip_proxied any;
+        set $powerx_assets http://__INSTANCE__-web:3000;
+        proxy_pass $powerx_assets;
     }
     location / {
         set $powerx_web http://__INSTANCE__-web:3000;
