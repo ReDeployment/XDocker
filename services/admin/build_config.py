@@ -197,7 +197,10 @@ def register_build_config(app, state, audit):
                   json.dumps(dict(revision=data['revision'], rule=body.get('rule'),
                                   direct=body.get('project') in data['direct'])))
             return jsonify(ok=True, config=data)
+        from project_identity import identities
+        index = identities(app)
         return jsonify(enabled=True, writable=writable, config=data, projects=projects, at=now,
+                       identity=dict(names=index['names'], links=index['links']),
                        hostname=socket.gethostname(), checkout=str(checkout), runtime=str(runtime),
                        available=shutil.disk_usage(runtime).free, sample_at=sample.get('at'),
                        blocked=blocked, kinds=list(KINDS))

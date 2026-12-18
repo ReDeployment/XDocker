@@ -272,9 +272,16 @@ def register_source_protection(app, state, audit):
             latest=report['latest']
             config=base/'settings.json'
             settings=checked_settings(read_json(config)) if config.exists() else DEFAULTS
+            from project_identity import identities
+            index = identities(app, resolve_paths=True)
+            projects = list(project_rows(report,config_scope))
+            for row in projects:
+                owners = index['directories'].get(row['dir'], [])
+                if owners:
+                    row['registered_projects'] = [{'id': k, 'name': index['names'][k]} for k in owners]
             return jsonify(connected=True,settings=settings,preview=preview(history,settings,report['drills']), writable=writable(report), pending=(base/'request.json').exists(),
                            events=report.get('events',[]), deferred=report.get('deferred'),
-                           projects=list(project_rows(report,config_scope)), business=business(),
+                           projects=projects, business=business(),
                            revision=config_scope['revision'], exclusions=config_scope['exclude'],
                            catalog=report.get('catalog'), missing=report.get('missing',[]),
                            scanned=report.get('scanned'), heartbeat=report['heartbeat'], enabled=report['enabled'],

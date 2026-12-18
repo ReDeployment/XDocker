@@ -59,6 +59,7 @@ static/**
 !static/build_config.css
 !static/build_config.js
 !workstation.py
+!project_identity.py
 !static/workstation.js
 !static/workstation.css
 !source_scope.py

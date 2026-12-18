@@ -91,7 +91,7 @@ def main():
         atomic_json(state/'host-metrics/report.json',sample_report())
         app.extensions['resource_monitor'].save({'id':'example-resources','revision':1,'name':'资源分组','targets':[FIRST]})
         server=make_server('127.0.0.1',0,app,threaded=True,request_handler=Quiet)
-        print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}/#service-hub','fixture_token':(state/'access-token').read_text().strip(),'padelu_directory':str(padelu),'review_directory':str(review_root)}),flush=True)
+        print(json.dumps({'url':f'http://127.0.0.1:{server.server_port}/#service-hub/projects','fixture_token':(state/'access-token').read_text().strip(),'padelu_directory':str(padelu),'review_directory':str(review_root)}),flush=True)
         try:server.serve_forever()
         except KeyboardInterrupt:pass
         finally:server.server_close();app.extensions['github_watch'].close()

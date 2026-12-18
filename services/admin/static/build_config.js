@@ -7,6 +7,13 @@ const buildTypes=kinds=>kinds.map(k=>stationKinds[k]).join('、');
 const buildAction=(key,label,name='',disabled=false,primary=false)=>
   `<button type="button" data-build="${key}" data-project="${esc(name)}" ${disabled?'disabled':''} class="${primary?'primary':''}">${esc(label)}</button>`;
 
+document.addEventListener('click',event=>{
+  const link=event.target.closest('[data-build-owner],[data-clear-build-owner]');
+  if(!link)return;
+  buildUI.owner=link.dataset.buildOwner||'';
+  if(!buildUI.owner)renderBuildConfig(true);
+  else buildUI.data=null;
+});
 function resetBuildConfig(){
   buildUI.dialog?.close();
   buildUI={};
@@ -45,9 +52,10 @@ function buildNodes(d){
 function buildProjects(d){
   const saved=d.config.projects;
   const history=new Map(d.projects.map(p=>[p.project,p]));
-  const names=[...new Set([...Object.keys(saved).sort(),...history.keys()])];
+  const names=[...new Set([...Object.keys(saved).sort(),...history.keys(),...(buildUI.owner?[buildUI.owner]:[])])].filter(name=>!buildUI.owner||d.identity?.links[name]===buildUI.owner||name===buildUI.owner);
   const rows=names.map(name=>{
     const activity=history.get(name);
+    const owner=d.identity?.links[name];
     const direct=d.config.direct.includes(name);
     const sources=activity?.sources||[];
     const rule=Object.hasOwn(saved,name)?saved[name]:null;
@@ -56,6 +64,7 @@ function buildProjects(d){
     const wait=[node.wait,rule?.wait].filter(Number.isInteger);
     const stopped=!node.enabled?'节点暂停':rule&&!rule.enabled?'项目暂停':!kinds.length?'无可用类型':'';
     return `<li class="bc-row"><div><strong>${esc(name)}</strong> ${badge(rule?'项目策略':'跟随节点',rule?'blue':'')}
+      ${owner?`<small>登记项目 · ${esc(d.identity.names[owner])} · <a data-station-project="${esc(owner)}" href="#workstation/queue">任务队列</a></small>`:''}
       <small>${activity?`工作站记录 ${activity.jobs} 次 · ${stationTime(activity.last)}`:'暂无工作站记录'}</small>
       ${sources.length?`<small>来源 · ${esc(sources.join('、'))}</small>`:''}</div>
       <div>${stopped?badge(stopped,'warn'):esc(buildTypes(kinds))}
@@ -64,9 +73,9 @@ function buildProjects(d){
       <div class="bc-buttons">${buildAction('task','生成任务',name,!buildLabel.test(name))}
       ${buildAction('project','调整策略',name,!d.writable||!buildLabel.test(name))}</div></li>`;
   }).join('');
-  return panel('项目配置',`已配置 ${Object.keys(saved).length} 个项目，其中 ${d.config.direct.length} 个同时管理本机调度。`,
-    `<ul class="bc-projects">${rows||'<li class="empty">暂无项目，可以先生成项目任务文件。</li>'}</ul>
-    <p class="bc-foot">来源取自工作站历史记录。策略按项目名匹配，区分大小写。未经过调度器的命令不受控制。</p>`,
+  return panel('项目构建策略',`已配置 ${Object.keys(saved).length} 个项目，其中 ${d.config.direct.length} 个同时管理本机调度。`,
+    `${buildUI.owner?`<div class="bc-foot">${esc(d.identity?.names[buildUI.owner]||buildUI.owner)} <button data-clear-build-owner>查看全部项目</button></div>`:''}<ul class="bc-projects">${rows||'<li class="empty">暂无项目，可以先生成项目任务文件。</li>'}</ul>
+    <p class="bc-foot"><a href="#projects">项目管理</a> · 来源取自工作站历史记录。策略按原始任务标识匹配，区分大小写。未经过调度器的命令不受控制。</p>`,
     `<div class="bc-buttons">${buildAction('task','生成任务文件')}${buildAction('project','新增项目策略','',!d.writable,true)}</div>`);
 }
 
@@ -86,7 +95,7 @@ function renderBuildConfig(force=false){
     if(!d.config.node.enabled)messages.push('节点已暂停接收快照和已纳入管理的本机任务。已排队和执行中的任务不受影响。');
     body=view==='nodes'?buildNodes(d):buildProjects(d);
   }
-  const tabs=[{key:'nodes',label:'构建节点'},{key:'projects',label:'项目配置'}];
+  const tabs=[{key:'nodes',label:'构建节点'},{key:'projects',label:'项目构建策略'}];
   const focus=document.activeElement;
   $('content').innerHTML=`<div class="station" id="build-ui" data-view="${view}">
     <div class="intro"><p class="muted">xdocker-build · ${d?.at?'北京时间 '+stationTime(d.at):'节点配置'}</p>
@@ -131,7 +140,8 @@ function editBuildRule(button,d){
   const rule=node?d.config.node:existing?d.config.projects[name]:{enabled:true,wait:null,kinds:d.kinds};
   const dlg=buildDialog(button,node?'调整构建节点':'项目策略',`
     ${node?`<p><strong>${esc(d.hostname)}</strong> · 全部快照和已纳入管理的本机调度项目</p>`:
-      `<label>项目名<input name="project" required maxlength="80" value="${esc(name)}" ${name?'readonly':''}></label>
+      `<label>项目标识<input name="project" list="build-registered" required maxlength="80" value="${esc(name)}" ${name?'readonly':''}></label>
+      <datalist id="build-registered">${Object.entries(d.identity?.names||{}).map(([k,v])=>`<option value="${esc(k)}">${esc(v)}</option>`).join('')}</datalist>
       <label>策略适用范围<select name="coverage">
         <option value="snapshot">仅 xdocker-build 快照</option>
         <option value="direct" ${d.config.direct.includes(name)?'selected':''}>快照 + 本机调度</option>

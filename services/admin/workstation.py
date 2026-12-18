@@ -192,21 +192,108 @@ class Job:
                           rd-self.before[0], wr-self.before[1], cpu-self.before[2], peak, self.key))
 
 
-def history(db, start, end, layer, q):
+def page(db, query, params, order, args):
+    size = int(args.get('size', '20'))
+    number = int(args.get('page', '1'))
+    if size not in (20, 50, 100) or not 1 <= number <= 1000000:
+        raise ValueError
+    total = db.execute('SELECT count(*) FROM (' + query + ')', params).fetchone()[0]
+    pages = max(1, (total + size - 1) // size)
+    number = min(number, pages)
+    rows = db.execute(query + ' ORDER BY ' + order + ' LIMIT ? OFFSET ?',
+                      [*params, size, (number - 1) * size])
+    return list(map(dict, rows)), dict(total=total, size=size, page=number, pages=pages)
+
+
+def queue(db, args, now):
+    conditions, params = [], []
+    for column, allowed in (('status', ('waiting', 'running', 'interrupted', 'failed', 'done')),
+                            ('kind', KINDS), ('source', None)):
+        value = args.get(column)
+        if value:
+            if (allowed and value not in allowed) or len(value) > 80:
+                raise ValueError
+            conditions.append(column + '=?')
+            params.append(value)
+    projects = args.getlist('project')
+    if projects:
+        if len(projects) > 256 or any(not k or len(k) > 80 for k in projects):
+            raise ValueError
+        conditions.append('project_id(project) IN (' + ','.join('?' * len(projects)) + ')')
+        params.extend(projects)
+    q = args.get('search', '').strip()
+    if q:
+        conditions.append("instr(lower(id||' '||project||' '||project_id(project)||' '||project_name(project)),lower(?))>0")
+        params.append(q[:100])
+    period = args.get('period', 'all')
+    if period == 'custom':
+        start, end = int(args.get('from', '')), int(args.get('to', ''))
+        if not 0 <= start < end <= 253402300799:
+            raise ValueError
+        conditions.append('created>=? AND created<?')
+        params.extend((start, end))
+    elif period != 'all':
+        today = now - (now + 8 * 3600) % 86400
+        conditions.append('created>=?')
+        params.append({'today': today, '24h': now-86400, '7d': now-604800}[period])
+    high = db.execute('SELECT coalesce(max(rowid),0) FROM jobs').fetchone()[0]
+    anchor = int(args.get('anchor', high))
+    if not 0 <= anchor < 2**63:
+        raise ValueError
+    conditions.append('rowid<=?')
+    params.append(min(anchor, high))
+    query = """SELECT id,project,project_id(project) project_id,kind,source,status,created,started,
+               ended,reason,code,rd,wr,cpu,peak FROM jobs WHERE """ + ' AND '.join(conditions)
+    jobs, paging = page(db, query, params, 'ended IS NULL DESC, rowid DESC', args)
+    return jobs, dict(**paging, anchor=min(anchor, high),
+                      projects=[r[0] for r in db.execute('SELECT DISTINCT project_id(project) FROM jobs ORDER BY 1')],
+                      sources=[r[0] for r in db.execute('SELECT DISTINCT source FROM jobs ORDER BY source')])
+
+
+def history(db, start, end, layer, args):
     if layer == 'job':
-        src = "(SELECT ended AS at,project,source||' · '||kind AS actor,rd,wr,cpu,peak FROM jobs WHERE started IS NOT NULL)"
+        src = """(SELECT ended AS at,project,source||' · '||kind AS actor,id,rd,wr,cpu,peak
+                  FROM jobs WHERE started IS NOT NULL)"""
         params = []
     else:
         src = '(SELECT * FROM usage WHERE layer=?)'
         params = [layer]
-    where = ' FROM '+src+" WHERE at>=? AND at<? AND instr(lower(project||' '||actor),lower(?))>0"
-    params.extend((start, end, q))
-    fields = 'sum(rd) rd,sum(wr) wr,round(sum(cpu),2) cpu,max(peak) peak'
-    rows = db.execute('SELECT project,actor,'+fields+where+' GROUP BY project,actor ORDER BY wr DESC,rd DESC,cpu DESC LIMIT 100', params)
-    projects = db.execute('SELECT project,'+fields+where+' GROUP BY project ORDER BY wr DESC,rd DESC LIMIT 100', params)
+    where = ' FROM ' + src + ' WHERE at>=? AND at<?'
+    params.extend((start, end))
+    if args.get('q'):
+        where += """ AND instr(lower(project||' '||actor||' '||project_id(project)||' '||
+                      project_name(project)),lower(?))>0"""
+        params.append(args['q'][:80])
+    if args.get('focus'):
+        where += ' AND project_id(project)=?'
+        params.append(args['focus'])
+    metric = args.get('sort', 'wr')
+    direction = args.get('direction', 'desc')
+    group = args.get('group', '')
+    if metric not in ('wr', 'rd', 'cpu', 'peak') or direction not in ('asc', 'desc') or group not in ('', 'actor', 'project'):
+        raise ValueError
     step = 60 if end-start <= 3600 else 900 if end-start <= 86400 else 3600
-    trend = db.execute('SELECT at- (at % ?) AS bucket,sum(wr) wr,sum(rd) rd'+where+' GROUP BY bucket ORDER BY bucket', [step,*params])
-    return dict(rows=list(map(dict,rows)), projects=list(map(dict,projects)), step=step, trend=list(map(dict,trend)))
+    trend = db.execute('SELECT at-(at % ?) AS bucket,sum(wr) wr,sum(rd) rd' + where +
+                       ' GROUP BY bucket ORDER BY bucket', [step, *params])
+    result = dict(step=step, trend=list(map(dict, trend)), end=end)
+    # Older clients request both views. New clients request only the active grouping.
+    for key, detail in [('projects', False), ('rows', True)]:
+        if group and detail != (group == 'actor'):
+            continue
+        cols = 'project_id(project) AS project'
+        groups = 'project_id(project)'
+        order = metric + ' ' + direction + ', project'
+        if detail:
+            cols += ',actor'
+            groups += ',actor'
+            order += ',actor'
+            if layer == 'job':
+                cols += ',id,at'
+                groups += ',id,at'
+                order += ',id'
+        query = 'SELECT ' + cols + ',sum(rd) rd,sum(wr) wr,round(sum(cpu),2) cpu,max(peak) peak' + where + ' GROUP BY ' + groups
+        result[key], result['paging'] = page(db, query, params, order, args)
+    return result
 
 
 def register_workstation(app, state, audit):
@@ -229,20 +316,33 @@ def register_workstation(app, state, audit):
             return jsonify(error='查询区间或类型无效'),400
         if not (root/'usage.sqlite3').is_file():
             return jsonify(error='调度记录尚未就绪'),503
+        from project_identity import identities
+        index = identities(app)
+        names, links = index['names'], index['links']
         with database(root) as db:
+            db.create_function('project_id', 1, lambda raw: links.get(raw, raw), deterministic=True)
+            db.create_function('project_name', 1, lambda raw: names.get(links.get(raw, raw), ''), deterministic=True)
             p, sample = policy(db), latest(db)
             alerts = warnings(sample,p,now)
+            if index.get('unavailable'):
+                alerts.append('项目登记暂时不可用，当前按原始标识统计。')
             blocked = {k:block(k,sample,p,now) for k in KINDS}
             sample.pop('boot', None)
-            jobs = db.execute("""SELECT id,project,kind,source,status,created,started,ended,reason,code,rd,wr,cpu,peak
-                                 FROM jobs ORDER BY ended IS NULL DESC, rowid DESC LIMIT 100""")
+            try:
+                jobs, paging = queue(db, request.args if request.args.get('history') != '1' else type(request.args)(), now)
+            except (KeyError, ValueError):
+                return jsonify(error='请检查队列筛选条件、起止时间或分页参数'), 400
+            live = [dict(r) for r in db.execute('SELECT kind,status,count(*) n FROM jobs WHERE ' + ACTIVE + ' GROUP BY kind,status')]
             result = dict(enabled=True, at=now, sample=sample, alerts=alerts,
                           blocked=blocked, policy=p, limits=LIMITS,
-                          writable=bool(app.config.get('NATIVE_OPERATIONS_ENABLED')), jobs=list(map(dict,jobs)),
+                          writable=bool(app.config.get('NATIVE_OPERATIONS_ENABLED')), jobs=jobs, queue=paging, live=live, names=names,
                           since=db.execute('SELECT min(at) FROM samples').fetchone()[0])
             if request.args.get('history')=='1':
                 start = end-hours*3600
-                result['history'] = history(db,start,end,layer,request.args.get('q','')[:80])
+                try:
+                    result['history'] = history(db, start, end, layer, request.args)
+                except ValueError:
+                    return jsonify(error='请检查分组、排序和分页参数'), 400
                 result['history']['device'] = dict(db.execute("""SELECT sum(json_extract(data,'$.rd')) rd,
                     sum(json_extract(data,'$.wr')) wr FROM samples WHERE at>=? AND at<?""",(start,end)).fetchone())
         return jsonify(result)

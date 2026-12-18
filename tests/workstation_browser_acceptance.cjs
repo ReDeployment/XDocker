@@ -1,0 +1,105 @@
+// Run from the repository root with playwright-core, CHROME_BIN and PYTHON.
+// Browser requests are intercepted. Flask serves fixture data through stdin/stdout only.
+'use strict';
+const {chromium}=require('playwright-core'), assert=require('node:assert/strict');
+const start=()=>chromium.launch({executablePath:process.env.CHROME_BIN,headless:true,args:['--no-proxy-server','--disable-dev-shm-usage']});
+const errors=[];
+async function controls(page, width) {
+  page.setDefaultTimeout(6500);
+  page.on("pageerror",e=>{errors.push(e.message);console.warn("ERROR",e.message)});
+  await page.setViewportSize({width,height:900});
+  const $=s=>page.locator(s);
+  const wait=s=>page.waitForSelector(s).catch(async e=>{console.log("failure",s,await page.title(),await page.locator('#page-title').innerText(),await page.locator('#notice,.station-alert').allTextContents());throw e});
+  const click=s=>$(s).first().click();
+  const tab=async key=>{await click('#view-workstation-'+key);await wait(key==='history'?'#station-filter':key==='queue'?'#station-queue':'#station-policy')};
+  async function layout(label){
+    const metrics=await page.evaluate(()=>[innerWidth,document.documentElement.scrollWidth,...[...document.querySelectorAll('.ws-filters,.ws-pager,.hub-dialog[open],.project-center,.station .table-scroll')].map(el=>el.className+' '+el.clientWidth+'/'+el.scrollWidth)]);
+    console.log(label, ...metrics);assert.equal(metrics[0],metrics[1])
+  }
+  return {$,wait,click,tab,layout};
+}
+const cp=require('child_process'),readline=require('readline');
+const backend=cp.spawn(process.env.PYTHON||'python3',['-u','-B','-c',`
+import sys
+sys.path.insert(0, 'tests')
+from test_project_history import ProjectHistoryTests
+import json
+f = ProjectHistoryTests('test_queue_past_100_and_multi_filter')
+f.setUp()
+try:
+    f.prepare()
+    for line in sys.stdin:
+        path = json.loads(line)
+        response = f.client.get(path)
+        print(json.dumps([response.status_code,response.json]))
+finally:
+    f.doCleanups()
+`], {stdio:['pipe','pipe','inherit']});
+const pending=[];
+readline.createInterface({input:backend.stdout}).on('line',line=>pending.shift()(JSON.parse(line)));
+const get=path=>new Promise(resolve=>{pending.push(resolve);backend.stdin.write(JSON.stringify(path)+'\n')});
+const staticPath='services/admin/static/';
+const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},jobs:[],events:[],instances:[],services:[],sites:[],certificates:[],notifications:[],projects:[]};
+(async()=>{
+const b=await start();
+try{
+for(const w of [1440,390,320]){
+ const p=await b.newPage({serviceWorkers:'block'});
+ const {$,wait,click,tab,layout}=await controls(p,w);
+ await p.route('**/*',async route=>{
+ const req=route.request(),u=new URL(req.url()),path=u.pathname;
+ if(path==='/')return route.fulfill({path:staticPath+'index.html'});
+ if(path.startsWith('/assets/'))return route.fulfill({path:staticPath+path.slice(8)});
+ if(path.startsWith('/api/resources/workstation')||path==='/api/service-hub'){
+   const [status,json]=await get(path+u.search);
+   if(status!==200)console.log(status,path);
+   return route.fulfill({status,json});
+ }
+ return route.fulfill({json:fallback})
+ });
+ await p.goto('http://workstation.test/#workstation/queue');
+ await wait('#station-queue');await layout('queue');
+ assert.equal(await $('.station tbody tr').count(),20);
+ const pager=()=>$('.ws-pager span').innerText();
+ await click('.ws-pager button:last-child');await wait('#station-queue');
+ assert.match(await pager(), /8 \/ 8/);
+ await $('[data-station-size]').selectOption('50');await wait('#station-queue');assert.equal(await $('.station tbody tr').count(),50);
+ await click('.ws-choose summary');await layout('multiselect');
+ await $('[name=project][value=craft]').check();await $('[name=project][value=court]').check();await click('[data-choose-done]');
+ await $('[name=status]').selectOption('failed');await $('[name=kind]').selectOption('build');
+ await $('[name=source]').selectOption('ssh');await $('[name=period]').selectOption('24h');
+ await $('[name=search]').fill('fixture00');
+ await p.evaluate(()=>refresh());
+ assert.ok(await $('[name=search]').evaluate(el=>el===document.activeElement));
+ await click('#station-queue .primary');await wait('#station-queue');
+ assert.match(await pager(),/共 5 项/);
+ await tab('history');await layout('history');
+ const total=await $('.station-trend strong').innerText();
+ await click('[data-history-focus]');await wait('[data-history-back]');
+ await click('.ws-pager button:last-child');await wait('#station-filter');
+ assert.match(await pager(),/6 \/ 6/);assert.equal(await $('.station-trend strong').innerText(),total);
+ await click('[data-history-back]');await wait('[data-history-focus]');
+ await tab('queue');assert.match(await pager(),/共 5 项/);assert.equal(await $('input[name=project]:checked').count(),2);
+ await $('[name=search]').fill('no-results');await click('#station-queue .primary');await wait('#station-queue');assert.match(await pager(),/共 0 项/);
+ await $('[name=period]').selectOption('custom');
+ await $('[name=from]').fill('2026-01-01T08:00');
+ await $('[name=to]').fill('2026-01-01T07:00');
+ assert.equal(await $('#station-queue').evaluate(form=>form.checkValidity()),false);
+ await click('[data-station-reset]');await wait('#station-queue');assert.match(await pager(),/共 152 项/);
+ await p.evaluate(()=>location.hash='service-hub/projects');
+ await wait('[data-hub-links="court"]:enabled');assert.ok(p.url().endsWith('#projects'));
+ await layout('projects');await click('[data-hub-links="court"]');await wait('#hub-alias-form');await layout('links');
+ await click('[data-add-alias]');assert.equal(await $('[name=aliases]').inputValue(),'com.powerx.plugin.court');
+ await click('dialog[open] [data-station-project][href$="queue"]');await wait('#station-queue');assert.match(await pager(),/共 75 项/);
+ await p.evaluate(()=>location.hash='projects');
+ await click('[data-hub-links="court"]:enabled');
+ await click('dialog[open] [data-project-services]');
+ await wait('[data-hub-all-projects]');
+ assert.equal(await $('[data-service-project]').count(),1);
+ await click('[data-hub-all-projects]');
+ assert.equal(await $('[data-service-project]').count(),3);
+ console.log(w,'ok');await p.close()
+}
+assert.deepEqual(errors,[]);
+}finally{await b.close();backend.stdin.end()}
+})().catch(e=>{console.error(e);process.exitCode=1;backend.stdin.end()})

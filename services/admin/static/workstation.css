@@ -37,3 +37,51 @@
   .station td:last-child::before {content:"CPU ";color:var(--muted)}
   .station td:last-child small::before {content:"内存 "}
 }
+
+/* Keep the query and navigation separate from the scrolling result table. */
+.station .ws-filters{grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;background:#fafbfd;border-block:1px solid var(--line);margin-bottom:14px}
+.station .ws-wide{grid-column:span 2}
+.station .ws-buttons,.ws-pager,.ws-pager>div,.ws-focus{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.station .ws-buttons{flex-wrap:nowrap}
+.station .ws-buttons button{margin:0;padding-inline:6px}
+.ws-pager,.ws-focus{justify-content:space-between;padding:16px 20px;line-height:1.5;color:#52657e;font-size:13px}
+.ws-pager{border-top:1px solid var(--line);gap:14px;flex-wrap:wrap}
+.ws-pager select,.ws-choose summary{background:white;border:1px solid #d7dfef;padding:8px 10px;min-height:38px;border-radius:8px;font:inherit;color:var(--ink)}
+.ws-pager button{min-height:38px}
+.ws-focus{justify-content:flex-start;padding-top:0}
+.ws-focus strong{margin-right:auto}
+.ws-link{border:0;background:none;color:var(--blue);text-align:left;white-space:normal;overflow-wrap:anywhere;padding:4px 0;font-weight:650}
+.ws-link:hover{text-decoration:underline}
+.ws-choose{min-width:0;font-size:13px}
+.ws-choose details{position:relative}
+.ws-choose summary{cursor:pointer;margin-top:7px;line-height:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;list-style:none;padding-right:24px;height:40px}
+.ws-choose summary::after{content:'⌄';position:absolute;right:10px}
+.ws-choose details[open] summary{border-color:var(--blue)}
+.ws-options{position:absolute;top:44px;z-index:4;right:0;background:white;padding:10px;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 32px #14223722;width:min(320px,65vw)}
+.ws-options>div{max-height:min(220px,30vh);overflow:auto}
+.ws-options label{display:flex;align-items:center;gap:9px;padding:9px 5px;cursor:pointer}
+.ws-options label:hover{background:#f2f6ff}
+.ws-options label[hidden],.ws-range[hidden]{display:none}
+.ws-options input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;accent-color:var(--blue)}
+.ws-options input[type=search]{margin:0}
+.ws-options button{height:32px;color:var(--blue);margin-block:5px;padding:4px 6px}
+.station .panel:has(.ws-choose details[open]){overflow:visible}
+.station .ws-filters+* .empty{padding:20px}
+.station .vertical-tab-panel{scroll-margin-top:12px}
+@media(max-width:1250px){
+  .station .ws-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ws-options{left:0;right:auto}
+}
+@media(max-width:720px){
+  .ws-options{width:min(280px,100%);position:static;margin-top:5px}
+  .ws-choose{grid-column:1/-1}
+  .station .ws-filters{gap:12px;padding:14px}
+  .station .ws-filters .ws-buttons,.station .ws-range,.station .ws-filters label:has(input[type=datetime-local]){grid-column:1/-1}
+  .ws-pager{padding:12px}
+  .ws-pager>div{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;gap:5px}
+  .ws-pager select{grid-column:1/-1}
+  .ws-pager button{padding-inline:2px;font-size:12px}
+  .station .station-trend{padding-inline:14px}
+  .station td.empty{grid-column:1/-1}
+  .station-form select{padding:6px}
+}
