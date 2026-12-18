@@ -387,6 +387,7 @@ function renderServiceHubPage(){
  if(projectEntry){
    $('content').innerHTML='<div class="hub-workspace project-center">'+alerts+'<div id="project-catalog">'+body+'</div></div>';
    if(d&&d.identity===undefined&&!serviceHubUI.loading&&!serviceHubUI.error)loadServiceHub();
+   if(serviceHubUI.lastView!=='projects')$('project-catalog').parentElement.scrollIntoView({block:'start'});
    serviceHubUI.lastView='projects';
    return;
  }

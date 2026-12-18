@@ -195,8 +195,28 @@ async function main(){
  }
  await pane('projects');await click('[data-hub-edit="browser-project"]');assert.equal(await evaluate(`document.querySelector('[name=name]').value`),'保留中的草稿');assert(await evaluate(`document.querySelector('#hub-form button[type=submit]').getBoundingClientRect().bottom<=innerHeight`),'Primary save action is outside narrow viewport');await shot('mobile-editor');await click('[data-hub-close]');
  await pane('services');await shot('mobile-services');
- await evaluate(`serviceHubUI.error='fixture-visible-error';serviceHubUI.data.operations[0].state='unconfirmed';renderServiceHubPage()`);
- for(const name of ['projects','services','records']){await pane(name);assert(await evaluate(`document.querySelector('.hub-workspace').textContent.includes('fixture-visible-error')&&document.querySelector('.hub-workspace').textContent.includes('结果未确认')`));}
+ // Project management and services now fetch independent views on navigation.
+ // Keep the transport failure active across both requests until recovery is tested.
+ await until('!serviceHubUI.loading');
+ await evaluate(`(()=>{
+   const original=api;
+   window.restoreHubTransport=()=>{api=original;delete window.restoreHubTransport};
+   api=async(path,...args)=>{
+     if(path.split('?')[0]==='service-hub')throw Error('fixture-visible-error');
+     return original(path,...args);
+   };
+   serviceHubUI.data.operations[0].state='unconfirmed';
+   return loadServiceHub();
+ })()`);
+ for(const name of ['projects','services','records']){
+   if(name==='projects'){
+     await click('[data-tab="projects"]');
+     await until("current==='projects'&&document.querySelector('#project-catalog')&&!serviceHubUI.loading");
+   }else await pane(name);
+   assert(await evaluate(`document.querySelector('.hub-workspace').textContent.includes('fixture-visible-error')&&document.querySelector('.hub-workspace').textContent.includes('结果未确认')`));
+ }
+ await evaluate('restoreHubTransport();loadServiceHub()');
+ await until("!serviceHubUI.error&&!serviceHubUI.loading&&!document.querySelector('.hub-workspace').textContent.includes('结果未确认')");
  await hubPage('projects');await click('[data-hub-edit="new"]');await form({id:'padelu',name:'PadelU',directory:info.padelu_directory,endpoint:'padelu',domain:'padelu-admin.home.test',service:'',monitor:'',enabled:true});await until(`!document.querySelector('#hub-dialog').open&&serviceHubUI.data.projects.length===2`);
  await sitesPage(); await click('[data-hub-health="padelu"]');await until(`document.querySelector('.sites-workspace [role=alert]')?.textContent.includes('HTTP 403')`);
  for(const view of ['overview','gateway']){
