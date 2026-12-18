@@ -215,6 +215,9 @@ def queue(db, args, now):
                 raise ValueError
             conditions.append(column + '=?')
             params.append(value)
+    if args.get('team'):
+        conditions.append('project_team(project)=?')
+        params.append(args['team'])
     projects = args.getlist('project')
     if projects:
         if len(projects) > 256 or any(not k or len(k) > 80 for k in projects):
@@ -264,13 +267,16 @@ def history(db, start, end, layer, args):
         where += """ AND instr(lower(project||' '||actor||' '||project_id(project)||' '||
                       project_name(project)),lower(?))>0"""
         params.append(args['q'][:80])
+    if args.get('team'):
+        where += ' AND project_team(project)=?'
+        params.append(args['team'])
     if args.get('focus'):
         where += ' AND project_id(project)=?'
         params.append(args['focus'])
     metric = args.get('sort', 'wr')
     direction = args.get('direction', 'desc')
     group = args.get('group', '')
-    if metric not in ('wr', 'rd', 'cpu', 'peak') or direction not in ('asc', 'desc') or group not in ('', 'actor', 'project'):
+    if metric not in ('wr', 'rd', 'cpu', 'peak') or direction not in ('asc', 'desc') or group not in ('', 'actor', 'project', 'team'):
         raise ValueError
     step = 60 if end-start <= 3600 else 900 if end-start <= 86400 else 3600
     trend = db.execute('SELECT at-(at % ?) AS bucket,sum(wr) wr,sum(rd) rd' + where +
@@ -280,8 +286,10 @@ def history(db, start, end, layer, args):
     for key, detail in [('projects', False), ('rows', True)]:
         if group and detail != (group == 'actor'):
             continue
-        cols = 'project_id(project) AS project'
-        groups = 'project_id(project)'
+        groups = 'project_team(project)' if group == 'team' else 'project_id(project)'
+        cols = groups + ' AS project'
+        if layer == 'job':
+            cols += ',count(*) AS jobs'
         order = metric + ' ' + direction + ', project'
         if detail:
             cols += ',actor'
@@ -319,7 +327,13 @@ def register_workstation(app, state, audit):
         from project_identity import identities
         index = identities(app)
         names, links = index['names'], index['links']
+        org = index.get('org') or dict(groups={}, members={})
+        from project_groups import UNASSIGNED
+        team = request.args.get('team')
+        if team and team != UNASSIGNED and team not in org['groups']:
+            return jsonify(error='项目组已变化，请重置筛选'), 400
         with database(root) as db:
+            db.create_function('project_team', 1, lambda raw: org['members'].get(links.get(raw, raw), UNASSIGNED), deterministic=True)
             db.create_function('project_id', 1, lambda raw: links.get(raw, raw), deterministic=True)
             db.create_function('project_name', 1, lambda raw: names.get(links.get(raw, raw), ''), deterministic=True)
             p, sample = policy(db), latest(db)
@@ -335,7 +349,7 @@ def register_workstation(app, state, audit):
             live = [dict(r) for r in db.execute('SELECT kind,status,count(*) n FROM jobs WHERE ' + ACTIVE + ' GROUP BY kind,status')]
             result = dict(enabled=True, at=now, sample=sample, alerts=alerts,
                           blocked=blocked, policy=p, limits=LIMITS,
-                          writable=bool(app.config.get('NATIVE_OPERATIONS_ENABLED')), jobs=jobs, queue=paging, live=live, names=names,
+                          writable=bool(app.config.get('NATIVE_OPERATIONS_ENABLED')), jobs=jobs, queue=paging, live=live, names=names, org=org,
                           since=db.execute('SELECT min(at) FROM samples').fetchone()[0])
             if request.args.get('history')=='1':
                 start = end-hours*3600

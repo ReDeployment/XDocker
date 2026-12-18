@@ -279,7 +279,7 @@ def register_source_protection(app, state, audit):
                 owners = index['directories'].get(row['dir'], [])
                 if owners:
                     row['registered_projects'] = [{'id': k, 'name': index['names'][k]} for k in owners]
-            return jsonify(connected=True,settings=settings,preview=preview(history,settings,report['drills']), writable=writable(report), pending=(base/'request.json').exists(),
+            return jsonify(connected=True,org=index.get('org'),settings=settings,preview=preview(history,settings,report['drills']), writable=writable(report), pending=(base/'request.json').exists(),
                            events=report.get('events',[]), deferred=report.get('deferred'),
                            projects=projects, business=business(),
                            revision=config_scope['revision'], exclusions=config_scope['exclude'],

@@ -16,17 +16,23 @@ const hubText=value=>hubMessages[value]||value;
 const hubButton=(text,data={},blocked=false)=>`<button type="button" ${Object.entries(data).map(([k,v])=>`data-hub-${k}="${esc(v)}"`).join(' ')} ${blocked||serviceHubUI.busy?'disabled':''}>${esc(text)}</button>`;
 let overviewCheck=null;
 const overviewPages={containers:1,sites:1};
-function resetServiceHub(){serviceHubUI.serviceProject='';serviceHubUI.serviceFilter='all';overviewCheck=null;overviewPages.containers=overviewPages.sites=1;serviceHubUI.data=null;serviceHubUI.error='';serviceHubUI.drafts={};serviceHubUI.editor=null;sitesUI.source='all';sitesUI.project='';sitesUI.lastView='';$('hub-dialog')?.close();}
+function resetServiceHub(){if(typeof clearProjectGroups==='function')clearProjectGroups();serviceHubUI.serviceTeam='';serviceHubUI.serviceProject='';serviceHubUI.serviceFilter='all';overviewCheck=null;overviewPages.containers=overviewPages.sites=1;serviceHubUI.data=null;serviceHubUI.error='';serviceHubUI.drafts={};serviceHubUI.editor=null;sitesUI.source='all';sitesUI.project='';sitesUI.lastView='';$('hub-dialog')?.close();}
 async function loadServiceHub(){
- if(!loggedIn||serviceHubUI.loading)return;serviceHubUI.loading=true;
+ if(!loggedIn||serviceHubUI.loading)return;
+ serviceHubUI.loading=true;
+ let completed;
+ serviceHubUI.pendingRequest=new Promise(resolve=>{completed=resolve;});
  const catalog=current==='projects';
  const inspect=current==='service-hub'&&moduleViews['service-hub']==='services';
- try{const data=await api(inspect?'service-hub?project_services=1':current==='projects'?'service-hub?links=1':'service-hub');
+ const suggest=catalog&&moduleViews.projects==='suggestions'&&!serviceHubUI.data?.suggestions;
+ try{const data=await api(inspect?'service-hub?project_services=1':catalog?'service-hub?links=1'+(suggest?'&suggestions=1':''):'service-hub');
+   if(catalog&&!suggest&&data.identity?.org?.revision===serviceHubUI.data?.identity?.org?.revision)
+     data.suggestions=serviceHubUI.data?.suggestions;
    if(inspect&&!data.project_services)data.project_services={candidates:{},unavailable:['unsupported']};
    if(loggedIn){if(catalog&&!data.identity)data.identity=null;serviceHubUI.data=data;serviceHubUI.error='';}}
  catch(error){serviceHubUI.error=error.message;}
  finally{
-   serviceHubUI.loading=false;
+   serviceHubUI.loading=false;completed();
    if(loggedIn){
      if(current==='service-hub'||current==='projects')renderServiceHubPage();
      if(current==='sites')renderSitesPage();
@@ -229,7 +235,7 @@ function registeredProjectsPanel(data){
    return Boolean(observation&&observation.state!=='healthy');
  };
  const entryById=new Map(data.projects.map(p=>[p.id,p]));
- const projects=[...projectCatalog(data)].sort((a,b)=>Number(hasFailedCheck(b))-Number(hasFailedCheck(a)));
+ const projects=filteredCatalog(data).sort((a,b)=>Number(hasFailedCheck(b))-Number(hasFailedCheck(a)));
  const rows=projects.map(p=>{
    const entries=(p.entries||[p]).map(e=>entryById.get(e.id));
    const failed=entries.find(hasFailedCheck);
@@ -242,16 +248,16 @@ function registeredProjectsPanel(data){
      ?hubButton(suggested?'合并项目登记':'手动归并',{'merge-project':p.id,...(suggested?{}:{'merge-manual':'yes'})},
        !data.configuration_writable):'';
    return `<tr>
-   <td class="hub-project-name"><strong>${esc(p.name)}</strong><small>${esc(p.id)}</small>${p.directory?`<small>${esc(p.directory)}</small>`:''}</td>
+   <td class="hub-project-name"><strong>${esc(p.name)}</strong><small>${esc(p.id)}</small>${projectBadges(data,p.id)}${p.directory?`<small>${esc(p.directory)}</small>`:''}</td>
    <td>${multi?viewEntries:hubEntry(p,data,applied)+`<small>${esc(hubEndpoint(p.endpoint,data))}</small>`}</td>
    <td>${multi?(failed?`<small>${esc(failed.domain)}</small>`+projectHealth(failed):'请到网站入口检查'):projectHealth(p)}${p.monitor?`<small>资源分组：${esc(p.monitor)}</small>`:''}</td>
    <td>${esc(delivery[p.delivery])}</td>
-   <td><div class="actions">${multi?'':hubButton('检查连接',{health:p.id},!data.configuration_writable)}${hubButton('编辑',{edit:p.id},!data.configuration_writable)}${links}${merge}${p.monitor?'<a href="#resources/apps">查看资源</a>':''}</div></td>
+   <td><div class="actions">${multi?'':hubButton('检查连接',{health:p.id},!data.configuration_writable)}${hubButton('编辑',{edit:p.id},!data.configuration_writable)}${links}${groupTagAction(data,p.id)}${merge}${p.monitor?'<a href="#resources/apps">查看资源</a>':''}</div></td>
    </tr>`;
  });
  const list=rows.length?table(['项目','域名 / 目标','连接检查','交付方式','操作'],rows):'<p class="empty">尚未登记项目</p>';
  const add=hubButton('登记项目',{edit:'new'},!data.configuration_writable||!Object.keys(data.endpoints).length);
- return panel('项目登记',`共 ${projects.length} 个项目`,`<div class="hub-project-list">${list}</div>`,add);
+ return panel('项目登记',`共 ${projects.length} 个项目`,catalogToolbar(data)+`<div class="hub-project-list">${list}</div>`,add);
 }
 
 function boundSystemServices(data){
@@ -302,7 +308,7 @@ function projectServicePanel(data, actions){
  const sourceNames={native:'原生主机',user:'用户级 systemd',system:'系统级 systemd',listeners:'监听端口',addresses:'本机地址',unsupported:'主机发现接口'};
  const filter=serviceHubUI.serviceFilter||'all';
  const focus=serviceHubUI.serviceProject;
- const rows=projectCatalog(data).filter(p=>!focus||p.id===focus).map(project=>{
+ const rows=projectCatalog(data).filter(p=>(!focus||p.id===focus)&&matchesTeam(data.org,p.id,serviceHubUI.serviceTeam)).map(project=>{
    const entries=[],states=new Set();
    function add(state,html){
      states.add(state);
@@ -349,7 +355,7 @@ function projectServicePanel(data, actions){
    const count=key==='all'?rows.length:rows.filter(row=>row.states.has(key)).length;
    return `<option value="${key}" ${key===filter?'selected':''}>${label}（${count}）</option>`;
  }).join('');
- const filterField=(focus?`<div class="service-filter">当前项目 · ${esc(focus)} ${hubButton('查看全部项目',{'all-projects':'yes'})}</div>`:'')+`<label class="service-filter">筛选项目 <select data-project-service-filter>${options}</select></label>`;
+ const filterField=(focus?'':groupPicker('service-team',data.org,serviceHubUI.serviceTeam))+(focus?`<div class="service-filter">当前项目 · ${esc(focus)} ${hubButton('查看全部项目',{'all-projects':'yes'})}</div>`:'')+`<label class="service-filter">筛选项目 <select data-project-service-filter>${options}</select></label>`;
  const alert=issues.length?`<p class="hub-alert" role="alert">未能完整检查${esc(issues.map(source=>sourceNames[source]||source).join('、'))}。可刷新重试。</p>`:'';
  const content=visible.length?table(['登记项目','系统服务与接入状态'],visible.map(row=>row.html)):
    `<p class="panel-body">${rows.length?'当前筛选没有项目。':'尚未登记项目。'}</p>`;
@@ -367,7 +373,7 @@ function renderServiceHubPage(){
  if(d?.gateway?.last_error)errors.push(d.gateway.last_error.rollback_verified?'上次网关应用失败，已核对恢复结果；请重新预览后处理。':'上次网关应用或回退结果未确认，请先核对实际入口与网关进程。');
  let body=serviceHubUI.error?'':'<div class="empty">正在读取独立服务接入…</div>';
  if(d){
-  if(view==='projects')body=registeredProjectsPanel(d);
+  if(view==='projects')body=projectSection(d);
   if(view==='services'){
     const bindings=boundSystemServices(d);
     const free=Object.keys(d.services).length-bindings.length;
@@ -378,16 +384,16 @@ function renderServiceHubPage(){
     const bind=hubButton(`批量绑定（${free}）`,{batch:'yes'},
       !free||!d.batch_binding_available||!d.configuration_writable||!projectCatalog(d).some(p=>p.endpoint_available));
     if(!d.project_services&&!serviceHubUI.loading&&!serviceHubUI.error)loadServiceHub();
-    body=projectServicePanel(d,serviceHubUI.serviceProject?'':`<div class="actions hub-bulk-actions">${grant}${bind}</div>`);
+    body=projectServicePanel(d,serviceHubUI.serviceProject||serviceHubUI.serviceTeam?'':`<div class="actions hub-bulk-actions">${grant}${bind}</div>`);
   }
   if(view==='records')body=panel('运行操作记录','结果持久保存；超时或重载不自动重放操作',table(['时间','项目 / 操作','结果','说明'],[...d.operations].reverse().map(o=>`<tr><td>${date(o.at*1000)}</td><td>${esc(o.project)}<small>${esc(o.result?.unit||'')}</small><small>${esc(o.action)}</small></td><td>${badge(o.state==='observed'?'状态已核对':'结果未确认',o.state==='observed'?'good':'warn')}</td><td>${esc(hubText(o.error||'systemd 实际状态符合预期；业务健康仍需单独检查。'))}</td></tr>`)));
   if(!Object.keys(d.endpoints).length&&view!=='records')body='<div class="hub-alert" role="alert">尚无已批准的接入地址。请先按独立服务接入指南准备这台主机的地址和服务清单。</div>'+body;
  }
  const alerts=(serviceHubUI.error?hubButton('重试',{refresh:'yes'}):'')+errors.map(e=>`<div class="hub-alert" role="alert">${esc(hubText(e))}</div>`).join('');
  if(projectEntry){
-   $('content').innerHTML='<div class="hub-workspace project-center">'+alerts+'<div id="project-catalog">'+body+'</div></div>';
-   if(d&&d.identity===undefined&&!serviceHubUI.loading&&!serviceHubUI.error)loadServiceHub();
-   if(serviceHubUI.lastView!=='projects')$('project-catalog').parentElement.scrollIntoView({block:'start'});
+   renderProjectSection(body,alerts);
+   if(d&&(d.identity===undefined||(moduleViews.projects==='suggestions'&&d.identity?.org&&!d.suggestions))&&!serviceHubUI.loading&&!serviceHubUI.error)loadServiceHub();
+   if(serviceHubUI.lastView!=='projects')document.querySelector('.project-center').scrollIntoView({block:'start'});
    serviceHubUI.lastView='projects';
    return;
  }
@@ -810,7 +816,12 @@ document.addEventListener('submit',async event=>{
 });
 document.addEventListener('input',event=>{if(event.target.closest('#hub-form'))hubCapture();});
 document.addEventListener('change',event=>{
- if(event.target.matches('[data-project-service-filter]')){
+ if(event.target.id==='service-team'){
+   serviceHubUI.serviceTeam=event.target.value;
+   serviceHubUI.serviceFilter='all';
+   renderServiceHubPage();
+   $('service-team')?.focus();
+ }else if(event.target.matches('[data-project-service-filter]')){
    serviceHubUI.serviceFilter=event.target.value;renderServiceHubPage();
    document.querySelector('[data-project-service-filter]')?.focus();
  }else if(event.target.closest('#hub-form'))hubCapture();
@@ -818,6 +829,7 @@ document.addEventListener('change',event=>{
 document.addEventListener('click',async event=>{
  const shortcut=event.target.closest('[data-project-services]');
  if(shortcut){
+   serviceHubUI.serviceTeam='';
    serviceHubUI.serviceProject=shortcut.dataset.projectServices;
    serviceHubUI.serviceFilter='all';
  }

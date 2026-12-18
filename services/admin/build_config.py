@@ -96,7 +96,15 @@ def authorize(state, project, kind, wait, *, direct=False):
             return wait
         project_name(project)
         data = read_config(db)
-    for label, rule in [('构建节点', data['node']), ('项目 '+project, data['projects'].get(project, DEFAULT_RULE))]:
+    limits = [('构建节点', data['node'])]
+    if (Path(state).parent/'registry.sqlite3').exists():
+        from project_groups import group_policy
+        group = group_policy(state, project)
+        if group and group['rule'] is not None:
+            validate_rule(group['rule'])
+            limits.append(('项目组 '+group['name'], group['rule']))
+    limits.append(('项目 '+project, data['projects'].get(project, DEFAULT_RULE)))
+    for label, rule in limits:
         if not rule['enabled']:
             raise ValueError(label+' 已暂停接收新任务')
         if kind not in rule['kinds']:
@@ -200,7 +208,7 @@ def register_build_config(app, state, audit):
         from project_identity import identities
         index = identities(app)
         return jsonify(enabled=True, writable=writable, config=data, projects=projects, at=now,
-                       identity=dict(names=index['names'], links=index['links']),
+                       identity=dict(names=index['names'], links=index['links']), org=index.get('org'),
                        hostname=socket.gethostname(), checkout=str(checkout), runtime=str(runtime),
                        available=shutil.disk_usage(runtime).free, sample_at=sample.get('at'),
                        blocked=blocked, kinds=list(KINDS))

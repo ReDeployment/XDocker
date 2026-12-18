@@ -4,6 +4,7 @@ from flask import jsonify, request
 from native_services import ServiceHub, ServiceError, probe_endpoint
 from gateway_runtime import GatewayRuntime
 from project_identity import identities, save_aliases
+from project_groups import update_groups, suggestions
 from registry_store import RegistryError
 from service_binding_matches import binding_preview, grant_project_reads, project_services, read_host
 
@@ -24,6 +25,10 @@ def register_service_hub(app,state,audit,redactor,domains):
             value['batch_read_grants_available'] = True
             if request.args.get('links') == '1':
                 value['identity'] = identities(app, detail=True)
+                if request.args.get('suggestions') == '1':
+                    value['suggestions'] = suggestions(value['identity'], value['projects'])
+            if request.args.get('project_services') == '1' or request.args.get('groups') == '1':
+                value['org'] = identities(app).get('org')
             if request.args.get('project_services') == '1':
                 runner = app.config.get('SERVICE_HUB_MATCH_RUNNER', read_host) if value['native'] else None
                 value['project_services'] = project_services(value, runner)
@@ -32,6 +37,22 @@ def register_service_hub(app,state,audit,redactor,domains):
             except (OSError,ValueError) as exc:value['gateway']={'error':str(exc) if isinstance(exc,(ServiceError,RegistryError)) else 'XD_GATEWAY_PREVIEW_UNAVAILABLE'}
             return jsonify(value)
         except (OSError,ValueError,KeyError,TypeError) as exc:return failure(exc)
+
+    @app.post('/api/service-hub/groups')
+    def hub_groups():
+        if not (app.config.get('NATIVE_MODE') and app.config.get('NATIVE_OPERATIONS_ENABLED')):
+            return jsonify(error='当前只能查看项目组'), 403
+        try:
+            body = request.get_json()
+            with hub.locked():
+                key = update_groups(hub.store, body)
+        except (RegistryError, ServiceError, OSError) as exc:
+            return failure(exc)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 409
+        audit('project-group.'+body['action'], key or 'projects',
+              'members='+','.join(body.get('projects', [])) if 'projects' in body else 'success')
+        return jsonify(ok=True, id=key)
 
     @app.post('/api/service-hub/projects/<identifier>/aliases')
     def hub_aliases(identifier):
@@ -79,6 +100,10 @@ def register_service_hub(app,state,audit,redactor,domains):
     def hub_merge_projects(identifier):
         try:
             body = request.get_json()
+            org = identities(app, detail=True)['org']
+            source = body.get('source') if isinstance(body, dict) else None
+            if isinstance(source, str) and (source in org['members'] or source in org['tags']):
+                return jsonify(error='请先移出来源项目的项目组并清除标签，再合并登记。'), 409
             result = hub.merge_projects(identifier, body)
             audit('service-project-merge', body['source'] + ' → ' + identifier, 'success')
             return jsonify(result)
@@ -131,7 +156,10 @@ def register_service_hub(app,state,audit,redactor,domains):
     @app.post('/api/service-hub/projects/<identifier>/remove')
     def hub_remove(identifier):
         try:
-            if identifier in identities(app, detail=True)['manual'].values():
+            index = identities(app, detail=True)
+            if identifier in index['org']['members'] or identifier in index['org']['tags']:
+                return jsonify(error='请先移出项目组并清除标签，再移除项目登记。'), 409
+            if identifier in index['manual'].values():
                 return jsonify(error='此项目仍有关联的任务标识，请先到项目关联中解除。'), 409
             hub.remove(identifier,request.get_json());audit('service-unregister',identifier,'success')
             return jsonify(removed=True,gateway_apply_required=True,runtime_stopped=False)
