@@ -62,7 +62,9 @@ def repository_key(directory):
             target = (directory/pointer[8:]).resolve(strict=True)
             if target.parent.name != 'worktrees' or target.parent.parent.name != '.git':
                 return None
-            if (target/'gitdir').read_text().strip() != str(git):
+            backlink = target/'gitdir'
+            if (backlink.is_symlink() or not backlink.is_file() or backlink.stat().st_size > 4096
+                    or backlink.read_text().strip() != str(git)):
                 return None
             git = target.parent.parent
         config = git/'config'

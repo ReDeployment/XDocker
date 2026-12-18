@@ -6,7 +6,7 @@ const start=()=>chromium.launch({executablePath:process.env.CHROME_BIN,headless:
 const errors=[];
 async function controls(page, width) {
   page.setDefaultTimeout(6500);
-  page.on("pageerror",e=>{errors.push(e.message);console.warn("ERROR",e.message)});
+  page.on("pageerror",e=>{errors.push(e.message);console.warn("ERROR",e.stack || e.message)});
   await page.setViewportSize({width,height:900});
   const $=s=>page.locator(s);
   const wait=s=>page.waitForSelector(s).catch(async e=>{console.log("failure",s,await page.title(),await page.locator('#page-title').innerText(),await page.locator('#notice,.station-alert').allTextContents());throw e});
@@ -63,7 +63,7 @@ for(const w of [1440,390,320]){
      return route.fulfill({json:{identity,org,enabled:true,writable:true,kinds,at:Date.now()/1000,projects:[],
        config:{node:{enabled:true,kinds,wait:null},projects:{},direct:[]}}});
    }
-   const projects=hub.projects.map(row=>({dir:row.directory,category:'development',registered_projects:[row]}));
+   const projects=hub.projects.map(row=>({dir:row.directory,category:'development',head:'b'.repeat(40),branch:'main',registered_projects:[row]}));
    return route.fulfill({json:{org,projects,connected:true,enabled:true,drills:[],latest:{},missing:[],errors:{},history:[]}});
  }
  return route.fulfill({json:fallback})
