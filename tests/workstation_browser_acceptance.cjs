@@ -13,7 +13,7 @@ async function controls(page, width) {
   const click=s=>$(s).first().click();
   const tab=async key=>{await click('#view-workstation-'+key);await wait(key==='history'?'#station-filter':key==='queue'?'#station-queue':'#station-policy')};
   async function layout(label){
-    const metrics=await page.evaluate(()=>[innerWidth,document.documentElement.scrollWidth,...[...document.querySelectorAll('.ws-filters,.ws-pager,.hub-dialog[open],.project-center,.station .table-scroll')].map(el=>el.className+' '+el.clientWidth+'/'+el.scrollWidth)]);
+    const metrics=await page.evaluate(()=>[innerWidth,document.documentElement.scrollWidth,...[...document.querySelectorAll('.ws-filters,.ws-pager,.hub-dialog[open],#pg-dialog[open],.project-center,.station .table-scroll')].map(el=>el.className+' '+el.clientWidth+'/'+el.scrollWidth)]);
     console.log(label, ...metrics);assert.equal(metrics[0],metrics[1])
   }
   return {$,wait,click,tab,layout};
@@ -54,6 +54,17 @@ for(const w of [1440,390,320]){
    const [status,json]=await get(path+u.search,req.method()==='POST'?req.postDataJSON():null);
    if(status!==200)console.log(status,path);
    return route.fulfill({status,json});
+ }
+ if(path==='/api/resources/build-config'||path==='/api/source-protection'){
+   const [,hub]=await get('/api/service-hub?links=1');
+   const identity=hub.identity,org=identity.org;
+   if(path==='/api/resources/build-config'){
+     const kinds=['build','pack','test','backup'];
+     return route.fulfill({json:{identity,org,enabled:true,writable:true,kinds,at:Date.now()/1000,projects:[],
+       config:{node:{enabled:true,kinds,wait:null},projects:{},direct:[]}}});
+   }
+   const projects=hub.projects.map(row=>({dir:row.directory,category:'development',registered_projects:[row]}));
+   return route.fulfill({json:{org,projects,connected:true,enabled:true,drills:[],latest:{},missing:[],errors:{},history:[]}});
  }
  return route.fulfill({json:fallback})
  });
@@ -124,6 +135,16 @@ for(const w of [1440,390,320]){
  await wait('[data-team-link][href$=services]');
  await click('[data-team-link][href$=services]');await wait('#service-team');
  assert.equal(await $('[data-service-project]').count(),1);
+ await p.evaluate(()=>location.hash='projects/groups');
+ await wait('[data-team-link][href$="config/projects"]');
+ await click('[data-team-link][href$="config/projects"]');await wait('[data-pg=policy]');
+ await click('[data-pg=policy]');await wait('#pg-dialog');await layout('group policy');
+ await $('#pg-dialog [name=mode]').selectOption('limit');
+ await $('#pg-dialog [name=wait]').fill('42');await modalSave();
+ await wait('.bc-row');assert.match(await $('.bc-row').first().innerText(),/42 秒/);
+ await p.evaluate(()=>location.hash='projects/groups');
+ await click('[data-team-link][href$=scope]');await wait('#scope-team');
+ assert.equal(await $('[data-scope-pick]').count(),1);await layout('group coverage');
  await p.evaluate(()=>location.hash='projects/groups');
  await wait('[data-pg=save]:not([data-pg-id=""])');
  await click('[data-pg=save]:not([data-pg-id=""])');

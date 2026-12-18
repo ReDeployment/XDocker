@@ -255,7 +255,8 @@ function registeredProjectsPanel(data){
    <td><div class="actions">${multi?'':hubButton('检查连接',{health:p.id},!data.configuration_writable)}${hubButton('编辑',{edit:p.id},!data.configuration_writable)}${links}${groupTagAction(data,p.id)}${merge}${p.monitor?'<a href="#resources/apps">查看资源</a>':''}</div></td>
    </tr>`;
  });
- const list=rows.length?table(['项目','域名 / 目标','连接检查','交付方式','操作'],rows):'<p class="empty">尚未登记项目</p>';
+ const list=rows.length?table(['项目','域名 / 目标','连接检查','交付方式','操作'],rows):
+   '<p class="empty">'+(projectCatalog(data).length?'没有符合筛选条件的项目。':'尚未登记项目')+'</p>';
  const add=hubButton('登记项目',{edit:'new'},!data.configuration_writable||!Object.keys(data.endpoints).length);
  return panel('项目登记',`共 ${projects.length} 个项目`,catalogToolbar(data)+`<div class="hub-project-list">${list}</div>`,add);
 }
@@ -432,7 +433,7 @@ function openProjectLinks(id){
      ${uncertain.map(k=>`<div class="hub-alert">多个项目共用目录，归属待核对 · ${esc(k)}
        ${writable?`<button type="button" data-add-alias="${esc(k)}">填入此标识</button>`:''}</div>`).join('')}
      <label>手动关联的任务标识<textarea rows="3" name="aliases" ${writable?'':'readonly'} placeholder="填写任务上报的项目标识，每行一个">${esc(manual.join('\n'))}</textarea></label>
-     <p>区分大小写。保存后按项目汇总已有和新产生的任务与读写记录。删除一行可解除手动关联。不会重命名任务、修改调度策略或改变备份范围。</p>
+     <p>区分大小写。保存后按项目汇总已有和新产生的任务与读写记录。删除一行可解除手动关联。已有任务和备份范围保持不变。新提交会沿用关联项目所在组的构建限制。</p>
      <p id="hub-form-error" class="error" role="alert"></p>
    </div>
    <div class="dialog-actions">${hubButton('取消',{close:'yes'})}${writable?'<button type="submit" class="primary">保存关联</button>':'只读模式'}</div>

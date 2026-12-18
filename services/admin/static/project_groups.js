@@ -234,6 +234,13 @@ function groupDialog(button, data){
       const result=await api('service-hub/groups',{...request,revision:org.revision});
       if(!loggedIn||!dlg.isConnected)return;
       dlg.close();
+      if(action==='delete'){
+        if(station.queue.team===id){station.queue=stationDefaults('queue');delete station.pending.queue;}
+        if(station.history.team===id){station.history=stationDefaults('history');delete station.pending.history;station.teamReturn=station.returnTo=null;}
+        if(buildUI.team===id)buildUI.team='';
+        if(serviceHubUI.serviceTeam===id)serviceHubUI.serviceTeam='';
+        if(sourceUI.team===id)setScopeTeam('');
+      }
       station.view=null;
       buildUI.data=null;
       if(action==='policy'){
