@@ -70,6 +70,10 @@ class ClientTest(unittest.TestCase):
     def test_documented_project_and_protocol(self):
         spec = json.loads((ROOT/cli.TASK_FILE).read_text())
         self.assertEqual(spec['tasks']['check-cli']['kind'],'test')
+        guide = (ROOT/'docs/guides/admin/xdocker-build.md').read_text()
+        self.assertIn('xdocker-build run --task check-cli',guide)
+        self.assertIn('xdocker-build jobs --project XDocker',guide)
+        self.assertIn('xdocker-build node list',guide)
         self.assertEqual(cli.PROTOCOL,node.PROTOCOL)
         self.assertEqual(cli.KINDS,node.KINDS)
         result,_,_,text = self.invoke(['node','list','--json'])
@@ -173,6 +177,27 @@ class ClientTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 node.unpack(io.BytesIO(gzip.compress(header+content)),meta,dest)
         self.assertFalse((self.root/'outside').exists())
+
+    def test_reject_orphan_or_renamed_owners(self):
+        (self.root/'cgroup.procs').write_text(str(os.getpid())+'\n99999999\n')
+        self.assertTrue(node.referenced(self.repo,self.root))
+        with patch.object(node,'NODE_CONFIG',self.config):
+            self.config.write_text(json.dumps(dict(state=str(self.repo),runtime=str(self.root))))
+            self.repo.chmod(0o700)
+            with self.assertRaises(ValueError):
+                node.locations()
+            (self.repo/'enabled').touch()
+            (self.repo/'usage.sqlite3').touch()
+            self.assertEqual(node.locations(),(self.repo,self.root))
+            self.config.chmod(0o644)
+            with self.assertRaises(ValueError):
+                node.locations()
+
+    def test_read_only_job_query(self):
+        with patch.object(node,'locations',return_value=(self.repo,self.root)):
+            with self.assertRaises(node.sqlite3.OperationalError):
+                node.status(['jobs','json','2',''])
+        self.assertFalse((self.repo/'usage.sqlite3').exists())
 
     def test_receipt_and_unsafe_outputs(self):
         job = self.root/'job.unique'

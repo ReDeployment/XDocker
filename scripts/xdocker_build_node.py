@@ -104,6 +104,7 @@ def metadata(stream, project, kind, source):
     m = json.loads(read_header(stream,131072))
     require(isinstance(m,dict) and (m['project'],m['kind'],m['source'])==(project,kind,source),
             '任务身份不符')
+    require(isinstance(m.get('task',''),str) and len(m.get('task',''))<=80, '任务名无效')
     require(isinstance(m['command'],list) and m['command'] and m['command'][0]
             and all(isinstance(x,str) and '\0' not in x for x in m['command']), '命令参数无效')
     require(type(m['files']) is int and 1 <= m['files'] <= 100000 and
@@ -160,6 +161,15 @@ def referenced(job, group):
         containers = Docker().request('GET','/containers/json?all=true',timeout=4)
         if any(Path(m.get('Source','')).is_relative_to(job) for c in containers for m in c.get('Mounts',[])):
             return True
+    for root in (Path.home()/'.config/systemd/user',Path('/etc/systemd/system')):
+        if not root.exists():
+            continue
+        for unit in root.rglob('*'):
+            if unit.is_symlink() and unit.resolve().is_relative_to(job):
+                return True
+            if unit.suffix in ('.service','.conf','.mount') and unit.is_file() and os.access(unit,os.R_OK):
+                if os.fsencode(job) in unit.read_bytes():
+                    return True
     for proc in Path('/proc').iterdir():
         if not proc.name.isdecimal() or int(proc.name) in owners:
             continue
@@ -212,7 +222,7 @@ def worker(project, kind, source):
     private(job)
     identity = job.stat()
     receipt = {k:meta[k] for k in ('revision','branch','sha256','files','size','project','kind','source','scope')}
-    receipt.update(job_id=key,workspace=str(job),tool_id=job.name,uid=os.getuid(),
+    receipt.update(task=meta.get('task',''),job_id=key,workspace=str(job),tool_id=job.name,uid=os.getuid(),
                    hostname=socket.gethostname(),created=int(time.time()))
     print('XDocker task',json.dumps(receipt,ensure_ascii=False),file=sys.stderr,flush=True)
     child = None

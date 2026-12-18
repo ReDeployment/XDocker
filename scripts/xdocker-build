@@ -19,7 +19,7 @@ PROTOCOL = 'xdocker-build/1'
 TASK_FILE = '.xdocker/build.yaml'
 MAX_BYTES = 512 * 1024**2
 MAX_FILES = 100000
-KINDS = ('build', 'test', 'pack', 'backup')
+KINDS = ('build', 'pack', 'test', 'backup')
 SSH = ['ssh', '-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=10',
        '-oServerAliveInterval=15', '-oServerAliveCountMax=4']
 EXCLUDED = set('''.git .ssh .aws .gnupg .runtime .local .venv venv node_modules .nuxt .next
@@ -79,7 +79,8 @@ def relative(name):
 
 def eligible(name, untracked=False):
     p = Path(relative(name).casefold())
-    if EXCLUDED.intersection(p.parts) or p.name.startswith('.env') or p.name in PRIVATE:
+    if (EXCLUDED.intersection(p.parts) or any(x.startswith('.env') for x in p.parts)
+            or p.name in PRIVATE or p.name.endswith(('.sqlite-wal','.sqlite-shm','.db-wal','.db-shm'))):
         return False
     if p.suffix in SKIP_EXT or re.search(r'\.(?:local|secret|private)\.',p.name):
         return False
@@ -126,8 +127,11 @@ def blobs(scope, commit):
 def settings(commit):
     path = Path(TASK_FILE)
     if commit:
-        if not git('ls-tree',commit,'--',TASK_FILE):
+        entry = git('ls-tree',commit,'--',TASK_FILE)
+        if not entry:
             return {}
+        if not entry.startswith((b'100644 ',b'100755 ')):
+            raise ValueError('项目配置必须是普通文件')
         raw = git('show',commit+':'+TASK_FILE)
     else:
         if path.is_symlink():
@@ -160,6 +164,7 @@ def task(args, spec, node):
         raise ValueError('项目期望的节点与所选节点不符，请核对本机节点配置')
     project = label(args.project or spec.get('project', Path.cwd().name))
     if args.task:
+        label(args.task)
         item = spec.get('tasks',{}).get(args.task)
         if not isinstance(item,dict) or set(item)-{'dir','kind','command'}:
             raise ValueError('未定义任务或含未知字段')
@@ -296,8 +301,8 @@ def main():
         if args.verb == 'jobs':
             params.extend([str(args.limit),label(args.project) if args.project else ''])
         return sp.call(transport(node,params),stdin=sp.DEVNULL)
-    if args.ref == '':
-        raise ValueError('请指定有效的 Git 提交')
+    if args.ref == '' or args.task == '':
+        raise ValueError('提交或任务名不能为空')
     if not args.list and os.environ.get('XDOCKER_JOB_ID'):
         raise ValueError('当前已在调度任务内，请直接执行项目构建命令')
     if args.wait < 0:
@@ -308,7 +313,7 @@ def main():
     project,kind,scope,command = task(args,settings(commit),name)
     branch = '' if commit else git('branch','--show-current').decode().strip()
     source = label(args.source)
-    meta = dict(project=project,source=source,kind=kind,scope=scope,command=command,
+    meta = dict(project=project,source=source,kind=kind,task=args.task or '',scope=scope,command=command,
                 revision=commit or 'working@'+revision,branch=branch)
     header,payload = snapshot(scope,commit,meta,args.list)
     if args.list:
