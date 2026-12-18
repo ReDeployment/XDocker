@@ -104,9 +104,20 @@ class ProjectHistoryTests(unittest.TestCase):
         self.assertEqual(self.post(url,body).status_code,409)
         updated = read()
         self.assertEqual(updated['links'][raw], 'court')
+        self.assertEqual(self.post('/api/service-hub/projects/court/remove',
+                                   dict(revision=1, confirmation='项目 court')).status_code, 409)
         self.assertEqual(self.post(url,dict(revision=updated['revision'],aliases=[])).status_code,200)
         self.assertNotIn(raw,read()['links'])
         self.assertEqual(len(self.hub.listing()['project_groups']), 3)
+
+    def test_unavailable_registry_preserves_raw_history(self):
+        from unittest.mock import patch
+        from registry_store import RegistryError
+        self.prepare()
+        with patch.object(self.hub.store, 'connection', side_effect=RegistryError('unavailable')):
+            report = self.client.get(self.url+'?history=1&group=project').json
+        self.assertTrue(any('原始标识' in alert for alert in report['alerts']))
+        self.assertEqual(report['history']['paging']['total'], 2)
 
     def test_reject_invalid_sort_window_and_page(self):
         self.prepare()

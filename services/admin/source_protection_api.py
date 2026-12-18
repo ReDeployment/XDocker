@@ -273,7 +273,7 @@ def register_source_protection(app, state, audit):
             config=base/'settings.json'
             settings=checked_settings(read_json(config)) if config.exists() else DEFAULTS
             from project_identity import identities
-            index = identities(app)
+            index = identities(app, resolve_paths=True)
             projects = list(project_rows(report,config_scope))
             for row in projects:
                 owners = index['directories'].get(row['dir'], [])

@@ -6,11 +6,12 @@ from pathlib import Path
 import re
 
 from native_services import host_directory
+from registry_store import RegistryError
 
 KEY = 'workstation:aliases'
 
 
-def directory_index(store, db):
+def directory_index(store, db, *, resolve_paths=False):
     owners = dict(db.execute('SELECT entry,project FROM project_entries')) if store._has_project_entries(db) else {}
     rows = [dict(row) for row in db.execute('SELECT id,name,directory FROM projects ORDER BY id')]
     ids = {r['id']: owners.get(r['id'], r['id']) for r in rows}
@@ -23,7 +24,7 @@ def directory_index(store, db):
             continue
         owner = ids[row['id']]
         directories[directory].add(owner)
-        path = host_directory(directory)
+        path = host_directory(directory) if resolve_paths else None
         if path:
             directories[str(path)].add(owner)
         # Never collapse generic names such as "source", "PowerX" or "app".
@@ -41,12 +42,18 @@ def directory_index(store, db):
                 directories={k: sorted(v) for k, v in directories.items()})
 
 
-def identities(app, *, detail=False):
+def identities(app, *, detail=False, resolve_paths=False):
     hub = app.extensions.get('service_hub')
     if not hub:
         return dict(names={}, links={}, directories={})
-    with hub.store.connection() as db:
-        index = directory_index(hub.store, db)
+    try:
+        with hub.store.connection() as db:
+            index = directory_index(hub.store, db, resolve_paths=resolve_paths)
+    except (RegistryError, OSError, json.JSONDecodeError):
+        if detail:
+            raise
+        # A registry failure must not prevent reading raw workstation records.
+        return dict(names={}, links={}, directories={}, unavailable=True)
     if detail:
         return index
     return {k: index[k] for k in ('names', 'links', 'directories')}
@@ -65,7 +72,7 @@ def save_aliases(store, identifier, body):
             raise ValueError('项目登记或关联已变化，请刷新后再试')
         updated = {k: v for k, v in index['manual'].items() if v != identifier}
         for label in labels:
-            if label in index['links'] and label not in index['manual'] or label in updated:
+            if (label in index['links'] and label not in index['manual']) or label in updated:
                 raise ValueError('该标识已有关联，请先核对项目归属')
             updated[label] = identifier
         db.execute('INSERT OR REPLACE INTO registry_meta(name,value) VALUES(?,?)',

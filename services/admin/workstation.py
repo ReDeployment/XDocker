@@ -324,6 +324,8 @@ def register_workstation(app, state, audit):
             db.create_function('project_name', 1, lambda raw: names.get(links.get(raw, raw), ''), deterministic=True)
             p, sample = policy(db), latest(db)
             alerts = warnings(sample,p,now)
+            if index.get('unavailable'):
+                alerts.append('项目登记暂时不可用，当前按原始标识统计。')
             blocked = {k:block(k,sample,p,now) for k in KINDS}
             sample.pop('boot', None)
             try:

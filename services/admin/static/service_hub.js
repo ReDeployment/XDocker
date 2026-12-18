@@ -16,7 +16,7 @@ const hubText=value=>hubMessages[value]||value;
 const hubButton=(text,data={},blocked=false)=>`<button type="button" ${Object.entries(data).map(([k,v])=>`data-hub-${k}="${esc(v)}"`).join(' ')} ${blocked||serviceHubUI.busy?'disabled':''}>${esc(text)}</button>`;
 let overviewCheck=null;
 const overviewPages={containers:1,sites:1};
-function resetServiceHub(){serviceHubUI.serviceFilter='all';overviewCheck=null;overviewPages.containers=overviewPages.sites=1;serviceHubUI.data=null;serviceHubUI.error='';serviceHubUI.drafts={};serviceHubUI.editor=null;sitesUI.source='all';sitesUI.project='';sitesUI.lastView='';$('hub-dialog')?.close();}
+function resetServiceHub(){serviceHubUI.serviceProject='';serviceHubUI.serviceFilter='all';overviewCheck=null;overviewPages.containers=overviewPages.sites=1;serviceHubUI.data=null;serviceHubUI.error='';serviceHubUI.drafts={};serviceHubUI.editor=null;sitesUI.source='all';sitesUI.project='';sitesUI.lastView='';$('hub-dialog')?.close();}
 async function loadServiceHub(){
  if(!loggedIn||serviceHubUI.loading)return;serviceHubUI.loading=true;
  const catalog=current==='projects';
@@ -301,7 +301,8 @@ function projectServicePanel(data, actions){
  const reviewOptions=data.operations_enabled?reviewGrantOptions(data):new Map();
  const sourceNames={native:'原生主机',user:'用户级 systemd',system:'系统级 systemd',listeners:'监听端口',addresses:'本机地址',unsupported:'主机发现接口'};
  const filter=serviceHubUI.serviceFilter||'all';
- const rows=projectCatalog(data).map(project=>{
+ const focus=serviceHubUI.serviceProject;
+ const rows=projectCatalog(data).filter(p=>!focus||p.id===focus).map(project=>{
    const entries=[],states=new Set();
    function add(state,html){
      states.add(state);
@@ -348,7 +349,7 @@ function projectServicePanel(data, actions){
    const count=key==='all'?rows.length:rows.filter(row=>row.states.has(key)).length;
    return `<option value="${key}" ${key===filter?'selected':''}>${label}（${count}）</option>`;
  }).join('');
- const filterField=`<label class="service-filter">筛选项目 <select data-project-service-filter>${options}</select></label>`;
+ const filterField=(focus?`<div class="service-filter">当前项目 · ${esc(focus)} ${hubButton('查看全部项目',{'all-projects':'yes'})}</div>`:'')+`<label class="service-filter">筛选项目 <select data-project-service-filter>${options}</select></label>`;
  const alert=issues.length?`<p class="hub-alert" role="alert">未能完整检查${esc(issues.map(source=>sourceNames[source]||source).join('、'))}。可刷新重试。</p>`:'';
  const content=visible.length?table(['登记项目','系统服务与接入状态'],visible.map(row=>row.html)):
    `<p class="panel-body">${rows.length?'当前筛选没有项目。':'尚未登记项目。'}</p>`;
@@ -377,7 +378,7 @@ function renderServiceHubPage(){
     const bind=hubButton(`批量绑定（${free}）`,{batch:'yes'},
       !free||!d.batch_binding_available||!d.configuration_writable||!projectCatalog(d).some(p=>p.endpoint_available));
     if(!d.project_services&&!serviceHubUI.loading&&!serviceHubUI.error)loadServiceHub();
-    body=projectServicePanel(d,`<div class="actions hub-bulk-actions">${grant}${bind}</div>`);
+    body=projectServicePanel(d,serviceHubUI.serviceProject?'':`<div class="actions hub-bulk-actions">${grant}${bind}</div>`);
   }
   if(view==='records')body=panel('运行操作记录','结果持久保存；超时或重载不自动重放操作',table(['时间','项目 / 操作','结果','说明'],[...d.operations].reverse().map(o=>`<tr><td>${date(o.at*1000)}</td><td>${esc(o.project)}<small>${esc(o.result?.unit||'')}</small><small>${esc(o.action)}</small></td><td>${badge(o.state==='observed'?'状态已核对':'结果未确认',o.state==='observed'?'good':'warn')}</td><td>${esc(hubText(o.error||'systemd 实际状态符合预期；业务健康仍需单独检查。'))}</td></tr>`)));
   if(!Object.keys(d.endpoints).length&&view!=='records')body='<div class="hub-alert" role="alert">尚无已批准的接入地址。请先按独立服务接入指南准备这台主机的地址和服务清单。</div>'+body;
@@ -418,7 +419,7 @@ function openProjectLinks(id){
      <div class="project-shortcuts"><a href="#workstation/queue" data-station-project="${esc(id)}">任务队列</a>
        <a href="#workstation/history" data-station-project="${esc(id)}">读写历史</a>
        <a href="#build-config/projects" data-build-owner="${esc(id)}">构建策略</a>
-       <a href="#service-hub/services">系统服务（${project.bound_services.length}）</a></div>
+       <a href="#service-hub/services" data-project-services="${esc(id)}">系统服务（${project.bound_services.length}）</a></div>
      ${paths.map(dir=>`<a href="#source-protection/scope" data-protect-dir="${esc(dir)}">查看保护范围 · ${esc(dir)}</a>`).join('')}
      <p>已关联标识 · ${auto.map(esc).join('、')}</p>
      ${uncertain.map(k=>`<div class="hub-alert">多个项目共用目录，归属待核对 · ${esc(k)}
@@ -814,8 +815,14 @@ document.addEventListener('change',event=>{
  }else if(event.target.closest('#hub-form'))hubCapture();
 });
 document.addEventListener('click',async event=>{
- const b=event.target.closest('[data-hub-links],[data-hub-merge-project],[data-hub-review-grant],[data-hub-batch-grant],[data-hub-grant],[data-hub-batch],[data-hub-entry],[data-hub-discard],[data-hub-refresh],[data-hub-edit],[data-hub-close],[data-hub-health],[data-hub-status],[data-hub-logs],[data-hub-action],[data-hub-preview],[data-hub-gateway],[data-hub-remove]');if(!b||b.disabled||!loggedIn)return;event.preventDefault();const d=b.dataset;
+ const shortcut=event.target.closest('[data-project-services]');
+ if(shortcut){
+   serviceHubUI.serviceProject=shortcut.dataset.projectServices;
+   serviceHubUI.serviceFilter='all';
+ }
+ const b=event.target.closest('[data-hub-all-projects],[data-hub-links],[data-hub-merge-project],[data-hub-review-grant],[data-hub-batch-grant],[data-hub-grant],[data-hub-batch],[data-hub-entry],[data-hub-discard],[data-hub-refresh],[data-hub-edit],[data-hub-close],[data-hub-health],[data-hub-status],[data-hub-logs],[data-hub-action],[data-hub-preview],[data-hub-gateway],[data-hub-remove]');if(!b||b.disabled||!loggedIn)return;event.preventDefault();const d=b.dataset;
  try{
+  if(d.hubAllProjects){serviceHubUI.serviceProject='';serviceHubUI.serviceFilter='all';renderServiceHubPage();return;}
   if(d.hubLinks){openProjectLinks(d.hubLinks);return;}
   if(d.hubMergeProject){openProjectMerge(d.hubMergeProject,!!d.hubMergeManual);return;}
   if(d.hubReviewGrant){openReviewGrant(d.hubReviewGrant);return;}

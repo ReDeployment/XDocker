@@ -128,15 +128,18 @@ function stationPolicy(d){
     <div class="station-actions">${d.writable?`<button type="button" data-station-discard ${station.saving?'disabled':''}>重新读取</button>
       <button class="primary" type="submit" ${station.saving?'disabled':''}>${station.saving?'保存中…':'保存策略'}</button>`:'当前为只读模式'}</div></form>`);
 }
-function renderStation(){
+function renderStation(force=false){
   if(!loggedIn||current!=='workstation')return;
   const view=moduleViews.workstation,d=station.data;
   if(view!==station.view&&!station.saving)return loadStation();
+  // The shell refreshes every five seconds. Leave live filters and open menus intact.
+  if(!force&&d&&$('view-workstation-panel')?.getAttribute('aria-labelledby')==='view-workstation-'+view)return;
   const alerts=[station.error,...(d?.alerts||[])].filter(Boolean);
   let body='<p class="empty">正在读取工作站状态…</p>';
   if(d?.enabled===false)body='<p class="empty">当前主机未启用资源调度</p>';
   else if(d&&station.view===view)body=({overview:stationOverview,queue:stationQueue,history:stationHistory,policy:stationPolicy})[view](d);
-  else if(station.error)body='<p class="empty">请检查采集状态后重试。</p>';
+  else if(station.error)body='<div class="empty">请检查采集状态后重试。'+
+    (['history','queue'].includes(view)?'<button data-station-reset>重置筛选</button>':'')+'</div>';
   const selected=document.activeElement?.id;
   $('content').innerHTML=`<div class="station"><div class="intro"><p class="muted">北京时间 · ${stationTime(d?.at)}</p>
     <button data-station-refresh ${station.busy||station.saving?'disabled':''}>${station.busy?'读取中…':'刷新记录'}</button></div>
@@ -187,7 +190,9 @@ async function loadStation(quiet=false){
   finally{
     if(epoch===stationEpoch){
       station.busy=false;
-      renderStation();
+      if(quiet&&!station.error&&(station.pending[view]||document.querySelector('.station details[open],.station :focus'))){
+        station.timer=setTimeout(stationTick,15000);
+      }else renderStation(true);
     }
   }
 }
@@ -239,6 +244,10 @@ document.addEventListener('input',e=>{
         label.firstElementChild.disabled=label.hidden;
         label.firstElementChild.required=!label.hidden;
       }
+    }
+    if(form.id==='station-queue'){
+      const {period,from,to}=form.elements;
+      to.setCustomValidity(period.value==='custom'&&from.value&&to.value<from.value?'结束时间不能早于开始时间':'');
     }
     captureStation(form);
   }
@@ -292,7 +301,7 @@ document.addEventListener('click',e=>{
   }
   if(d.stationPage){
     applyStation(view,{page:Number(d.stationPage)});
-    document.querySelector('.station .vertical-tab-panel')?.scrollIntoView({block:'start'});
+    $('view-workstation-'+view)?.scrollIntoView({block:'start'});
   }
   if(d.historyFocus||d.historyLayer||'historyBack' in d){
     delete station.pending.history;
@@ -321,7 +330,7 @@ document.addEventListener('submit',async e=>{
   const epoch=stationEpoch;
   const policy=Object.fromEntries(Array.from(new FormData(e.target),([k,v])=>[k,Number(v)]));
   const previous=station.previous||station.data.policy;
-  station.saving=true;station.error='';station.message='';renderStation();
+  station.saving=true;station.error='';station.message='';renderStation(true);
   try{
     await api('resources/workstation/policy',{policy,previous});
     if(epoch!==stationEpoch)return;
@@ -329,6 +338,6 @@ document.addEventListener('submit',async e=>{
     station.data.policy=policy;
   }catch(error){if(epoch===stationEpoch)station.error=error.message;}
   finally{
-    if(epoch===stationEpoch){station.saving=false;if(station.error)renderStation();else loadStation();}
+    if(epoch===stationEpoch){station.saving=false;if(station.error)renderStation(true);else loadStation();}
   }
 });
