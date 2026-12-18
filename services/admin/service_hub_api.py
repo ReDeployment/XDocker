@@ -3,6 +3,7 @@ from flask import jsonify, request
 
 from native_services import ServiceHub, ServiceError, probe_endpoint
 from gateway_runtime import GatewayRuntime
+from project_identity import identities, save_aliases
 from registry_store import RegistryError
 from service_binding_matches import binding_preview, grant_project_reads, project_services, read_host
 
@@ -21,6 +22,8 @@ def register_service_hub(app,state,audit,redactor,domains):
             value=hub.listing();value['native']=bool(app.config.get('NATIVE_MODE'))
             value['operations_enabled']=bool(app.config.get('NATIVE_MODE') and app.config.get('NATIVE_OPERATIONS_ENABLED'))
             value['batch_read_grants_available'] = True
+            if request.args.get('links') == '1':
+                value['identity'] = identities(app, detail=True)
             if request.args.get('project_services') == '1':
                 runner = app.config.get('SERVICE_HUB_MATCH_RUNNER', read_host) if value['native'] else None
                 value['project_services'] = project_services(value, runner)
@@ -29,6 +32,19 @@ def register_service_hub(app,state,audit,redactor,domains):
             except (OSError,ValueError) as exc:value['gateway']={'error':str(exc) if isinstance(exc,(ServiceError,RegistryError)) else 'XD_GATEWAY_PREVIEW_UNAVAILABLE'}
             return jsonify(value)
         except (OSError,ValueError,KeyError,TypeError) as exc:return failure(exc)
+
+    @app.post('/api/service-hub/projects/<identifier>/aliases')
+    def hub_aliases(identifier):
+        if not (app.config.get('NATIVE_MODE') and app.config.get('NATIVE_OPERATIONS_ENABLED')):
+            return jsonify(error='当前只能查看项目关联'), 403
+        try:
+            labels = save_aliases(hub.store, identifier, request.get_json())
+        except RegistryError as exc:
+            return failure(exc)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 409
+        audit('service-project-aliases', identifier, ', '.join(labels) or '移除手动关联')
+        return jsonify(aliases=labels)
 
     @app.post('/api/service-hub/projects')
     def hub_save():

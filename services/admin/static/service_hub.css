@@ -110,3 +110,12 @@
  .overview-pager{padding:12px;gap:6px}
  .overview-pager button{min-height:40px;padding:8px 10px}
 }
+
+.project-center .hub-project-list td{overflow-wrap:anywhere}
+.project-center .actions,.project-shortcuts{display:flex;gap:8px;flex-wrap:wrap}
+.project-shortcuts a{padding:8px 12px;border:1px solid #d6e2ff;border-radius:8px;background:#f2f6ff}
+#hub-alias-form .hub-form-body{display:grid;gap:14px;overflow-wrap:anywhere}
+#hub-alias-form textarea{display:block;margin-top:8px;font:inherit;resize:vertical;width:100%;border:1px solid #cbd7e6;border-radius:8px;padding:12px}
+#hub-alias-form p{margin:0;line-height:1.65}
+#hub-alias-form .hub-alert{margin:0}
+#hub-alias-form .hub-alert button{margin:6px 0 0 4px}

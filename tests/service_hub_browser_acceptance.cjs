@@ -8,8 +8,16 @@ function rpc(method,params={},sid=session){return new Promise((resolve,reject)=>
 async function evaluate(expression){const r=await rpc('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.text+': '+r.exceptionDetails.exception?.description);return r.result.value;}
 async function until(expression){for(let i=0;i<150;i++){if(await evaluate(expression))return;await sleep(100);}throw Error('UI timeout: '+expression);}
 async function click(selector){assert(await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.disabled)return false;e.click();return true})()`),'Missing active control: '+selector);}
-async function pane(name){await click(`[data-view="service-hub"][data-view-tab="${name}"]`);await until(`document.querySelector('#view-service-hub-panel')?.getAttribute('aria-labelledby')==='view-service-hub-${name}'`);}
-async function hubPage(name){await evaluate(`location.hash='service-hub/${name}'`);await until(`current==='service-hub'&&document.querySelector('#view-service-hub-panel')?.getAttribute('aria-labelledby')==='view-service-hub-${name}'`);}
+async function pane(name){
+ if(name==='projects'||!await evaluate("current==='service-hub'"))return hubPage(name);
+ await click(`[data-view="service-hub"][data-view-tab="${name}"]`);await until(`document.querySelector('#view-service-hub-panel')?.getAttribute('aria-labelledby')==='view-service-hub-${name}'`);}
+async function hubPage(name){
+ if(name==='projects'){
+   await click('[data-tab="projects"]');
+   await until("current==='projects'&&document.querySelector('#project-catalog')&&serviceHubUI.data?.identity&&!serviceHubUI.loading");
+   return;
+ }
+ await evaluate(`location.hash='service-hub/${name}'`);await until(`current==='service-hub'&&document.querySelector('#view-service-hub-panel')?.getAttribute('aria-labelledby')==='view-service-hub-${name}'`);}
 async function sitesPage(name='overview'){await evaluate(`location.hash='sites/${name}'`);await until(`current==='sites'&&document.querySelector('#view-sites-panel')?.getAttribute('aria-labelledby')==='view-sites-${name}'`);}
 async function form(values,operation=false){await evaluate(`(()=>{const f=document.querySelector(${operation?JSON.stringify('#hub-operation-form'):JSON.stringify('#hub-form')});for(const [k,v] of Object.entries(${JSON.stringify(values)})){const e=f.elements.namedItem(k);if(e.type==='checkbox')e.checked=v;else e.value=v;}f.requestSubmit(f.querySelector('button[type=submit]'));})()`);}
 async function shot(name){if(process.env.HUB_UI_ARTIFACTS){fs.mkdirSync(process.env.HUB_UI_ARTIFACTS,{recursive:true});const r=await rpc('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(process.env.HUB_UI_ARTIFACTS,name+'.png'),Buffer.from(r.data,'base64'));}}
@@ -154,17 +162,17 @@ async function main(){
  await rpc('Emulation.setDeviceMetricsOverride',{width:1440,height:1000,deviceScaleFactor:1,mobile:false});await rpc('Page.navigate',{url:info.url});
  await until(`document.querySelector('#login-form')&&typeof renderServiceHubPage==='function'`);
  await evaluate(`document.querySelector('#token').value=${JSON.stringify(info.fixture_token)};document.querySelector('#login-form').requestSubmit(document.querySelector('#login-form button[type=submit]'))`);
- await until(`serviceHubUI.data&&location.hash==='#service-hub/projects'&&document.querySelector('#view-service-hub-projects[aria-selected=true]')`);
+ await until(`serviceHubUI.data&&location.hash==='#projects'&&document.querySelector('#project-catalog')`);
  for(const [tls,port,url] of [[null,80,'http://example.home.test'],['fixture',443,'https://example.home.test'],[null,8088,'http://example.home.test:8088'],['fixture',8443,'https://example.home.test:8443']]){
   assert(await evaluate(`hubEntry({domain:'example.home.test',tls:${JSON.stringify(tls)},enabled:true},{gateway:{http_port:${port},https_port:${port}}},true).includes('href="'+${JSON.stringify(url)}+'"')`),'Incorrect public entry port');
  }
- assert(await evaluate(`(()=>{const b=document.querySelectorAll('.hub-workspace [role=tab]');return b[1].getBoundingClientRect().top>b[0].getBoundingClientRect().bottom})()`));await shot('desktop-projects-empty');
+ assert(await evaluate(`!!document.querySelector('.sidebar [data-tab=projects].active')`));await shot('desktop-projects-empty');
  await pane('services');assert(await evaluate("document.querySelector('#view-service-hub-panel').textContent.includes('尚未登记项目。')"));
  await pane('projects');await click('[data-hub-edit="new"]');await evaluate(`document.querySelector('[name=id]').value='browser-project';document.querySelector('[name=name]').value='浏览器项目'`);await click('[data-hub-close]');
  await sitesPage();await hubPage('projects');await click('[data-hub-edit="new"]');assert.equal(await evaluate(`document.querySelector('[name=id]').value`),'browser-project');
  await form({id:'browser-project',name:'浏览器项目',endpoint:'example',domain:'browser.home.test',service:'example',monitor:'example-resources',enabled:true});
  await until(`!document.querySelector('#hub-dialog').open&&serviceHubUI.data.projects.length===1`);
- assert(await evaluate("document.querySelector('#view-service-hub-panel tbody tr').textContent.includes('尚未检查')"));
+ assert(await evaluate("document.querySelector('#project-catalog tbody tr').textContent.includes('尚未检查')"));
  await click('[data-hub-health="browser-project"]');await until(`serviceHubUI.data.projects[0].health?.state==='healthy'`);
  await click('[data-hub-edit="browser-project"]');await evaluate(`document.querySelector('[name=name]').value='保留中的草稿'`);await click('[data-hub-close]');await evaluate('loadServiceHub()');
  await sitesPage();
@@ -181,6 +189,7 @@ async function main(){
  await rpc('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
  for(const name of ['projects','services','records']){
   await pane(name);assert(await evaluate(`document.documentElement.scrollWidth<=innerWidth+2`),'Narrow overflow '+name);
+  if(name==='projects'){assert(await evaluate('!!document.querySelector("#project-catalog")'));continue;}
   assert.equal(await evaluate(`document.querySelectorAll('.hub-workspace [role=tabpanel]').length`),1);
   assert(await evaluate(`(()=>{const n=document.querySelector('.hub-workspace [role=tablist]').getBoundingClientRect(),a=document.querySelector('.hub-workspace [aria-selected=true]').getBoundingClientRect();return a.left>=n.left-1&&a.right<=n.right+1})()`),'Active task outside narrow nav '+name);
  }
@@ -211,17 +220,18 @@ async function main(){
  }
  for(const width of [1440,390]){
   await rpc('Emulation.setDeviceMetricsOverride',{width,height:width===390?844:1000,deviceScaleFactor:1,mobile:width===390});
-  // Old bookmarks, direct entry and a second click in the sidebar all land on the list.
+  // Old project bookmarks and independent service navigation have separate destinations.
   await evaluate("location.hash='service-hub/overview'");
-  await until("location.hash==='#service-hub/projects'&&document.querySelector('#view-service-hub-projects[aria-selected=true]')");
+  await until("location.hash==='#projects'&&document.querySelector('#project-catalog')");
   await pane('records');
   await evaluate("window.scrollTo(0,0)");
   await click('[data-tab="service-hub"]');
-  await until("location.hash==='#service-hub/projects'&&document.querySelector('#view-service-hub-projects[aria-selected=true]')");
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.hub-workspace [role=tab]')].map(b=>b.textContent)"),['项目登记','系统服务','操作记录']);
+  await until("document.querySelector('#view-service-hub-services[aria-selected=true]')");
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.hub-workspace [role=tab]')].map(b=>b.textContent)"),['系统服务','操作记录']);
+  await hubPage('projects');
   assert(await evaluate("!document.querySelector('.hub-workspace .kpi,.hub-workspace .hub-status,.hub-workspace .intro')"));
   assert(await evaluate(`(()=>{
-    const panel=document.querySelector('#view-service-hub-panel'),first=panel.querySelector('tbody tr');
+    const panel=document.querySelector('#project-catalog'),first=panel.querySelector('tbody tr');
     const button=first.querySelector('[data-hub-health="padelu"]');
     if(!button)return false;
     return [panel.querySelector('[data-hub-edit="new"]'),first.querySelector('strong'),button].every(e=>{
@@ -229,7 +239,7 @@ async function main(){
     });
   })()`),'Project, registration and connection check must be visible at '+width);
   await shot(width===390?'mobile-project-list':'desktop-project-list');
-  assert.equal(await evaluate("document.querySelectorAll('#view-service-hub-panel tbody tr').length"),2);
+  assert.equal(await evaluate("document.querySelectorAll('#project-catalog tbody tr').length"),2);
   assert(await evaluate(`(()=>{
     const project=serviceHubUI.data.projects.find(p=>p.id==='padelu');
     const row=document.querySelector('[data-hub-health="padelu"]').closest('tr').textContent;

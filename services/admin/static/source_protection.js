@@ -199,7 +199,7 @@ function scopeFiltered(data){
   return data.projects.filter(p=>sourceFilter(p,sourceUI.filter)&&
     (!sourceUI.category||scopeType(p)===sourceUI.category)&&
     (!sourceUI.repository||p.common===sourceUI.repository)&&
-    [p.dir,scopeRepo(p),p.branch].some(s=>s?.toLowerCase().includes(q)));
+    [p.dir,scopeRepo(p),p.branch,...(p.registered_projects||[]).flatMap(item=>[item.id,item.name])].some(s=>s?.toLowerCase().includes(q)));
 }
 function scopeToolbar(data,rows){
   const selected=sourceUI.selected;
@@ -242,7 +242,7 @@ function sourceScope(data){
     '<div class="scope-list">'+table(['工作目录','保护策略与内容','双盘备份与验证','操作'],rows.slice(start,start+12).map(p=>{
       const pairs=sourceDisks.map(d=>sourcePair(p,d)),off=scopeOff(p),t=p.totals;
       const action=`data-dir="${esc(p.dir)}" ${data.catalog?'':'disabled'}`;
-      return `<tr><td><label class="scope-pick"><input type="checkbox" data-scope-pick="${esc(p.dir)}" aria-label="选择 ${esc(p.dir)}" ${sourceUI.selected.has(p.dir)?'checked':''} ${data.catalog?'':'disabled'}><strong>${esc(scopeTitle(p))}</strong></label><small>${esc(p.dir)}</small><small>${p.common?esc(scopeRepo(p))+' · ':''}${scopeCategories[scopeType(p)]||'待分类'} · ${esc(p.branch)} ${esc(p.head.slice(0,10))}</small>
+      return `<tr><td><label class="scope-pick"><input type="checkbox" data-scope-pick="${esc(p.dir)}" aria-label="选择 ${esc(p.dir)}" ${sourceUI.selected.has(p.dir)?'checked':''} ${data.catalog?'':'disabled'}><strong>${esc(scopeTitle(p))}</strong></label>${(p.registered_projects||[]).map(item=>`<small><a href="#projects">${esc(item.name)} · ${esc(item.id)}</a></small>`).join('')}<small>${esc(p.dir)}</small><small>${p.common?esc(scopeRepo(p))+' · ':''}${scopeCategories[scopeType(p)]||'待分类'} · ${esc(p.branch)} ${esc(p.head.slice(0,10))}</small>
         ${p.changed==null?'':`<small>${p.remote?'已配置远端':'未配置远端'} · 修改 ${p.changed} · ${p.remote?'待推送':'本地提交'} ${p.ahead??'—'}</small>`}</td>
         <td>${badge(scopeModeName(p),off?'warn':'good')}${t?`<small>${t.count} 项 · ${scopeSize(t.size)}${t.skipped?' · 已排除 '+t.skipped+' 项':''}</small>`:''}
         ${scopeReview(p)?'<small class="scope-warn">请核对本地改动或远端状态</small>':''}${p.selected?'<small>限管理员指定文件</small>':''}${t?.types.log?`<small class="scope-warn">含 ${t.types.log[0]} 个日志文件</small>`:''}${p.incomplete?'<small class="scope-warn">部分文件不可用</small>':''}</td>
