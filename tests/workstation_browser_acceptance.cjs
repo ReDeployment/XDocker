@@ -6,14 +6,14 @@ const start=()=>chromium.launch({executablePath:process.env.CHROME_BIN,headless:
 const errors=[];
 async function controls(page, width) {
   page.setDefaultTimeout(6500);
-  page.on("pageerror",e=>{errors.push(e.message);console.warn("ERROR",e.message)});
+  page.on("pageerror",e=>{errors.push(e.message);console.warn("ERROR",e.stack || e.message)});
   await page.setViewportSize({width,height:900});
   const $=s=>page.locator(s);
   const wait=s=>page.waitForSelector(s).catch(async e=>{console.log("failure",s,await page.title(),await page.locator('#page-title').innerText(),await page.locator('#notice,.station-alert').allTextContents());throw e});
   const click=s=>$(s).first().click();
   const tab=async key=>{await click('#view-workstation-'+key);await wait(key==='history'?'#station-filter':key==='queue'?'#station-queue':'#station-policy')};
   async function layout(label){
-    const metrics=await page.evaluate(()=>[innerWidth,document.documentElement.scrollWidth,...[...document.querySelectorAll('.ws-filters,.ws-pager,.hub-dialog[open],.project-center,.station .table-scroll')].map(el=>el.className+' '+el.clientWidth+'/'+el.scrollWidth)]);
+    const metrics=await page.evaluate(()=>[innerWidth,document.documentElement.scrollWidth,...[...document.querySelectorAll('.ws-filters,.ws-pager,.hub-dialog[open],#pg-dialog[open],.project-center,.station .table-scroll')].map(el=>el.className+' '+el.clientWidth+'/'+el.scrollWidth)]);
     console.log(label, ...metrics);assert.equal(metrics[0],metrics[1])
   }
   return {$,wait,click,tab,layout};
@@ -29,15 +29,15 @@ f.setUp()
 try:
     f.prepare()
     for line in sys.stdin:
-        path = json.loads(line)
-        response = f.client.get(path)
+        path, body = json.loads(line)
+        response = f.post(path,body) if body else f.client.get(path)
         print(json.dumps([response.status_code,response.json]))
 finally:
     f.doCleanups()
 `], {stdio:['pipe','pipe','inherit']});
 const pending=[];
 readline.createInterface({input:backend.stdout}).on('line',line=>pending.shift()(JSON.parse(line)));
-const get=path=>new Promise(resolve=>{pending.push(resolve);backend.stdin.write(JSON.stringify(path)+'\n')});
+const get=(path,body)=>new Promise(resolve=>{pending.push(resolve);backend.stdin.write(JSON.stringify([path,body])+'\n')});
 const staticPath='services/admin/static/';
 const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},jobs:[],events:[],instances:[],services:[],sites:[],certificates:[],notifications:[],projects:[]};
 (async()=>{
@@ -50,10 +50,21 @@ for(const w of [1440,390,320]){
  const req=route.request(),u=new URL(req.url()),path=u.pathname;
  if(path==='/')return route.fulfill({path:staticPath+'index.html'});
  if(path.startsWith('/assets/'))return route.fulfill({path:staticPath+path.slice(8)});
- if(path.startsWith('/api/resources/workstation')||path==='/api/service-hub'){
-   const [status,json]=await get(path+u.search);
+ if(path.startsWith('/api/resources/workstation')||path==='/api/service-hub'||path==='/api/service-hub/groups'){
+   const [status,json]=await get(path+u.search,req.method()==='POST'?req.postDataJSON():null);
    if(status!==200)console.log(status,path);
    return route.fulfill({status,json});
+ }
+ if(path==='/api/resources/build-config'||path==='/api/source-protection'){
+   const [,hub]=await get('/api/service-hub?links=1');
+   const identity=hub.identity,org=identity.org;
+   if(path==='/api/resources/build-config'){
+     const kinds=['build','pack','test','backup'];
+     return route.fulfill({json:{identity,org,enabled:true,writable:true,kinds,at:Date.now()/1000,projects:[],
+       config:{node:{enabled:true,kinds,wait:null},projects:{},direct:[]}}});
+   }
+   const projects=hub.projects.map(row=>({dir:row.directory,category:'development',head:'b'.repeat(40),branch:'main',registered_projects:[row]}));
+   return route.fulfill({json:{org,projects,connected:true,enabled:true,drills:[],latest:{},missing:[],errors:{},history:[]}});
  }
  return route.fulfill({json:fallback})
  });
@@ -98,6 +109,48 @@ for(const w of [1440,390,320]){
  assert.equal(await $('[data-service-project]').count(),1);
  await click('[data-hub-all-projects]');
  assert.equal(await $('[data-service-project]').count(),3);
+ await p.evaluate(()=>location.hash='projects/suggestions');
+ await wait('[data-pg=suggest]');await layout('suggestions');
+ await click('[data-pg=suggest]');await wait('#pg-dialog');await click('[data-dismiss]');
+ await click('#view-projects-groups');await wait('[data-pg=save]');await layout('groups');
+ const modalSave=async()=>{
+   await click('#pg-dialog [type=submit]');
+   await p.waitForSelector('#pg-dialog',{state:'detached'});
+ };
+ await click('[data-pg=save]');await wait('#pg-dialog');await layout('edit');
+ await $('#pg-dialog input[name=title]').fill('Sample '+w);
+ await $('#pg-dialog [value=craft]').check();
+ await modalSave();
+ await wait('[data-station-team][href$=queue]');
+ await click('[data-station-team][href$=queue]');await wait('#station-queue');
+ assert.match(await pager(),/共 77 项/);
+ await $('[name=team]').selectOption('_none');await click('#station-queue .primary');await wait('#station-queue');
+ assert.match(await pager(),/共 75 项/);
+ await tab('history');await $('[name=group]').selectOption('team');
+ await click('#station-filter .primary');await wait('[data-team-focus]');
+ await click('[data-team-focus]');await wait('[data-history-focus]');await click('[data-history-focus]');
+ await wait('[data-history-back]');await click('[data-history-back]');await wait('[data-team-back]');
+ await click('[data-team-back]');await wait('[data-team-focus]');
+ await p.evaluate(()=>location.hash='projects/groups');
+ await wait('[data-team-link][href$=services]');
+ await click('[data-team-link][href$=services]');await wait('#service-team');
+ assert.equal(await $('[data-service-project]').count(),1);
+ await p.evaluate(()=>location.hash='projects/groups');
+ await wait('[data-team-link][href$="config/projects"]');
+ await click('[data-team-link][href$="config/projects"]');await wait('[data-pg=policy]');
+ await click('[data-pg=policy]');await wait('#pg-dialog');await layout('group policy');
+ await $('#pg-dialog [name=mode]').selectOption('limit');
+ await $('#pg-dialog [name=wait]').fill('42');await modalSave();
+ await wait('.bc-row');assert.match(await $('.bc-row').first().innerText(),/42 秒/);
+ await p.evaluate(()=>location.hash='projects/groups');
+ await click('[data-team-link][href$=scope]');await wait('#scope-team');
+ assert.equal(await $('[data-scope-pick]').count(),1);await layout('group coverage');
+ await p.evaluate(()=>location.hash='projects/groups');
+ await wait('[data-pg=save]:not([data-pg-id=""])');
+ await click('[data-pg=save]:not([data-pg-id=""])');
+ await $('#pg-dialog [value=craft]').uncheck();await modalSave();
+ await wait('[data-pg=delete]');await click('[data-pg=delete]');await modalSave();
+ await p.waitForSelector('[data-pg=delete]',{state:'detached'});
  console.log(w,'ok');await p.close()
 }
 assert.deepEqual(errors,[]);

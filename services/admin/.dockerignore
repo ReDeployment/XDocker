@@ -60,6 +60,9 @@ static/**
 !static/build_config.js
 !workstation.py
 !project_identity.py
+!project_groups.py
+!static/project_groups.js
+!static/project_groups.css
 !static/workstation.js
 !static/workstation.css
 !source_scope.py

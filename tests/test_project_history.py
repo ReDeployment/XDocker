@@ -124,3 +124,100 @@ class ProjectHistoryTests(unittest.TestCase):
         for query in ('size=21','page=0','status=fake','kind=bad','period=custom&from=89&to=88',
                       'period=bad','history=1&sort=untrusted','history=1&direction=wrong','history=1&group=other'):
             self.assertEqual(self.client.get(self.url+'?'+query).status_code,400,query)
+
+    groups = '/api/service-hub/groups'
+
+    def organization(self):
+        return self.client.get('/api/service-hub?links=1').json['identity']['org']
+
+    def group_change(self, action, **fields):
+        payload = dict(action=action, revision=self.organization()['revision'], **fields)
+        response = self.post(self.groups, payload)
+        self.assertEqual(response.status_code, 200, response.json)
+        return response.json['id']
+
+    def test_membership_is_exclusive_reclassifies_history_and_does_not_touch_entries(self):
+        self.prepare()
+        before = self.hub.listing()['projects']
+        initial = self.organization()
+        key = self.group_change('save', id='', name='Business', projects=['craft','court'])
+        self.assertEqual(self.client.get(self.url+'?team='+key).json['queue']['total'], 152)
+        self.assertEqual(self.client.get(self.url+'?team='+key+'&project=court').json['queue']['total'],75)
+        self.assertEqual(self.client.get(self.url+'?team=unknown').status_code,400)
+        path = self.url+'?history=1&group=team'
+        stats = self.client.get(path).json['history']
+        self.assertEqual(stats['projects'][0]['project'], key)
+        self.assertEqual(stats['projects'][0]['wr'], sum(range(120)))
+        self.assertEqual(stats['device']['wr'],800)
+        other = self.group_change('save', id='', name='Second', projects=['court'])
+        self.assertEqual(self.organization()['members'], {'court':other,'craft':key})
+        self.assertEqual(self.client.get(self.url+'?team='+key).json['queue']['total'],77)
+        counts = self.client.get(path+'&layer=job').json['history']['projects']
+        self.assertEqual({p['project']:p['jobs'] for p in counts},{key:76,other:75})
+        self.assertEqual(sum(row['wr'] for row in counts), sum(range(151)))
+        self.group_change('assign', id='', projects=['court'])
+        self.assertEqual(self.client.get(self.url+'?team=_none').json['queue']['total'],75)
+        self.group_change('delete', id=other)
+        self.group_change('tags', project='craft',tags=['Go','Go','Frontend'])
+        self.assertEqual(self.organization()['tags']['craft'],['Frontend','Go'])
+        self.assertEqual(self.hub.listing()['projects'],before)
+        self.assertEqual(self.post(self.groups,dict(action='restore',revision=initial['revision'])).status_code,409)
+
+    def test_group_writes_require_permission_and_valid_projects(self):
+        self.prepare()
+        rev = self.organization()['revision']
+        body=dict(action='save',revision=rev,id='',name='Example',projects=['craft'])
+        self.assertEqual(self.post(self.groups,body,csrf=False).status_code,403)
+        self.app.config['NATIVE_OPERATIONS_ENABLED']=False
+        self.assertEqual(self.post(self.groups,body).status_code,403)
+        self.app.config['NATIVE_OPERATIONS_ENABLED']=True
+        for patch in [dict(projects=['craft','unknown']),dict(projects=['craft','craft']),
+                      dict(name=' '),dict(rule={}),dict(id='bad')]:
+            self.assertEqual(self.post(self.groups,dict(body,**patch)).status_code,409)
+        self.assertEqual(self.organization()['members'],{})
+        key=self.group_change('save',id='',name='A',projects=['court'])
+        for fields in [dict(action='delete',id=key),dict(action='save',id='',name='a',projects=[]),
+                       dict(action='policy',id=key,rule=dict(enabled=True,kinds=[],wait=-1))]:
+            self.assertEqual(self.post(self.groups,dict(fields,revision=self.organization()['revision'])).status_code,409)
+
+    def test_suggestions_never_assign_or_disclose_remotes(self):
+        self.prepare()
+        for name,url in [('court','git@host.test:owner/plugin.git'),('craft','https://user:secret@host.test/owner/plugin.git')]:
+            git = self.hub.root.parent / ('com.powerx.plugin.'+name) / '.git'
+            git.mkdir()
+            (git/'config').write_text('[remote "origin"]\nurl = '+url+'\n')
+        url='/api/service-hub?links=1&suggestions=1'
+        result=self.client.get(url).json['suggestions']
+        self.assertNotIn('secret',str(result))
+        self.assertTrue(any('directory' in row['reasons'] for row in result))
+        match=next(row for row in result if 'repository' in row['reasons'])
+        self.group_change('ignore', key=match['key'])
+        self.assertNotIn(match,self.client.get(url).json['suggestions'])
+        self.group_change('restore')
+        self.assertIn(match,self.client.get(url).json['suggestions'])
+        self.group_change('signals',signals=[])
+        self.assertEqual(self.client.get(url).json['suggestions'],[])
+        self.assertEqual(self.organization()['members'],{})
+
+    def test_group_rule_intersects_limits_without_enrolling_direct_jobs(self):
+        import build_config as bc
+        self.prepare()
+        group = self.group_change('save',id='',name='Example',projects=['craft'])
+        self.group_change('policy',id=group,rule=dict(enabled=True,kinds=['test'],wait=35))
+        self.assertEqual(bc.authorize(self.root,'com.powerx.plugin.craft','test',90),35)
+        self.assertEqual(bc.authorize(self.root,'craft','test',20),20)
+        self.assertEqual(bc.authorize(self.root,'court','build',90),90)
+        with self.assertRaises(ValueError):
+            bc.authorize(self.root,'craft','build',90)
+        self.assertEqual(bc.authorize(self.root,'craft','build',90,direct=True),90)
+        with ws.database(self.root,write=True) as db:
+            settings = dict(revision='1',node=dict(bc.DEFAULT_RULE,wait=45),
+                            projects={'craft':dict(bc.DEFAULT_RULE,wait=25)})
+            db.executemany('INSERT INTO settings VALUES(?,?)',
+                           [(bc.BUILD_SETTINGS,json.dumps(settings)),(bc.DIRECT_PROJECTS,'["craft"]')])
+        self.assertEqual(bc.authorize(self.root,'craft','test',90,direct=True),25)
+        self.group_change('policy',id=group,rule=dict(bc.DEFAULT_RULE,enabled=False))
+        with self.assertRaises(ValueError):
+            bc.authorize(self.root,'craft','test',90,direct=True)
+        self.group_change('policy',id=group,rule=None)
+        self.assertEqual(bc.authorize(self.root,'craft','test',90),25)

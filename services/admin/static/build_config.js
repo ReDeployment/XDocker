@@ -10,6 +10,7 @@ const buildAction=(key,label,name='',disabled=false,primary=false)=>
 document.addEventListener('click',event=>{
   const link=event.target.closest('[data-build-owner],[data-clear-build-owner]');
   if(!link)return;
+  buildUI.team='';
   buildUI.owner=link.dataset.buildOwner||'';
   if(!buildUI.owner)renderBuildConfig(true);
   else buildUI.data=null;
@@ -52,7 +53,10 @@ function buildNodes(d){
 function buildProjects(d){
   const saved=d.config.projects;
   const history=new Map(d.projects.map(p=>[p.project,p]));
-  const names=[...new Set([...Object.keys(saved).sort(),...history.keys(),...(buildUI.owner?[buildUI.owner]:[])])].filter(name=>!buildUI.owner||d.identity?.links[name]===buildUI.owner||name===buildUI.owner);
+  const members=Object.keys(d.org?.members||{}).filter(p=>d.org.members[p]===buildUI.team);
+  const names=[...new Set([...Object.keys(saved).sort(),...history.keys(),...members,...(buildUI.owner?[buildUI.owner]:[])])]
+    .filter(name=>matchesTeam(d.org,d.identity?.links[name]||name,buildUI.team)&&
+      (!buildUI.owner||d.identity?.links[name]===buildUI.owner||name===buildUI.owner));
   const rows=names.map(name=>{
     const activity=history.get(name);
     const owner=d.identity?.links[name];
@@ -60,11 +64,12 @@ function buildProjects(d){
     const sources=activity?.sources||[];
     const rule=Object.hasOwn(saved,name)?saved[name]:null;
     const node=d.config.node;
-    const kinds=node.kinds.filter(k=>!rule||rule.kinds.includes(k));
-    const wait=[node.wait,rule?.wait].filter(Number.isInteger);
-    const stopped=!node.enabled?'节点暂停':rule&&!rule.enabled?'项目暂停':!kinds.length?'无可用类型':'';
-    return `<li class="bc-row"><div><strong>${esc(name)}</strong> ${badge(rule?'项目策略':'跟随节点',rule?'blue':'')}
-      ${owner?`<small>登记项目 · ${esc(d.identity.names[owner])} · <a data-station-project="${esc(owner)}" href="#workstation/queue">任务队列</a></small>`:''}
+    const team=d.org?.groups[d.org.members[owner]], groupRule=team?.rule;
+    const kinds=node.kinds.filter(k=>(!rule||rule.kinds.includes(k))&&(!groupRule||groupRule.kinds.includes(k)));
+    const wait=[node.wait,rule?.wait,groupRule?.wait].filter(Number.isInteger);
+    const stopped=!node.enabled?'节点暂停':groupRule&&!groupRule.enabled?'项目组暂停':rule&&!rule.enabled?'项目暂停':!kinds.length?'无可用类型':'';
+    return `<li class="bc-row"><div><strong>${esc(name)}</strong> ${badge(rule?'项目策略':groupRule?'跟随项目组':'跟随节点',rule?'blue':'')}
+      ${owner?`<small>${team?esc(team.name)+' · ':''}登记项目 · ${esc(d.identity.names[owner])} · <a data-station-project="${esc(owner)}" href="#workstation/queue">任务队列</a></small>`:''}
       <small>${activity?`工作站记录 ${activity.jobs} 次 · ${stationTime(activity.last)}`:'暂无工作站记录'}</small>
       ${sources.length?`<small>来源 · ${esc(sources.join('、'))}</small>`:''}</div>
       <div>${stopped?badge(stopped,'warn'):esc(buildTypes(kinds))}
@@ -74,7 +79,7 @@ function buildProjects(d){
       ${buildAction('project','调整策略',name,!d.writable||!buildLabel.test(name))}</div></li>`;
   }).join('');
   return panel('项目构建策略',`已配置 ${Object.keys(saved).length} 个项目，其中 ${d.config.direct.length} 个同时管理本机调度。`,
-    `${buildUI.owner?`<div class="bc-foot">${esc(d.identity?.names[buildUI.owner]||buildUI.owner)} <button data-clear-build-owner>查看全部项目</button></div>`:''}<ul class="bc-projects">${rows||'<li class="empty">暂无项目，可以先生成项目任务文件。</li>'}</ul>
+    buildGroupPanel(d)+`${buildUI.owner?`<div class="bc-foot">${esc(d.identity?.names[buildUI.owner]||buildUI.owner)} <button data-clear-build-owner>查看全部项目</button></div>`:''}<ul class="bc-projects">${rows||'<li class="empty">暂无项目，可以先生成项目任务文件。</li>'}</ul>
     <p class="bc-foot"><a href="#projects">项目管理</a> · 来源取自工作站历史记录。策略按原始任务标识匹配，区分大小写。未经过调度器的命令不受控制。</p>`,
     `<div class="bc-buttons">${buildAction('task','生成任务文件')}${buildAction('project','新增项目策略','',!d.writable,true)}</div>`);
 }
@@ -149,7 +154,7 @@ function editBuildRule(button,d){
       <p>本机调度指同名项目通过 workstation-run.py 提交的任务，包括插件工具和 SSH 入口。定时源码备份独立运行。</p>
       <p>节点允许 ${esc(buildTypes(d.config.node.kinds))}，${buildWait(d.config.node.wait)}。项目只能进一步收紧限制。</p>`}
     <label>新任务<select name="enabled"><option value="yes">接收</option><option value="no" ${rule.enabled?'':'selected'}>暂停接收</option>
-    ${existing?'<option value="reset">移除项目策略，跟随节点</option>':''}</select></label>
+    ${existing?'<option value="reset">移除项目策略，沿用上级限制</option>':''}</select></label>
     <fieldset><legend>允许的任务类型</legend>
       ${d.kinds.map(k=>`<label><input type="checkbox" name="kind" value="${k}" ${rule.kinds.includes(k)?'checked':''}>${stationKinds[k]}</label>`).join('')}
     </fieldset>
@@ -164,7 +169,7 @@ function editBuildRule(button,d){
     field.wait.disabled=reset;
     form.querySelector('fieldset').disabled=reset;
     const scope=node?'快照和已纳入管理的本机任务':field.coverage.value==='direct'?'同名项目的快照和本机任务':'同名项目的快照';
-    const effect=reset?'快照恢复跟随节点。本机任务只受工作站资源限制。':
+    const effect=reset?'快照沿用节点及项目组限制。本机任务只受工作站资源限制。':
       (field.enabled.value==='no'?'暂停接收':'将策略应用于')+scope+'。';
     form.querySelector('.bc-effect').textContent=effect+' 已排队和执行中的任务继续运行。';
     submit.textContent=reset?'确认移除':field.enabled.value==='no'?'确认暂停':'确认保存';
@@ -194,7 +199,7 @@ function editBuildRule(button,d){
       const result=await api(buildPath,payload);
       if(ui!==buildUI)return;
       d.config=result.config;
-      ui.message=`${payload.project||d.hostname} · ${payload.action==='reset'?'已恢复跟随节点':'策略已保存'}`;
+      ui.message=`${payload.project||d.hostname} · ${payload.action==='reset'?'已恢复上级限制':'策略已保存'}`;
       dlg.close();
       renderBuildConfig(true);
     }catch(e){

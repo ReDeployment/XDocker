@@ -7,6 +7,7 @@ import re
 
 from native_services import host_directory
 from registry_store import RegistryError
+from project_groups import read_groups
 
 KEY = 'workstation:aliases'
 
@@ -49,6 +50,7 @@ def identities(app, *, detail=False, resolve_paths=False):
     try:
         with hub.store.connection() as db:
             index = directory_index(hub.store, db, resolve_paths=resolve_paths)
+            index['org'] = read_groups(db, index)
     except (RegistryError, OSError, json.JSONDecodeError):
         if detail:
             raise
@@ -56,7 +58,7 @@ def identities(app, *, detail=False, resolve_paths=False):
         return dict(names={}, links={}, directories={}, unavailable=True)
     if detail:
         return index
-    return {k: index[k] for k in ('names', 'links', 'directories')}
+    return {k: index[k] for k in ('names', 'links', 'directories', 'org')}
 
 
 def save_aliases(store, identifier, body):

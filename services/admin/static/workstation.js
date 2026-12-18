@@ -41,8 +41,8 @@ function stationOverview(d){
 }
 const stationStates={running:'执行中',waiting:'排队中',interrupted:'已中断',failed:'失败',done:'完成'};
 const stationDefaults=view=>view==='queue'
-  ? {page:1,size:20,period:'all',status:'',kind:'',source:'',projects:[],search:'',from:'',to:''}
-  : {page:1,size:20,group:'project',layer:'process',hours:'1',end:'',q:'',sort:'wr',direction:'desc',focus:''};
+  ? {page:1,size:20,team:'',period:'all',status:'',kind:'',source:'',projects:[],search:'',from:'',to:''}
+  : {page:1,size:20,team:'',group:'project',layer:'process',hours:'1',end:'',q:'',sort:'wr',direction:'desc',focus:''};
 function stationProject(names,id){
   return Object.hasOwn(names,id)&&names[id]!==id?names[id]+' · '+id:id;
 }
@@ -63,9 +63,10 @@ const stationActions=`<div class="ws-buttons"><button class="primary" type="subm
 function stationQueue(d){
   const p=d.queue, f=station.pending.queue||station.queue;
   const select=(key,label,options)=>stationSelect(key,label,{'':'全部'+label,...options},f[key]);
-  const options=[...new Set([...p.projects,...f.projects])];
+  const options=[...new Set([...p.projects,...f.projects])].filter(id=>matchesTeam(d.org,id,f.team));
   const filters=`<form id="station-queue" class="station-form ws-filters">
     <label class="ws-wide">查找<input type="search" name="search" value="${esc(f.search)}" maxlength="100" placeholder="项目名称、标识或任务编号"></label>
+    ${stationSelect('team','项目组',teamOptions(d.org),f.team)}
     <div class="ws-choose"><span>项目</span><details><summary>${f.projects.length?f.projects.length===1?esc(stationProject(d.names,f.projects[0])):'已选 '+f.projects.length+' 个项目':'全部项目'}</summary>
       <div class="ws-options"><input type="search" aria-label="搜索项目" placeholder="搜索项目" data-project-search>
       <button type="button" data-clear-projects>清空选择</button>
@@ -79,7 +80,7 @@ function stationQueue(d){
     ${stationActions}</form>`;
   const rows=d.jobs.map(j=>`<tr>
     <td><strong>${esc(stationProject(d.names,j.project_id))}</strong>${j.project_id!==j.project?`<small>原标识 · ${esc(j.project)}</small>`:''}
-      <small>${stationKinds[j.kind]} · ${esc(j.source)}</small><small title="${esc(j.id)}">${esc(j.id.slice(0,10))}</small></td>
+      <small>${esc(teamName(d.org,j.project_id))} · ${stationKinds[j.kind]} · ${esc(j.source)}</small><small title="${esc(j.id)}">${esc(j.id.slice(0,10))}</small></td>
     <td>${badge(stationStates[j.status],j.status==='done'?'good':j.status==='running'?'blue':j.status==='failed'?'bad':'warn')} ${esc(j.reason)}
       <small>提交 ${stationTime(j.created)}</small>${j.started?`<small>开始 ${stationTime(j.started)}</small>`:''}
       ${j.ended?`<small>结束 ${stationTime(j.ended)} · 退出码 ${j.code??'未知'}</small>`:''}</td>
@@ -92,7 +93,8 @@ function stationHistory(d){
   const select=(key,label,options)=>stationSelect(key,label,options,f[key]);
   const filters=`<form id="station-filter" class="station-form ws-filters">
     ${select('layer','统计范围',{process:'进程采样',service:'容器和系统服务',job:'已结束的任务'})}
-    ${select('group','分组',{project:'项目汇总',actor:'查看明细'})}
+    ${select('team','项目组',teamOptions(d.org))}
+    ${select('group','分组',{team:'项目组汇总',project:'项目汇总',actor:'查看明细'})}
     ${select('hours','时间跨度',{1:'1 小时',6:'6 小时',24:'24 小时',168:'7 天'})}
     <label>截至北京时间<input type="datetime-local" name="end" value="${esc(f.end)}"></label>
     <label class="ws-wide">查找<input type="search" name="q" maxlength="80" value="${esc(f.q)}" placeholder="项目、进程或来源"></label>
@@ -103,13 +105,17 @@ function stationHistory(d){
   const max=Math.max(1,...h.trend.map(r=>r.wr||0));
   const notes={process:'进程采样可能遗漏短进程，父进程可能包含子进程读写。',service:'容器按 Compose 项目归类，系统服务按物理盘统计。',job:'按任务结束时间统计，包含已回收子进程的块读写。'};
   const focus=active.focus?`<div class="ws-focus"><strong>${esc(stationProject(d.names,active.focus))}</strong>
-    <button data-history-layer="process">进程明细</button><button data-history-layer="job">任务明细</button><button data-history-back>返回汇总</button></div>`:'';
+    <button data-history-layer="process">进程明细</button><button data-history-layer="job">任务明细</button><button data-history-back>返回汇总</button></div>`:station.teamReturn?'<div class="ws-focus"><button data-team-back>返回项目组汇总</button></div>':'';
   const head=`<div class="station-trend"><strong>整盘写入 ${stationSize(h.device.wr)} · 读取 ${stationSize(h.device.rd)}</strong>
     <small>截至 ${stationTime(h.end)} · 整盘总量不受筛选和翻页影响。三种统计范围可能重叠，请分别查看。</small>
     ${h.trend.length?`<details><summary>查看匹配的写入时段 · 每 ${h.step/60} 分钟汇总</summary><ol>${h.trend.slice().reverse().map(r=>`<li>
       <span>${stationTime(r.bucket)}</span><meter min="0" max="${max}" value="${r.wr||0}"></meter>${stationSize(r.wr)}</li>`).join('')}</ol></details>`:''}
     <small>${notes[active.layer]}</small></div>`;
-  const list=rows.length?table(['项目'+(active.group==='actor'?' / 明细':''),'写入 / 读取','CPU / 内存峰值'],rows.map(r=>{
+  const list=rows.length?table([active.group==='team'?'项目组':'项目'+(active.group==='actor'?' / 明细':''),'写入 / 读取','CPU / 内存峰值'],rows.map(r=>{
+    if(active.group==='team'){
+      const title=d.org.groups[r.project]?.name||'未分组';
+      return `<tr><td><button class="ws-link" data-team-focus="${esc(r.project)}">${esc(title)} →</button>${r.jobs?`<small>已结束 ${r.jobs} 个任务</small>`:''}</td>${stationStats(r)}</tr>`;
+    }
     const name=esc(stationProject(d.names,r.project));
     const label=active.group==='actor'?`<strong>${name}</strong><small>${esc(r.actor)}</small>`:
       `<button class="ws-link" data-history-focus="${esc(r.project)}">${name} →</button>`;
@@ -154,7 +160,7 @@ function stationParams(view){
   const beijing=value=>Math.floor(Date.parse(value+'+08:00')/1000);
   if(view==='queue'){
     const f=station.queue;
-    for(const key of ['page','size','status','kind','source','search','period','anchor'])if(f[key])params.set(key,f[key]);
+    for(const key of ['page','size','status','kind','source','search','period','anchor','team'])if(f[key])params.set(key,f[key]);
     for(const id of f.projects)params.append('project',id);
     if(f.period==='custom'){
       params.set('from',beijing(f.from));
@@ -163,7 +169,7 @@ function stationParams(view){
   }else if(view==='history'){
     const f=station.history;
     params.set('history','1');
-    for(const key of ['page','size','layer','hours','group','q','sort','direction','focus'])if(f[key])params.set(key,f[key]);
+    for(const key of ['page','size','layer','hours','group','q','sort','direction','focus','team'])if(f[key])params.set(key,f[key]);
     if(f.end||f.anchor)params.set('end',f.end?beijing(f.end):f.anchor);
   }
   return params;
@@ -223,6 +229,10 @@ function applyStation(view,change={},fresh=false){
   if(station.busy||station.saving)return;
   const pending=station.pending[view];
   if(pending&&fresh){
+    if(view==='history'&&(pending.team!==station.history.team||pending.group!==station.history.group)){
+      pending.focus='';
+      station.returnTo=station.teamReturn=null;
+    }
     station[view]={...pending,page:1};
     delete station.pending[view];
   }
@@ -238,6 +248,15 @@ document.addEventListener('input',e=>{
     return;
   }
   if(form?.id==='station-filter'||form?.id==='station-queue'){
+    if(field.name==='team'&&form.id==='station-queue'){
+      for(const box of form.querySelectorAll('[name=project]')){
+        if(!matchesTeam(station.data.org,box.value,field.value))box.checked=false;
+      }
+      captureStation(form);
+      renderStation(true);
+      document.querySelector('#station-queue [name=team]')?.focus({preventScroll:true});
+      return;
+    }
     if(field.name==='period'){
       for(const label of form.querySelectorAll('.ws-range')){
         label.hidden=field.value!=='custom';
@@ -272,6 +291,13 @@ document.addEventListener('click',e=>{
     el.form.querySelectorAll('[name=project]').forEach(box=>box.checked=false);
     captureStation(el.form);
   }
+  if('stationTeam' in d){
+    const target=el.hash.endsWith('queue')?'queue':'history';
+    station[target]={...stationDefaults(target),team:d.stationTeam};
+    delete station.pending[target];
+    if(target==='history')station.returnTo=station.teamReturn=null;
+    station.view=null;
+  }
   if('stationProject' in d){
     const target=el.hash.endsWith('queue')?'queue':'history';
     station[target]=stationDefaults(target);
@@ -280,7 +306,7 @@ document.addEventListener('click',e=>{
     else{
       station.history.focus=d.stationProject;
       station.history.group='actor';
-      station.returnTo=null;
+      station.returnTo=station.teamReturn=null;
     }
     station.view=null;
     if(current==='workstation'&&view===target)loadStation();
@@ -296,12 +322,23 @@ document.addEventListener('click',e=>{
   if('stationReset' in d){
     station[view]=stationDefaults(view);
     delete station.pending[view];
-    if(view==='history')station.returnTo=null;
+    if(view==='history')station.returnTo=station.teamReturn=null;
     loadStation();
   }
   if(d.stationPage){
     applyStation(view,{page:Number(d.stationPage)});
     $('view-workstation-'+view)?.scrollIntoView({block:'start'});
+  }
+  if(d.teamFocus||'teamBack' in d){
+    delete station.pending.history;
+    if(d.teamFocus){
+      station.teamReturn={...station.history};
+      Object.assign(station.history,{team:d.teamFocus,group:'project',page:1,focus:''});
+    }else{
+      station.history=station.teamReturn;
+      station.teamReturn=null;
+    }
+    loadStation();
   }
   if(d.historyFocus||d.historyLayer||'historyBack' in d){
     delete station.pending.history;

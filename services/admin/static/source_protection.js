@@ -1,11 +1,11 @@
 'use strict';
-const sourceUI={cleanup:false,data:null,error:'',loading:false,epoch:0,query:'',category:'',repository:'',selected:new Set(),businessKind:'',businessQuery:'',filter:'active',repoFilter:'all',page:0,disk:'',pending:false};
+const sourceUI={cleanup:false,data:null,error:'',loading:false,epoch:0,query:'',category:'',team:'',repository:'',selected:new Set(),businessKind:'',businessQuery:'',filter:'active',repoFilter:'all',page:0,disk:'',pending:false};
 const protectionTabs={overview:'备份概览',scope:'保护范围',storage:'备份存储',schedule:'备份计划',history:'历史快照',verify:'恢复验证',retention:'保留策略',business:'业务数据盘点'};
 const sourceLabels={active:'保护中',off:'未启用保护',review:'未保护 · 需核对',all:'全部状态',default_off:'默认不保护',auto:'自动保护',only:'仅选文件',paused:'已暂停',excluded:'永久排除',logs:'含日志',media:'含媒体或上传',archives:'含压缩包',local:'未配置远端',changed:'有未提交修改',ahead:'本机有待推送提交',missing:'未双盘保护',late:'备份已过期',failed:'恢复验证失败'};
 const sourceDisks=['backup1','backup2'];
 const sourceTime=stamp=>stamp?new Date(stamp*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'暂无记录';
 function resetProtection(){
-  Object.assign(sourceUI,{cleanup:false,data:null,error:'',loading:false,epoch:sourceUI.epoch+1,query:'',category:'',repository:'',selected:new Set(),businessKind:'',businessQuery:'',filter:'active',repoFilter:'all',page:0,disk:'',project:'',pending:false});
+  Object.assign(sourceUI,{cleanup:false,data:null,error:'',loading:false,epoch:sourceUI.epoch+1,query:'',category:'',team:'',repository:'',selected:new Set(),businessKind:'',businessQuery:'',filter:'active',repoFilter:'all',page:0,disk:'',project:'',pending:false});
   $('source-release-dialog')?.remove();$('scope-batch-dialog')?.remove();$('scope-dialog')?.remove();$('source-restore-dialog')?.remove();$('source-settings-dialog')?.remove();$('source-diff-dialog')?.remove();
 }
 async function loadProtection(){
@@ -196,7 +196,7 @@ function scopeType(p){
 }
 function scopeFiltered(data){
   const q=sourceUI.query.trim().toLowerCase();
-  return data.projects.filter(p=>sourceFilter(p,sourceUI.filter)&&
+  return data.projects.filter(p=>scopeMatchesGroup(data,p)&&sourceFilter(p,sourceUI.filter)&&
     (!sourceUI.category||scopeType(p)===sourceUI.category)&&
     (!sourceUI.repository||p.common===sourceUI.repository)&&
     [p.dir,scopeRepo(p),p.branch,...(p.registered_projects||[]).flatMap(item=>[item.id,item.name])].some(s=>s?.toLowerCase().includes(q)));
@@ -223,9 +223,10 @@ function updateScopeSelection(){
 }
 function sourceScope(data){
   const rows=scopeFiltered(data);
-  const inactive=data.projects.filter(scopeOff).length, review=data.projects.filter(scopeReview).length;
+  const eligible=data.projects.filter(p=>scopeMatchesGroup(data,p));
+  const inactive=eligible.filter(scopeOff).length, review=eligible.filter(scopeReview).length;
   const repos=new Map();
-  for(const p of data.projects)if(p.common)repos.set(p.common,(repos.get(p.common)||0)+1);
+  for(const p of eligible)if(p.common)repos.set(p.common,(repos.get(p.common)||0)+1);
   const choices={'':'全部仓库'};
   const names=[...repos].map(([common])=>scopeRepo({common}));
   for(const [common,n] of [...repos].sort((a,b)=>b[1]-a[1])){
@@ -234,8 +235,8 @@ function sourceScope(data){
   }
   sourceUI.page=Math.min(sourceUI.page,Math.max(0,Math.ceil(rows.length/12)-1));
   const start=sourceUI.page*12;
-  return panel('保护范围',`盘点 ${data.projects.length} 个目录，涉及 ${repos.size} 个 Git 仓库。发布工作树和临时副本默认不备份，可单独开启保护。`,
-    `<div class="scope-summary">${[['active','保护中',data.projects.length-inactive],['off','未启用保护',inactive],['review','需核对',review]].map(([k,label,n])=>
+  return panel('保护范围',`盘点 ${eligible.length} 个目录，涉及 ${repos.size} 个 Git 仓库。发布工作树和临时副本默认不备份，可单独开启保护。`,
+    backupGroupPanel(data,eligible)+`<div class="scope-summary">${[['active','保护中',eligible.length-inactive],['off','未启用保护',inactive],['review','需核对',review]].map(([k,label,n])=>
       `<button data-scope-group="${k}" aria-pressed="${sourceUI.filter===k}">${label} ${n}</button>`).join('')}</div>`+
     `<div class="source-actions scope-tools scope-filters"><input type="search" id="source-query" aria-label="搜索工作目录" placeholder="搜索项目、目录或分支" value="${esc(sourceUI.query)}">${scopeSelect('scope-repository','所属仓库',choices,sourceUI.repository)}${scopeSelect('scope-category','目录类型',{'':'全部类型',...scopeCategories},sourceUI.category)}${protectionFilters()}<button id="scope-global" ${data.catalog?'':'disabled'}>全局排除规则（${data.exclusions?.length||0}）</button></div>
     <div id="scope-toolbar">${scopeToolbar(data,rows)}</div>`+
@@ -354,6 +355,7 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
   const input=e.target;
+  if(input.id==='scope-team'){setScopeTeam(input.value);renderProtection();return;}
   if(input.id==='scope-repository'){sourceUI.repository=input.value;sourceUI.page=0;renderProtection();return;}
   if(input.id!=='scope-page'&&!input.hasAttribute('data-scope-pick'))return;
   const start=sourceUI.page*12;
@@ -554,7 +556,7 @@ function sourceConfirm(id){
 document.addEventListener('click',e=>{
   const a=e.target.closest('[data-protect-dir], [data-source-open], [data-source-delta], [data-source-restore], [data-source-refresh], [data-source-all], [data-source-diff]')?.dataset;
   if(!a)return;
-  if(a.protectDir!==undefined){sourceUI.category='';sourceUI.repository='';sourceUI.query=a.protectDir;sourceUI.filter='all';sourceUI.page=0;return;}
+  if(a.protectDir!==undefined){sourceUI.team='';sourceUI.category='';sourceUI.repository='';sourceUI.query=a.protectDir;sourceUI.filter='all';sourceUI.page=0;return;}
   if(a.sourceOpen){
     if(a.sourceOpen==='scope'){sourceUI.category='';sourceUI.repository='';sourceUI.filter=a.sourceFilter||'active';sourceUI.query='';sourceUI.page=0;}
     if(a.sourceOpen==='history'){sourceUI.project=a.projectPath||'';sourceUI.disk='';}
