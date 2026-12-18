@@ -85,6 +85,29 @@ class ProjectHistoryTests(unittest.TestCase):
         self.assertEqual(jobs['paging']['total'], 75)
         self.assertEqual(jobs['rows'][0]['id'], 'fixture001')
 
+    def test_history_keeps_late_samples_out_of_paging_and_group_details(self):
+        self.prepare()
+        team = self.group_change('save', id='', name='Tools', projects=['craft'])
+        path = self.url+'?history=1&team='+team
+        report = self.client.get(path+'&group=team&snapshot=latest').json['history']
+        with ws.database(self.root, write=True) as db:
+            stamp = self.now + 1
+            db.execute('INSERT INTO samples VALUES(?,?)', (stamp, json.dumps(dict(ws.latest(db), at=stamp, rd=8, wr=900))))
+            db.execute('INSERT INTO usage VALUES(?,?,?,?,?,?,?,?)',
+                       (self.now-60, 'process', 'craft', 'late', 1, 2000, 1, 4096))
+        fixed = path+'&end='+str(report['end'])+'&snapshot='+report['snapshot']
+        for view in ('team', 'project', 'actor&page=6'):
+            result = self.client.get(fixed+'&group='+view).json['history']
+            self.assertEqual(result['device'], report['device'])
+            self.assertEqual(result['trend'], report['trend'])
+            self.assertEqual(result['snapshot'], report['snapshot'])
+        refreshed = self.client.get(path+'&group=team&snapshot=latest').json['history']
+        self.assertEqual(refreshed['device']['wr'], 1700)
+        self.assertEqual(refreshed['projects'][0]['wr'], sum(range(120))+2000)
+        self.assertNotEqual(refreshed['snapshot'], report['snapshot'])
+        for value in ('', '-1-123', '1-x', '1-2-3', '1-'+'9'*20):
+            self.assertEqual(self.client.get(path+'&snapshot='+value).status_code, 400)
+
     def test_ambiguous_links_require_explicit_revocable_choice(self):
         self.prepare()
         url = '/api/service-hub/projects/court/aliases'

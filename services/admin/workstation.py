@@ -254,13 +254,23 @@ def queue(db, args, now):
 
 
 def history(db, start, end, layer, args):
+    # A collector can commit after page 1 with an earlier timestamp (especially
+    # the previous minute's usage). Pin both streams in this read transaction.
+    sample_at = db.execute('SELECT coalesce(max(at),0) FROM samples').fetchone()[0]
+    usage_id = db.execute('SELECT coalesce(max(rowid),0) FROM usage').fetchone()[0]
+    snapshot = args.get('snapshot', 'latest')
+    if snapshot != 'latest':
+        if not re.fullmatch(r'[0-9]{1,19}-[0-9]{1,19}', snapshot):
+            raise ValueError
+        at, row = map(int, snapshot.split('-'))
+        sample_at, usage_id = min(at, sample_at), min(row, usage_id)
     if layer == 'job':
         src = """(SELECT ended AS at,project,source||' · '||kind AS actor,id,rd,wr,cpu,peak
                   FROM jobs WHERE started IS NOT NULL)"""
         params = []
     else:
-        src = '(SELECT * FROM usage WHERE layer=?)'
-        params = [layer]
+        src = '(SELECT * FROM usage WHERE layer=? AND rowid<=?)'
+        params = [layer, usage_id]
     where = ' FROM ' + src + ' WHERE at>=? AND at<?'
     params.extend((start, end))
     if args.get('q'):
@@ -281,7 +291,10 @@ def history(db, start, end, layer, args):
     step = 60 if end-start <= 3600 else 900 if end-start <= 86400 else 3600
     trend = db.execute('SELECT at-(at % ?) AS bucket,sum(wr) wr,sum(rd) rd' + where +
                        ' GROUP BY bucket ORDER BY bucket', [step, *params])
-    result = dict(step=step, trend=list(map(dict, trend)), end=end)
+    result = dict(step=step, trend=list(map(dict, trend)), end=end, snapshot=f'{sample_at}-{usage_id}')
+    result['device'] = dict(db.execute("""SELECT sum(json_extract(data,'$.rd')) rd,
+        sum(json_extract(data,'$.wr')) wr FROM samples WHERE at>=? AND at<? AND at<=?""",
+        (start, end, sample_at)).fetchone())
     # Older clients request both views. New clients request only the active grouping.
     for key, detail in [('projects', False), ('rows', True)]:
         if group and detail != (group == 'actor'):
@@ -317,7 +330,10 @@ def register_workstation(app, state, audit):
         now = int(time.time())
         try:
             hours = int(request.args.get('hours', '1'))
-            end = min(int(request.args.get('end', now+1)), now+1)
+            # Jobs are timestamped on completion. Hold back the open second
+            # for paged views, preserving the instantaneous legacy API.
+            limit = now if 'snapshot' in request.args else now+1
+            end = min(int(request.args.get('end', limit)), limit)
             if hours not in (1,6,24,168) or layer not in ('process','service','job') or end < now-604800:
                 raise ValueError
         except ValueError:
@@ -357,8 +373,6 @@ def register_workstation(app, state, audit):
                     result['history'] = history(db, start, end, layer, request.args)
                 except ValueError:
                     return jsonify(error='请检查分组、排序和分页参数'), 400
-                result['history']['device'] = dict(db.execute("""SELECT sum(json_extract(data,'$.rd')) rd,
-                    sum(json_extract(data,'$.wr')) wr FROM samples WHERE at>=? AND at<?""",(start,end)).fetchone())
         return jsonify(result)
 
     @app.post(route+'/policy')

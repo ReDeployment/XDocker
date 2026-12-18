@@ -170,7 +170,8 @@ function stationParams(view){
     const f=station.history;
     params.set('history','1');
     for(const key of ['page','size','layer','hours','group','q','sort','direction','focus','team'])if(f[key])params.set(key,f[key]);
-    if(f.end||f.anchor)params.set('end',f.end?beijing(f.end):f.anchor);
+    params.set('snapshot',f.snapshot||'latest');
+    if(f.anchor||f.end)params.set('end',f.anchor||beijing(f.end));
   }
   return params;
 }
@@ -191,7 +192,7 @@ async function loadStation(quiet=false){
     if(quiet&&station.pending[view])return;
     station.data=data;
     if(data.enabled&&view==='queue')Object.assign(station.queue,{anchor:data.queue.anchor,page:data.queue.page});
-    if(data.enabled&&view==='history')Object.assign(station.history,{anchor:data.history.end,page:data.history.paging.page});
+    if(data.enabled&&view==='history')Object.assign(station.history,{anchor:data.history.end,snapshot:data.history.snapshot,page:data.history.paging.page});
   }catch(error){if(epoch===stationEpoch)station.error=error.message;}
   finally{
     if(epoch===stationEpoch){
@@ -236,7 +237,10 @@ function applyStation(view,change={},fresh=false){
     station[view]={...pending,page:1};
     delete station.pending[view];
   }
-  if(fresh)delete station[view].anchor;
+  if(fresh){
+    delete station[view].anchor;
+    delete station[view].snapshot;
+  }
   Object.assign(station[view],change);
   loadStation();
 }
