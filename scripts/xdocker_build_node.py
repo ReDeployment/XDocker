@@ -284,7 +284,8 @@ def worker(project, kind, source):
 
 def main(argv):
     os.umask(0o077)
-    require(sys.platform=='linux' and os.getuid()!=0,'需要 Linux 普通用户')
+    require(sys.platform=='linux' and os.getuid()!=0 and sys.version_info>=(3,11),
+            '节点需要 Linux 普通用户和 Python 3.11 或更新版本')
     protocol,hostname,verb,*params = argv
     require(protocol==PROTOCOL and hostname==socket.gethostname(),'构建节点主机名或协议版本不符')
     if verb=='worker':

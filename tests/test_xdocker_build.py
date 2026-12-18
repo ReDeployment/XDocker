@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import xdocker_build_node as node
 
@@ -192,6 +192,17 @@ class ClientTest(unittest.TestCase):
             self.config.chmod(0o644)
             with self.assertRaises(ValueError):
                 node.locations()
+
+    def test_busy_or_unverified_node_gets_no_payload(self):
+        for code,notice in ((124,'排队超时'),(255,'SSH 连接失败'),(125,'节点未确认就绪')):
+            proc = MagicMock()
+            proc.stdout.readline.return_value = b''
+            proc.wait.return_value = code
+            with patch.object(cli.sp,'Popen') as start, patch('sys.stderr',new_callable=io.StringIO) as stderr:
+                start.return_value.__enter__.return_value = proc
+                self.assertEqual(cli.submit(self.profile,[],b'header',io.BytesIO(b'body')),code)
+                self.assertIn(notice,stderr.getvalue())
+                proc.stdin.write.assert_not_called()
 
     def test_read_only_job_query(self):
         with patch.object(node,'locations',return_value=(self.repo,self.root)):

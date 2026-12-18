@@ -233,12 +233,17 @@ def submit(node, params, header, payload):
     # Do not send sources before the configured host has validated its identity and scheduler.
     with sp.Popen(transport(node,params),stdin=sp.PIPE,stdout=sp.PIPE) as proc:
         try:
-            if proc.stdout.readline(128) != (PROTOCOL+' ready\n').encode():
+            ready = proc.stdout.readline(128)
+            if not ready:
                 proc.stdin.close()
-                print('节点未确认就绪，请检查 doctor',file=sys.stderr)
-                if proc.stdout.read(1):
-                    raise ValueError('节点协议不符')
-                return proc.wait() or 125
+                code = proc.wait() or 125
+                message = ('排队超时，未发送快照' if code == 124 else
+                           'SSH 连接失败，未发送快照' if code == 255 else
+                           '节点未确认就绪，未发送快照，请检查 doctor')
+                print(message,file=sys.stderr)
+                return code
+            if ready != (PROTOCOL+' ready\n').encode():
+                raise ValueError('节点协议不符，未发送快照')
             try:
                 proc.stdin.write(header)
                 proc.stdin.write(payload.getbuffer())
@@ -259,14 +264,15 @@ def submit(node, params, header, payload):
 
 
 def main():
-    cli = argparse.ArgumentParser(prog='xdocker-build',description=__doc__)
+    cli = argparse.ArgumentParser(prog='xdocker-build',description='预览和提交隔离构建任务，查看 XDocker 构建节点及队列。')
     cli.add_argument('--version',action='version',version='%(prog)s '+VERSION)
     commands = cli.add_subparsers(dest='verb',required=True)
     nodes = commands.add_parser('node',help='查看本机登记的节点')
     nodes.add_argument('operation',choices=['list'])
     nodes.add_argument('--json',action='store_true')
     for verb in ('doctor','jobs','run'):
-        p = commands.add_parser(verb)
+        p = commands.add_parser(verb,help={'doctor':'检查节点和调度状态','jobs':'查看节点上的任务',
+                               'run':'在已配置的节点执行 Git 快照任务'}[verb])
         p.add_argument('--node',help='本机配置中的节点名称')
         if verb != 'run':
             p.add_argument('--json',action='store_true')
@@ -282,8 +288,8 @@ def main():
     run.add_argument('--dir',dest='directory',help='Git 仓库内子目录，默认仓库根')
     run.add_argument('--ref',help='只读指定 Git 提交，默认使用工作区')
     run.add_argument('--list',action='store_true',help='只列出快照，不连接节点')
-    run.add_argument('--wait',type=int,default=1800)
-    run.add_argument('command',nargs=argparse.REMAINDER)
+    run.add_argument('--wait',type=int,default=1800,help='最长排队秒数，0 表示只尝试一次')
+    run.add_argument('command',nargs=argparse.REMAINDER,help='使用 -- 分隔实际命令和参数')
     args = cli.parse_args()
     cfg = config()
     if args.verb == 'node':
