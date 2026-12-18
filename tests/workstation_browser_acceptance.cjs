@@ -86,9 +86,13 @@ for(const w of [1440,390,320]){
  assert.match(await pager(),/共 5 项/);
  await tab('history');await layout('history');
  const total=await $('.station-trend strong').innerText();
+ const historyParams=()=>p.evaluate(()=>stationParams('history').toString());
+ const snapshot=new URLSearchParams(await historyParams()).get('snapshot');
+ assert.match(snapshot,/^[0-9]+-[0-9]+$/);
  await click('[data-history-focus]');await wait('[data-history-back]');
  await click('.ws-pager button:last-child');await wait('#station-filter');
  assert.match(await pager(),/6 \/ 6/);assert.equal(await $('.station-trend strong').innerText(),total);
+ assert.equal(new URLSearchParams(await historyParams()).get('snapshot'),snapshot);
  await click('[data-history-back]');await wait('[data-history-focus]');
  await tab('queue');assert.match(await pager(),/共 5 项/);assert.equal(await $('input[name=project]:checked').count(),2);
  await $('[name=search]').fill('no-results');await click('#station-queue .primary');await wait('#station-queue');assert.match(await pager(),/共 0 项/);
