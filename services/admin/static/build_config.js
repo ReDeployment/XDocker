@@ -48,21 +48,25 @@ function buildProjects(d){
   const names=[...new Set([...Object.keys(saved).sort(),...history.keys()])];
   const rows=names.map(name=>{
     const activity=history.get(name);
+    const direct=d.config.direct.includes(name);
+    const sources=activity?.sources||[];
     const rule=Object.hasOwn(saved,name)?saved[name]:null;
     const node=d.config.node;
     const kinds=node.kinds.filter(k=>!rule||rule.kinds.includes(k));
     const wait=[node.wait,rule?.wait].filter(Number.isInteger);
     const stopped=!node.enabled?'节点暂停':rule&&!rule.enabled?'项目暂停':!kinds.length?'无可用类型':'';
     return `<li class="bc-row"><div><strong>${esc(name)}</strong> ${badge(rule?'项目策略':'跟随节点',rule?'blue':'')}
-      <small>${activity?`工作站记录 ${activity.jobs} 次 · ${stationTime(activity.last)}`:'暂无工作站记录'}</small></div>
+      <small>${activity?`工作站记录 ${activity.jobs} 次 · ${stationTime(activity.last)}`:'暂无工作站记录'}</small>
+      ${sources.length?`<small>来源 · ${esc(sources.join('、'))}</small>`:''}</div>
       <div>${stopped?badge(stopped,'warn'):esc(buildTypes(kinds))}
-      <small>${buildWait(wait.length?Math.min(...wait):null)}</small></div>
+      <small>${buildWait(wait.length?Math.min(...wait):null)}</small>
+      <small class="bc-access">${direct?'快照 + 本机调度':'仅 xdocker-build 快照'}</small></div>
       <div class="bc-buttons">${buildAction('task','生成任务',name,!buildLabel.test(name))}
       ${buildAction('project','调整策略',name,!d.writable||!buildLabel.test(name))}</div></li>`;
   }).join('');
-  return panel('项目配置',`已配置 ${Object.keys(saved).length} 个项目。下方显示节点与项目共同允许的类型和排队时限。`,
+  return panel('项目配置',`已配置 ${Object.keys(saved).length} 个项目，其中 ${d.config.direct.length} 个同时管理本机调度。`,
     `<ul class="bc-projects">${rows||'<li class="empty">暂无项目，可以先生成项目任务文件。</li>'}</ul>
-    <p class="bc-foot">工作站记录包括其他调度入口。只有通过 xdocker-build 提交的新任务适用这些策略。项目名区分大小写。</p>`,
+    <p class="bc-foot">来源取自工作站历史记录。策略按项目名匹配，区分大小写。未经过调度器的命令不受控制。</p>`,
     `<div class="bc-buttons">${buildAction('task','生成任务文件')}${buildAction('project','新增项目策略','',!d.writable,true)}</div>`);
 }
 
@@ -79,7 +83,7 @@ function renderBuildConfig(force=false){
   }else if(d?.enabled===false)body='<p class="empty">请在 Linux 原生实例启用工作站调度，并配置 xdocker-build 节点。</p>';
   else if(d){
     if(!d.writable)messages.push('只读模式，当前实例未开放策略修改。');
-    if(!d.config.node.enabled)messages.push('节点已暂停接收新的 xdocker-build 任务，已排队和执行中的任务不受影响。');
+    if(!d.config.node.enabled)messages.push('节点已暂停接收快照和已纳入管理的本机任务。已排队和执行中的任务不受影响。');
     body=view==='nodes'?buildNodes(d):buildProjects(d);
   }
   const tabs=[{key:'nodes',label:'构建节点'},{key:'projects',label:'项目配置'}];
@@ -126,8 +130,13 @@ function editBuildRule(button,d){
   const existing=Object.hasOwn(d.config.projects,name);
   const rule=node?d.config.node:existing?d.config.projects[name]:{enabled:true,wait:null,kinds:d.kinds};
   const dlg=buildDialog(button,node?'调整构建节点':'项目策略',`
-    ${node?`<p><strong>${esc(d.hostname)}</strong> · 所有项目</p>`:
+    ${node?`<p><strong>${esc(d.hostname)}</strong> · 全部快照和已纳入管理的本机调度项目</p>`:
       `<label>项目名<input name="project" required maxlength="80" value="${esc(name)}" ${name?'readonly':''}></label>
+      <label>策略适用范围<select name="coverage">
+        <option value="snapshot">仅 xdocker-build 快照</option>
+        <option value="direct" ${d.config.direct.includes(name)?'selected':''}>快照 + 本机调度</option>
+      </select></label>
+      <p>本机调度指同名项目通过 workstation-run.py 提交的任务，包括插件工具和 SSH 入口。定时源码备份独立运行。</p>
       <p>节点允许 ${esc(buildTypes(d.config.node.kinds))}，${buildWait(d.config.node.wait)}。项目只能进一步收紧限制。</p>`}
     <label>新任务<select name="enabled"><option value="yes">接收</option><option value="no" ${rule.enabled?'':'selected'}>暂停接收</option>
     ${existing?'<option value="reset">移除项目策略，跟随节点</option>':''}</select></label>
@@ -141,9 +150,12 @@ function editBuildRule(button,d){
   const error=dlg.querySelector('.bc-error');
   function explain(){
     const reset=field.enabled.value==='reset';
+    if(!node)field.coverage.disabled=reset;
     field.wait.disabled=reset;
     form.querySelector('fieldset').disabled=reset;
-    const effect=reset?'删除此项目策略，恢复节点默认设置。':field.enabled.value==='no'?'暂停接收新的 xdocker-build 任务。':'只影响以后通过 xdocker-build 提交的任务。';
+    const scope=node?'快照和已纳入管理的本机任务':field.coverage.value==='direct'?'同名项目的快照和本机任务':'同名项目的快照';
+    const effect=reset?'快照恢复跟随节点。本机任务只受工作站资源限制。':
+      (field.enabled.value==='no'?'暂停接收':'将策略应用于')+scope+'。';
     form.querySelector('.bc-effect').textContent=effect+' 已排队和执行中的任务继续运行。';
     submit.textContent=reset?'确认移除':field.enabled.value==='no'?'确认暂停':'确认保存';
   }
@@ -159,6 +171,7 @@ function editBuildRule(button,d){
       if(!name&&Object.hasOwn(d.config.projects,payload.project)){error.textContent='项目已有策略，请从列表调整。';return;}
     }
     if(payload.action!=='reset'){
+      if(!node)payload.direct=field.coverage.value==='direct';
       const kinds=new FormData(form).getAll('kind');
       if(!kinds.length){error.textContent='请至少选择一种任务类型。';return;}
       payload.rule={enabled:field.enabled.value==='yes',kinds,wait:field.wait.value===''?null:Number(field.wait.value)};

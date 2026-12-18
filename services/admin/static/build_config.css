@@ -9,6 +9,7 @@
 .bc-projects {list-style:none;margin:0;padding:0}
 .bc-row {display:grid;grid-template-columns:1fr 1fr auto;gap:16px;align-items:center;border-bottom:1px solid var(--line);padding:18px 20px;font-size:14px;line-height:1.6}
 .bc-row>div {min-width:0}
+.bc-row .bc-access {display:inline-block;color:#25518b;background:#eff5ff;border-radius:6px;padding:2px 7px}
 .bc-row strong {margin-right:4px}
 .bc-dialog {width:min(540px,94vw);max-height:90dvh;overflow:auto;overflow-wrap:anywhere}
 .bc-dialog h3 {margin:0 0 20px}
