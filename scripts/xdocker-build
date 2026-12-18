@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""XDocker Build CLI. Select a trusted node, preview a Git snapshot and submit once."""
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+import subprocess as sp
+import sys
+import tarfile
+
+VERSION = '1.0.0'
+PROTOCOL = 'xdocker-build/1'
+TASK_FILE = '.xdocker/build.yaml'
+MAX_BYTES = 512 * 1024**2
+MAX_FILES = 100000
+KINDS = ('build', 'pack', 'test', 'backup')
+SSH = ['ssh', '-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=10',
+       '-oServerAliveInterval=15', '-oServerAliveCountMax=4']
+EXCLUDED = set('''.git .ssh .aws .gnupg .runtime .local .venv venv node_modules .nuxt .next
+    .output .cache __pycache__ .pytest_cache .pnpm-store .turbo coverage logs log tmp dist bin
+    build target secrets backups artifacts .home-manifest .home-task.json'''.split())
+PRIVATE = set('''.npmrc .netrc .pypirc .git-credentials id_rsa id_ed25519 id_ecdsa credentials.json
+    config.yaml config.yml config.local.json database.env auth.json'''.split())
+SKIP_EXT = set('''.key .pem .p12 .pfx .jks .sqlite .sqlite3 .db .log .env .tgz .zip
+    .gz .zst .pyc .so .dylib .exe .dll .dump .bak'''.split())
+NEW_SOURCE = set('''.go .sql .ts .tsx .js .jsx .mjs .vue .css .scss .html .proto .json .py
+    .rs .sh .md .c .h .cpp .java .kt .rb .php .svelte'''.split())
+
+
+def label(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[\w][\w.+@-]{0,79}', value):
+        raise ValueError('项目、来源或节点名称无效')
+    return value
+
+
+def config():
+    path = Path(os.environ.get('XDOCKER_BUILD_CONFIG', '~/.config/xdocker/build.json')).expanduser()
+    if not path.is_absolute() or path.is_symlink() or not path.is_file():
+        raise ValueError('请使用绝对路径配置构建节点，缺少 ' + str(path))
+    st = path.stat()
+    if st.st_uid != os.getuid() or st.st_mode & 0o022:
+        raise ValueError('节点配置须由当前用户持有且不可由其他人修改')
+    data = json.loads(path.read_text(encoding='utf-8'))
+    nodes = data.get('nodes') if isinstance(data, dict) else None
+    if not isinstance(nodes, dict) or not nodes or label(data.get('default')) not in nodes:
+        raise ValueError('请检查 default 和 nodes')
+    for name, node in nodes.items():
+        label(name)
+        if not isinstance(node, dict) or set(node) not in (
+                {'hostname','checkout','ssh'}, {'hostname','checkout','local'}):
+            raise ValueError('节点需要 hostname、checkout 和 ssh 或 local')
+        if not all(isinstance(node[k], str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*',node[k])
+                   for k in ('hostname','ssh') if k in node):
+            raise ValueError('请使用 SSH 主机别名和准确的 Linux 主机名')
+        if 'local' in node and node['local'] is not True:
+            raise ValueError('本机节点需要显式 local=true')
+        base = node['checkout']
+        if not isinstance(base,str) or not Path(base).is_absolute() or '..' in Path(base).parts:
+            raise ValueError('checkout 需要 XDocker 绝对路径')
+    return data
+
+
+def git(*args):
+    return sp.check_output(['git', '--literal-pathspecs', *args])
+
+
+def relative(name):
+    if (not isinstance(name,str) or not name or Path(name).is_absolute() or '..' in Path(name).parts
+            or any(ord(c)<32 or c=='\\' for c in name)):
+        raise ValueError('源码路径无效')
+    return str(Path(name))
+
+
+def eligible(name, untracked=False):
+    p = Path(relative(name).casefold())
+    if (EXCLUDED.intersection(p.parts) or any(x.startswith('.env') for x in p.parts)
+            or p.name in PRIVATE or p.name.endswith(('.sqlite-wal','.sqlite-shm','.db-wal','.db-shm'))):
+        return False
+    if p.suffix in SKIP_EXT or re.search(r'\.(?:local|secret|private)\.',p.name):
+        return False
+    return not untracked or p.suffix in NEW_SOURCE
+
+
+def blobs(scope, commit):
+    if commit:
+        cmd = ['git','--literal-pathspecs','archive','--format=tar',commit,'--',scope]
+        with sp.Popen(cmd,stdout=sp.PIPE) as proc:
+            try:
+                with tarfile.open(fileobj=proc.stdout,mode='r|') as archive:
+                    for item in archive:
+                        if item.isdir() or not eligible(item.name):
+                            continue
+                        if not item.isfile() or item.size > MAX_BYTES:
+                            raise ValueError('拒绝链接、特殊文件或超大文件 '+item.name)
+                        yield item.name,item.mode,archive.extractfile(item).read()
+                proc.stdout.read()
+                if proc.wait():
+                    raise ValueError('Git 归档失败')
+            finally:
+                proc.stdout.close()
+        return
+    for new in (False, True):
+        options = ['--others','--exclude-standard'] if new else ['--cached']
+        for raw in git('ls-files','-z',*options,'--',scope).split(b'\0'):
+            if not raw:
+                continue
+            name = os.fsdecode(raw)
+            if not eligible(name,new):
+                continue
+            path = Path(name)
+            if path.resolve() != Path.cwd()/path or path.is_symlink():
+                raise ValueError('拒绝符号链接 '+name)
+            if not path.exists():
+                continue
+            st = path.stat()
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES:
+                raise ValueError('拒绝特殊文件或超大文件 '+name)
+            yield name,st.st_mode,path.read_bytes()
+
+
+def settings(commit):
+    path = Path(TASK_FILE)
+    if commit:
+        entry = git('ls-tree',commit,'--',TASK_FILE)
+        if not entry:
+            return {}
+        if not entry.startswith((b'100644 ',b'100755 ')):
+            raise ValueError('项目配置必须是普通文件')
+        raw = git('show',commit+':'+TASK_FILE)
+    else:
+        if path.is_symlink():
+            raise ValueError("项目配置不能是符号链接")
+        if not path.exists():
+            return {}
+        if path.resolve() != Path.cwd()/path or not path.is_file():
+            raise ValueError('项目配置必须是普通文件')
+        raw = path.read_bytes()
+    if len(raw) > 65536:
+        raise ValueError('项目配置超过 64 KiB')
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        try:
+            import yaml
+        except ImportError as exc:
+            raise ValueError('普通 YAML 需要 PyYAML，也可使用 JSON 形式的 build.yaml') from exc
+        try:
+            data = yaml.safe_load(raw)
+        except yaml.YAMLError as exc:
+            raise ValueError('项目 YAML 无效') from exc
+    if not isinstance(data,dict) or set(data)-{'project','node','tasks'} or not isinstance(data.get('tasks',{}),dict):
+        raise ValueError('项目配置仅接受 project、node 和 tasks')
+    return data
+
+
+def task(args, spec, node):
+    if 'node' in spec and spec['node'] != node:
+        raise ValueError('项目期望的节点与所选节点不符，请核对本机节点配置')
+    project = label(args.project or spec.get('project', Path.cwd().name))
+    if args.task:
+        label(args.task)
+        item = spec.get('tasks',{}).get(args.task)
+        if not isinstance(item,dict) or set(item)-{'dir','kind','command'}:
+            raise ValueError('未定义任务或含未知字段')
+        if args.kind or args.directory or args.command:
+            raise ValueError('--task 不能同时指定目录、类型或命令')
+        kind, scope, command = item.get('kind'), item.get('dir','.'), item.get('command')
+        if isinstance(command,str):
+            command = shlex.split(command)
+    else:
+        if args.command and args.command[0] != '--':
+            raise ValueError('命令前需要 --')
+        kind, scope, command = args.kind, args.directory or '.', args.command[1:]
+    if not args.list and (kind not in KINDS or not command):
+        raise ValueError('请指定 --task 或 --kind 和命令')
+    if (not isinstance(command,list) or any(not isinstance(v,str) or '\0' in v for v in command)
+            or (command and not command[0])):
+        raise ValueError('命令必须为非空参数列表')
+    return project,kind,relative(scope),command
+
+
+def snapshot(scope, commit, meta, preview):
+    buf = io.BytesIO()
+    sha = hashlib.sha256()
+    count = total = 0
+    names = set()
+    with gzip.GzipFile(fileobj=buf,mode='wb',compresslevel=2,mtime=0) as out:
+        for name, mode, body in blobs(scope,commit):
+            if body.startswith((b'\x7fELF',b'\xcf\xfa\xed\xfe',b'\xca\xfe\xba\xbe')):
+                continue
+            if re.search(rb'(?m)^-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----',body):
+                raise ValueError('检测到私钥，停止发送 '+name)
+            count += 1
+            total += len(body)
+            if total > MAX_BYTES or count > MAX_FILES or name in names:
+                raise ValueError('快照超过 512 MiB、十万项或含重复路径，请缩小范围并检查冲突')
+            names.add(name)
+            record = (json.dumps([name,bool(mode & 0o111),len(body),hashlib.sha256(body).hexdigest()])+'\n').encode()
+            sha.update(record)
+            if preview:
+                print(name)
+            else:
+                out.write(record)
+                out.write(body)
+    if not count:
+        raise ValueError('没有可发送的源码')
+    meta.update(files=count,size=total,sha256=sha.hexdigest())
+    print(f"{meta['project']} {meta['revision']} files={count} bytes={total} sha256={sha.hexdigest()}",
+          file=sys.stderr)
+    head = (json.dumps(meta)+'\n').encode()
+    if len(head)>131072:
+        raise ValueError('任务元数据过大')
+    return head,buf
+
+
+def transport(node, args):
+    cmd = ['python3','-IB',str(Path(node['checkout'])/'scripts/xdocker_build_node.py'),
+           PROTOCOL,node['hostname'],*args]
+    if 'ssh' in node:
+        return [*SSH,node['ssh'],shlex.join(cmd)]
+    if sys.platform != 'linux':
+        raise ValueError('本机执行仅支持已配置的 Linux 构建节点')
+    return cmd
+
+
+def submit(node, params, header, payload):
+    # Do not send sources before the configured host has validated its identity and scheduler.
+    with sp.Popen(transport(node,params),stdin=sp.PIPE,stdout=sp.PIPE) as proc:
+        try:
+            ready = proc.stdout.readline(128)
+            if not ready:
+                proc.stdin.close()
+                code = proc.wait() or 125
+                message = ('排队超时，未发送快照' if code == 124 else
+                           'SSH 连接失败，未发送快照' if code == 255 else
+                           '节点未确认就绪，未发送快照，请检查 doctor')
+                print(message,file=sys.stderr)
+                return code
+            if ready != (PROTOCOL+' ready\n').encode():
+                raise ValueError('节点协议不符，未发送快照')
+            try:
+                proc.stdin.write(header)
+                proc.stdin.write(payload.getbuffer())
+                proc.stdin.close()
+            except BrokenPipeError:
+                proc.stdin.close()
+            while True:
+                chunk = proc.stdout.read1(65536)
+                if not chunk:
+                    break
+                sys.stdout.buffer.write(chunk)
+                sys.stdout.buffer.flush()
+            return proc.wait()
+        except BaseException:
+            if proc.poll() is None:
+                proc.terminate()
+            raise
+
+
+def main():
+    cli = argparse.ArgumentParser(prog='xdocker-build',description='预览和提交隔离构建任务，查看 XDocker 构建节点及队列。')
+    cli.add_argument('--version',action='version',version='%(prog)s '+VERSION)
+    commands = cli.add_subparsers(dest='verb',required=True)
+    nodes = commands.add_parser('node',help='查看本机登记的节点')
+    nodes.add_argument('operation',choices=['list'])
+    nodes.add_argument('--json',action='store_true')
+    for verb in ('doctor','jobs','run'):
+        p = commands.add_parser(verb,help={'doctor':'检查节点和调度状态','jobs':'查看节点上的任务',
+                               'run':'在已配置的节点执行 Git 快照任务'}[verb])
+        p.add_argument('--node',help='本机配置中的节点名称')
+        if verb != 'run':
+            p.add_argument('--json',action='store_true')
+        if verb == 'run':
+            run = p
+        if verb == 'jobs':
+            p.add_argument('--project')
+            p.add_argument('--limit',type=int,choices=range(1,101),default=20,metavar='1..100')
+    run.add_argument('--kind',choices=KINDS)
+    run.add_argument('--source',default=os.environ.get('XDOCKER_BUILD_SOURCE','terminal'))
+    run.add_argument('--project')
+    run.add_argument('--task',help='读取 .xdocker/build.yaml 中的任务')
+    run.add_argument('--dir',dest='directory',help='Git 仓库内子目录，默认仓库根')
+    run.add_argument('--ref',help='只读指定 Git 提交，默认使用工作区')
+    run.add_argument('--list',action='store_true',help='只列出快照，不连接节点')
+    run.add_argument('--wait',type=int,default=1800,help='最长排队秒数，0 表示只尝试一次')
+    run.add_argument('command',nargs=argparse.REMAINDER,help='使用 -- 分隔实际命令和参数')
+    args = cli.parse_args()
+    cfg = config()
+    if args.verb == 'node':
+        items = [dict(name=k,hostname=v['hostname'],mode='ssh' if 'ssh' in v else 'local',
+                      default=k==cfg['default']) for k,v in cfg['nodes'].items()]
+        print(json.dumps(items,ensure_ascii=False) if args.json else '\n'.join(
+            ('* ' if r['default'] else '  ')+r['name']+'  '+r['hostname']+'  '+r['mode'] for r in items))
+        return 0
+    name = args.node or cfg['default']
+    if name not in cfg['nodes']:
+        raise ValueError('未登记节点 '+name)
+    node = cfg['nodes'][name]
+    if args.verb != 'run':
+        params = [args.verb,'json' if args.json else 'text']
+        if args.verb == 'jobs':
+            params.extend([str(args.limit),label(args.project) if args.project else ''])
+        return sp.call(transport(node,params),stdin=sp.DEVNULL)
+    if args.ref == '' or args.task == '':
+        raise ValueError('提交或任务名不能为空')
+    if not args.list and os.environ.get('XDOCKER_JOB_ID'):
+        raise ValueError('当前已在调度任务内，请直接执行项目构建命令')
+    if args.wait < 0:
+        raise ValueError('等待时间不能为负数')
+    os.chdir(os.fsdecode(git('rev-parse','--show-toplevel').rstrip(b'\n')))
+    revision = git('rev-parse','--verify','--end-of-options',(args.ref or 'HEAD')+'^{commit}').decode().strip()
+    commit = revision if args.ref else None
+    project,kind,scope,command = task(args,settings(commit),name)
+    branch = '' if commit else git('branch','--show-current').decode().strip()
+    source = label(args.source)
+    meta = dict(project=project,source=source,kind=kind,task=args.task or '',scope=scope,command=command,
+                revision=commit or 'working@'+revision,branch=branch)
+    header,payload = snapshot(scope,commit,meta,args.list)
+    if args.list:
+        return 0
+    return submit(node,['run',project,kind,source,str(args.wait)],header,payload)
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except (ValueError,OSError,sp.CalledProcessError,tarfile.TarError) as exc:
+        print('xdocker-build:',exc,file=sys.stderr)
+        sys.exit(2)

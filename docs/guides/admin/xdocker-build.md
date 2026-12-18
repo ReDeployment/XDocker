@@ -1,0 +1,119 @@
+# xdocker-build · 项目构建入口
+
+让项目提供编译、测试、打包的实际命令，XDocker 负责选定节点上的排队、限额和记录。终端、IDE、CI、Codex、Claude Code、AGY 都可以通过相同的命令行发起任务。前提是该工具允许执行命令，能找到客户端并访问节点。来源标签只用于查找记录，不能证明调用者身份或对应工具已经通过验收。
+
+```text
+项目任务或人工命令
+    ↓
+xdocker-build 客户端  →  读取本机节点设置、生成 Git 快照
+    ↓ SSH 或明确选择的本机 Linux 节点
+xdocker_build_node.py  →  验证主机、请求已有工作站队列
+    ↓ 获得名额，返回就绪信号
+客户端发送快照  →  校验、隔离执行、导出产物、回收目录
+    ↓
+原命令输出和退出码  +  XDocker 的任务队列与读写历史
+```
+
+每个节点有自己的资源预算。连接同一节点、同一服务用户和同一调度目录的任务共享队列。切换节点需要明确选择，不自动转移失败的任务。项目和执行命令需可信，Linux 控制组负责资源限额，任务仍能访问执行用户拥有的文件与网络。
+
+## 已配置节点后如何使用
+
+在项目 Git 仓库里运行。以下前三项只读。第四项只在客户端列出文件和清单摘要，不连接节点。
+
+```sh
+xdocker-build node list
+xdocker-build doctor
+xdocker-build jobs --project XDocker --limit 10
+xdocker-build run --task check-cli --list
+xdocker-build run --task check-cli
+```
+
+最后两条使用 XDocker 自带的 [项目任务](../../../.xdocker/build.yaml)。只发送 scripts 目录，检查三份脚本的语法及调度编号。执行后在「开发工作站 → 资源调度 → 任务队列」按项目和编号核对结果。
+
+通用项目支持直接传参数。例如在 Go 仓库中，先确认所选目录包含完整依赖定义，重型测试使用 build。
+
+```sh
+xdocker-build run --dir backend --list
+xdocker-build run --dir backend --kind test -- go test ./internal/example
+xdocker-build run --kind build -- go build ./...
+xdocker-build run --kind pack --ref HEAD -- sh -ec 'go build -o "$XDOCKER_BUILD_OUT/server" ./cmd/server'
+```
+
+| 命令或选项 | 行为 |
+|---|---|
+| `node list [--json]` | 读取客户端配置，星号表示默认节点 |
+| `doctor [--node NAME] [--json]` | 检查主机名、协议、调度启用状态、采样、资源配置和构建空间。当前负载是否允许各类任务见 blocked，最终额度仍在实际执行前核验 |
+| `jobs [--node NAME] [--project NAME] [--limit N] [--json]` | 读取对应节点的登记记录，运行中优先，默认 20 项，可选 1 到 100。JSON 含完整编号、时间、退出码及用量 |
+| `run --task NAME` | 显式选择项目任务，不能另传目录、类型或命令 |
+| `run --kind KIND -- COMMAND [ARGS...]` | 不经隐式 shell 执行。允许 build、test、pack、backup。正常的备份和恢复沿用专用入口，快照目录不包含业务数据 |
+| `--project NAME` | 覆盖项目名。默认依次取项目配置、Git 根目录名 |
+| `--source NAME` | 覆盖 XDOCKER_BUILD_SOURCE，默认 terminal。名称限 80 字符，以字母、数字或下划线开头，其余还可含点、加号、@、短横线 |
+| `--dir DIR` | Git 根目录内的子目录，同时决定快照范围和执行目录。默认整个仓库 |
+| `--ref REV` | 只使用指定提交中的项目配置及源码。默认工作区包含修改和部分未跟踪源码，working@ 表示基线。正式构建传已核准的完整提交号 |
+| `--list` | 预览筛选结果。提交前重新生成快照，请核对摘要是否一致 |
+| `--node NAME` | 在本机登记的节点中选择。项目里的 node 只检查匹配，不能定义地址或偷偷切换目标 |
+| `--wait SECONDS` | 默认排队最多 1800 秒，0 表示只尝试一次。执行时间不计入排队超时 |
+
+## 在项目里声明任务
+
+仓库根的 `.xdocker/build.yaml` 可选。下例采用普通 YAML，客户端需已安装 PyYAML。自带示例使用 JSON 形式的 YAML，可直接用 Python 标准库读取。建议使用参数数组，字符串形式按 shell 引号规则拆成参数，不自动展开变量或管道。
+
+```yaml
+project: example
+tasks:
+  build:
+    kind: build
+    command: ["make", "build-local"]
+  check:
+    kind: test
+    dir: backend
+    command: ["go", "test", "./internal/example"]
+```
+
+配置只接受 project、可选的 node 和 tasks。每个任务只接受 kind、command、可选的 dir。项目内部选择已有的实际构建命令，禁止再次调用 xdocker-build 或 workstation-run.py。构建进程获得 XDOCKER_JOB_ID，外部工具不得自行设置。需要识别来源时，可以使用 `xdocker-build run --source ci --task check`。
+
+**PowerX 接入边界**　Core 维护 Core 本身的编译、校验和打包。Framework 维护插件公共工具，插件维护自身任务。已有专用入口可在项目维护者确认后将一次执行交给 XDocker，保持原有参数、缓存和发布校验。不会自动改写 Make、powerx-home、px-plugin、现有 SSH 脚本或 AI 工具配置。直接执行的命令仍可绕过排队。不要包裹已经调度过的入口、持久服务或自动创建额外环境的测试。
+
+## 第一次安装
+
+1. 节点先按[工作站指南](workstation.md)启用现有 Linux 原生采集与用户控制组。需要 Python 3.11+、Git、systemd、可用的同一服务用户。使用当前版本的 XDocker 仓库，保留 scripts 与 services/admin 的相对位置。无需新增监听端口或数据库服务。
+2. 构建节点以该用户创建 `~/.config/xdocker/build-node.json`，权限 0600。state 指向**已有**的原生工作站状态目录，runtime 是该用户的私有构建根，两者须为实际绝对目录、权限 0700。节点自行设定目录，客户端无法传入。示例中的路径请按实际部署替换，{uid} 会展开为执行用户编号。
+
+```json
+{
+  "state": "/srv/xdocker/data/native-admin/workstation",
+  "runtime": "/srv/build-{uid}"
+}
+```
+
+3. 客户端需要 Python 3.9+、Git，远程访问还需要 SSH。在客户端安装同版本的单文件命令，将其所在目录加入 PATH。先保存任何已存在的安装和配置。
+
+```sh
+mkdir -p "$HOME/.local/bin" "$HOME/.config/xdocker"
+install -m 755 scripts/xdocker-build "$HOME/.local/bin/xdocker-build"
+```
+
+4. 客户端的 `~/.config/xdocker/build.json` 由当前用户持有，建议 0600。也可用 XDOCKER_BUILD_CONFIG 指向另一个绝对路径。示例中的 lab 是任意别名，ssh 是已有的 SSH 主机别名。确认主机密钥和免交互认证均已配置，hostname 必须匹配节点实际主机名，checkout 是节点上的 XDocker 根目录。运行 doctor 再提交任务。
+
+```json
+{
+  "default": "lab",
+  "nodes": {
+    "lab": {
+      "ssh": "build-host",
+      "hostname": "build-01",
+      "checkout": "/srv/xdocker"
+    }
+  }
+}
+```
+
+在同一 Linux 节点的终端使用时，单独配置该客户端，将 ssh 字段换成 `"local": true`。本机模式也要检查主机和队列，不会在 Mac 上启动构建。
+
+## 快照、回执与异常
+
+- 客户端在内存中构造快照，最多 512 MiB、十万项。默认过滤常见密钥、私有配置、缓存、日志、数据库和产物，拒绝符号链接及私钥文本。未跟踪文件按源码后缀筛选。过滤无法识别所有自定义凭据，务必检查清单并缩小范围。依赖跨目录、子模块、特殊文件或大型仓库时，沿用项目已核实的节点端开发入口。
+- 获得名额后，节点才接收源文件。进入私有 job.* 目录，核对文件类型、路径、逐文件 SHA-256 及清单摘要。任务在 src 内执行，临时文件使用 TMPDIR。标准输入关闭，输出和错误返回客户端。环境提供 XDOCKER_BUILD_REV、XDOCKER_BUILD_SHA256 和 XDOCKER_BUILD_OUT，同步提供 HOME_BUILD_REV、HOME_BUILD_SHA256、HOME_BUILD_OUT 供过渡。原有 home-build 命令独立保留，不会自动转入队列。
+- 成功时只有非空输出目录导出到构建根下的 artifacts-任务编号，包含 .xdocker-receipt.json 和各文件大小及 SHA-256。只放必要交付内容。导出不代表已部署，不自动清理历史产物。不要把凭据、日志或运行数据放入输出目录。
+- 原命令退出码正常透传。排队超时会显示「排队超时，未发送快照」并返回 124。节点或回收失败一般为 125，启动错误也可能为 127。SSH 连接故障可能返回 255。失败不换节点、不回退到本机，也不会自动重放。断线后先用 jobs 查状态，再核对任务回执和目录。
+- 任务根下 .home-task.json 记录项目、任务名、工具号、调度号、来源、提交和路径。前台命令结束后检查同组进程、可见文件引用、挂载、systemd 单元及容器引用，发现占用或检查失败时保留现场。使用者按项目策略复查，不据名称或时间批量删除。撤回客户端前先等待使用者退出，恢复之前的命令和配置，保留工作站队列、共享缓存和已有产物。

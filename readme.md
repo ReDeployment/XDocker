@@ -4,6 +4,8 @@
 
 XDocker 是多网站容器部署仓库：共享入口 Nginx 和 Certbot，各网站独立配置服务、域名和 GHCR 镜像。
 
+开发项目可通过 [xdocker-build](docs/guides/admin/xdocker-build.md) 提交构建、测试和打包任务。节点统一管理[排队、资源限制与读写历史](docs/guides/admin/workstation.md)。
+
 ## 架构
 
 ```text
