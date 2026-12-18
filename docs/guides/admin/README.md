@@ -291,7 +291,7 @@ GitHub 通知的历史补采集、问题处理与证据诊断见 [GitHub 通知�
 
 - [GitHub App 创建、私钥配置、自动续取与更新验收](github-connection.md)
 
-开发任务使用 [xdocker-build](xdocker-build.md) 提交到已配置的构建节点，在[工作站资源调度](workstation.md)查看并发和历史读写。
+在「开发工作站 → 构建管理」查看当前节点，配置节点、项目的接收策略和排队时限，生成客户端与项目配置文件。开发任务使用 [xdocker-build](xdocker-build.md) 提交到已配置的构建节点，在[工作站资源调度](workstation.md)查看并发和历史读写。
 
 应用发现、资源登记、整机与进程指标及有界历史，见 [应用资源监控](application-resources.md)。该功能不增加被观察应用的运行操作权限。
 
