@@ -2,9 +2,13 @@
 
 在原生控制台打开「开发工作站 → 资源调度」。这里显示本机主动登记的任务、当前负载和历史读写。普通查看代码、编辑和讨论不用登记。不同终端、SSH 会话和构建工具需要使用同一用户、同一份本机状态目录，才能共享队列。
 
-## 提交一个前台任务
+## 项目构建与工具接入
 
-在项目工作目录执行。将 XD 指向本机已部署的 XDocker 根目录。示例只查看工具版本。
+新项目使用 [xdocker-build](xdocker-build.md) 提交隔离的 Git 源码快照。节点名称由使用者配置。项目声明构建任务，终端、IDE、AI 工具和 CI 共享相同命令。用 `xdocker-build doctor` 和 `xdocker-build jobs` 核对节点与队列。每条执行链只申请一次名额。
+
+## 在节点已有的隔离目录中直接执行
+
+已由项目管理源码和临时目录时，可直接使用底层入口，无需重复传送源码。将 XD 指向本机已部署的 XDocker 根目录。示例只查看工具版本。
 
 ```sh
 python3 -IB "$XD/scripts/workstation-run.py" --project example --kind test --source ssh -- go version

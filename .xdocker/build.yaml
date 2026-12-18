@@ -1,0 +1,10 @@
+{
+  "project": "XDocker",
+  "tasks": {
+    "check-cli": {
+      "kind": "test",
+      "dir": "scripts",
+      "command": ["python3", "-IB", "-c", "import ast, os, pathlib; assert os.environ['XDOCKER_JOB_ID']; [ast.parse(pathlib.Path(p).read_text()) for p in ('xdocker-build','xdocker_build_node.py','workstation-run.py')]; print('XDocker CLI syntax OK')"]
+    }
+  }
+}
