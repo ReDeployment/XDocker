@@ -396,24 +396,31 @@ def run(base, action):
             else:
                 save(path,state)
                 return
-        if scheduled:
-            reason = hold_reason()
-            if reason:
-                if state.get('deferred', {}).get('reason') != reason:
-                    event(state, action, '延后', reason)
-                state['deferred'] = dict(reason=reason, task=action, at=stamp)
-                save(path,state)
-                return
-        if state.pop('deferred', None):
-            event(state, action, '继续')
-        if action=='restore':
-            request.rename(base/'last-request.json')
-        state['running']=action
-        state.setdefault('attempts',{})[action]=stamp
-        save(path,state)
+        from workstation import Job, enabled
+        station = base.parent/'workstation'
+        ticket = None
+        reason = hold_reason() if scheduled else ''
+        if not reason and enabled(station) and action!='scan':
+            ticket = Job(station,'XDocker','source-'+action,'backup')
+            reason = ticket.acquire(poll=True)
+        if reason:
+            if not scheduled:
+                raise RuntimeError(reason)
+            if state.get('deferred', {}).get('reason') != reason:
+                event(state, action, '延后', reason)
+            state['deferred'] = dict(reason=reason, task=action, at=stamp)
+            save(path,state)
+            return
         scratch=None
         success=False
         try:
+            if state.pop('deferred', None):
+                event(state, action, '继续')
+            if action=='restore':
+                request.rename(base/'last-request.json')
+            state['running']=action
+            state.setdefault('attempts',{})[action]=stamp
+            save(path,state)
             file = base/'scope.json'
             policy['_scope'] = scope.checked(read(file)) if file.exists() or file.is_symlink() else scope.EMPTY
             if action=='scan' or action in DISKS:
@@ -462,14 +469,18 @@ def run(base, action):
             state['errors'][action]=code
             raise
         finally:
-            if scratch is not None:
-                cleanup.finish(policy,scratch,success)
-                if success and scratch['kind']=='drill' and scratch['status']=='waiting':
-                    cleanup.release(policy,scratch,None,immediate=True)
-                cleanup.compact(state)
-            state.pop('running',None)
-            state['heartbeat']=int(time.time())
-            save(path,state)
+            try:
+                if scratch is not None:
+                    cleanup.finish(policy,scratch,success)
+                    if success and scratch['kind']=='drill' and scratch['status']=='waiting':
+                        cleanup.release(policy,scratch,None,immediate=True)
+                    cleanup.compact(state)
+                state.pop('running',None)
+                state['heartbeat']=int(time.time())
+                save(path,state)
+            finally:
+                if ticket:
+                    ticket.finish(0 if success else 1)
 
 
 if __name__=='__main__':

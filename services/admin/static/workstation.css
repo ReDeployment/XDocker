@@ -1,0 +1,39 @@
+.station,.station .vertical-tab-panel,.station .panel {min-width:0;overflow-wrap:anywhere}
+.station .intro,.station-actions,.station-slots li,.station-trend li {display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
+.station .intro {margin-bottom:16px}
+.station .intro p {margin:0}
+.station .panel {margin-bottom:18px}
+.station .station-alert {background:#fff3e8;color:#8b390e;border:1px solid #f2c498;border-radius:10px;padding:14px 16px}
+.station-stats,.station-form {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));padding:20px;gap:18px;align-items:end;margin:0;border:0;min-width:0}
+.station-stats strong {font-size:22px;display:block;margin:6px 0;font-variant-numeric:tabular-nums}
+.station small {display:block;color:var(--muted);margin-top:5px;font-size:12px}
+.station-slots,.station-trend ol {padding:0;margin:0;list-style:none}
+.station-slots li,.station-trend li {padding:15px 20px;border-bottom:1px solid var(--line)}
+.station-slots li:last-child {border-bottom:none}
+.station-slots strong {flex:1 1 100px}
+.station-form label {font-size:13px;min-width:0}
+.station-form input,.station-form select,.station-form button {width:100%;min-width:0;box-sizing:border-box;padding:8px 10px;height:40px;border:1px solid var(--line);border-radius:8px;margin-top:7px;font:inherit}
+.station-form select {background:white}
+.station-note,.station-trend,.station-actions {padding:0 20px 18px;line-height:1.65}
+.station-note {color:var(--muted)}
+.station-actions {justify-content:flex-end}
+.station-trend summary {color:#1f58c9;cursor:pointer}
+.station-trend ol {max-height:300px;overflow:auto}
+.station-trend meter {flex:1;min-width:60px}
+.station .table-scroll {overflow:auto}
+.station table {min-width:510px}
+.station td {font-variant-numeric:tabular-nums}
+@media(max-width:900px){
+  .station .vertical-tabview {display:block}
+  .station .vertical-tab-list {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));position:relative;top:auto;margin-bottom:12px;max-width:100%}
+  .station .vertical-tab-list button {width:100%;padding:9px 6px;white-space:normal}
+  .station .panel-head,.station-form,.station-stats {padding:14px}
+  .station table,.station tbody {display:block;min-width:0;width:100%}
+  .station thead {position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+  .station tr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:1px solid var(--line)}
+  .station td {display:block;min-width:0;padding:10px 14px;border:0;white-space:normal}
+  .station td:first-child,.station td:nth-last-child(3) {grid-column:1/-1}
+  .station td:nth-last-child(2)::before {content:"写入 ";color:var(--muted)}
+  .station td:last-child::before {content:"CPU ";color:var(--muted)}
+  .station td:last-child small::before {content:"内存 "}
+}

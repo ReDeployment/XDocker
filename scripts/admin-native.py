@@ -61,6 +61,10 @@ def main():
             stopping.wait(15)
     worker=threading.Thread(target=sampler,daemon=True) if args.collect else None
     if worker:worker.start()
+    from workstation_monitor import watch
+    monitor=threading.Thread(target=watch,args=(state/'workstation',stopping,not args.without_docker),
+                             daemon=True) if args.collect else None
+    if monitor:monitor.start()
     def shutdown(*unused):
         stopping.set()
         sync_worker.stopping.set()
@@ -75,6 +79,7 @@ def main():
         sync_worker.close()
         activity_worker.join(timeout=2)
         if worker:worker.join(timeout=2)
+        if monitor:monitor.join(timeout=3)
         if gateway_worker:gateway_worker.join(timeout=2)
     raise SystemExit(code)
 
