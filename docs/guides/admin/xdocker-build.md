@@ -41,11 +41,38 @@ xdocker_build_node.py  →  验证主机、请求已有工作站队列
 
 两种入口使用同一个调度器，按项目名精确匹配，不根据目录或来源推断。项目工具继续负责自己的隔离、校验和回收。作用范围内的任务在登记前检查一次开关、类型和时限。被拒绝时没有任务记录，须保留客户端错误。命令的来源文字来自调用方，列表展示保留期内的历史来源，不能证明客户端版本或接入状态。
 
+### PowerX Core 项目命令
+
+已安装 PowerX 项目工具的开发机使用 `powerx-build`。它选择 Core 的源码目录、编译命令与校验步骤，调用 `xdocker-build` 1.1.0 或更新版本提交一次任务。XDocker 客户端负责读取节点设置、生成快照和提交任务。Linux 节点负责排队、资源限制、执行和回收。单独安装 XDocker 客户端不会安装 PowerX 的项目工具。
+
+在 PowerX Core 的 Git 仓库中，先核对节点和快照，再按需要执行。下例的构建使用当前提交。正式交付请指定已经核准的完整提交号。
+
+```sh
+powerx-build doctor
+powerx-build run --task build --ref HEAD --list
+powerx-build run --task build --ref HEAD
+powerx-build jobs --limit 5
+```
+
+| 项目命令 | XDocker 任务类型 | 行为 |
+|---|---|---|
+| `powerx-build test` | test | 默认执行存储预算单元测试，支持传入 Go 测试参数。全树测试或竞态检测等重型请求使用 build |
+| `powerx-build web-test`、`powerx-build pg-test` | build | 管理端安装依赖后测试，或在已授权的情况下运行隔离数据库测试。后者会创建临时容器 |
+| `powerx-build build`、`powerx-build web-build` | build | 后端或管理端试编译，不切换实例 |
+| `powerx-build package COMMIT RELEASE_ID`、`powerx-build web-package COMMIT RELEASE_ID` | pack | 从指定提交打包并生成校验值，不自动发布 |
+| `powerx-build dev-build`、`powerx-build dev-web-build` | build | 为已有开发实例更新流程准备工作区产物，使用八位标识 |
+
+`powerx-build build HEAD` 和 `powerx-build run --task build --ref HEAD` 使用同一条路径。这里的任务名由项目工具解析。直接执行 `xdocker-build run --task` 仍需仓库提供 .xdocker/build.yaml。不要再用另一个调度命令包裹 powerx-build。
+
+在「开发工作站 → 资源调度 → 任务队列」核对项目 PowerX 和来源 powerx-build。通过 `--source` 或 XDOCKER_BUILD_SOURCE 指定来源时，记录显示指定值。来源不会改变项目归属。节点拒绝、排队超时和命令失败都直接返回给调用方。
+
+已迁移的开发机保留旧名 `powerx-home` 指向同一程序，兼容旧脚本的调用和产物校验。实例状态、切换和回滚继续由 Core 的开发脚本处理，只有需要构建的步骤排队。节点别名只在部署配置中选择。
+
 ### PowerX 对照表
 
 | 使用场景 | 项目策略匹配项 | 入口与验收 |
 |---|---|---|
-| Core 后端或管理端 | 建议统一为 PowerX | 在项目入口内将快照交给 xdocker-build run，保留项目的缓存锁、版本、磁盘检查和打包校验。仅修改后台不会把原有 home-build 自动接入 |
+| Core 后端或管理端 | PowerX | 使用 powerx-build，保留项目的缓存锁、版本、磁盘检查和打包校验。直接调用旧的通用 home-build 不会自动排队 |
 | Framework 发布页编译工具 | PowerXPlugin | 采用此调度约定的 publisher-bootstrap 直接申请 build，等待不超过原来的 120 秒 |
 | 已接入的独立插件开发构建 | 工具传入的插件 ID | px-plugin 直接申请 build。先核对已安装版本和项目登记，不能用仓库名代替插件 ID |
 | 插件发布打包 | 每个插件各自的 PluginID | px-plugin 申请 pack。单独配置 PowerXPlugin 不会覆盖所有插件 |
@@ -118,7 +145,7 @@ tasks:
 
 配置只接受 project、可选的 node 和 tasks。每个任务只接受 kind、command、可选的 dir。项目内部选择已有的实际构建命令，禁止再次调用 xdocker-build 或 workstation-run.py。构建进程获得 XDOCKER_JOB_ID，外部工具不得自行设置。需要识别来源时，可以使用 `xdocker-build run --source ci --task check`。
 
-**PowerX 接入边界**　Core 维护 Core 本身的编译、校验和打包。Framework 维护插件公共工具，插件维护自身任务。已有专用入口可在项目维护者确认后将一次执行交给 XDocker，保持原有参数、缓存和发布校验。不会自动改写 Make、powerx-home、px-plugin、现有 SSH 脚本或 AI 工具配置。直接执行的命令仍可绕过排队。不要包裹已经调度过的入口、持久服务或自动创建额外环境的测试。
+**PowerX 接入边界**　Core 维护 Core 本身的编译、校验和打包。Framework 维护插件公共工具，插件维护自身任务。已有专用入口可在项目维护者确认后将一次执行交给 XDocker，保持原有参数、缓存和发布校验。控制台不会自动改写 Make、项目命令、px-plugin、现有 SSH 脚本或 AI 工具配置。直接执行的命令仍可绕过排队。不要包裹已经调度过的入口、持久服务或自动创建额外环境的测试。
 
 ## 第一次安装
 
