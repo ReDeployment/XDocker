@@ -55,6 +55,9 @@ static/**
 !repository_activity.py
 !static/repository_activity.js
 !source_protection_api.py
+!workstation.py
+!static/workstation.js
+!static/workstation.css
 !source_scope.py
 !static/source_protection.js
 !static/source_protection.css

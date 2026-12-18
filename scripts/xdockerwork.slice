@@ -1,0 +1,9 @@
+[Unit]
+Description=XDocker shared development budget (16 logical CPUs)
+
+[Slice]
+CPUAccounting=yes
+CPUQuota=1120%
+MemoryAccounting=yes
+MemoryMax=32G
+MemorySwapMax=0
