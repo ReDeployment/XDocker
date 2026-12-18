@@ -210,6 +210,32 @@ class ClientTest(unittest.TestCase):
                 node.status(['jobs','json','2',''])
         self.assertFalse((self.repo/'usage.sqlite3').exists())
 
+    def test_short_layout_needs_explicit_client_and_node_support(self):
+        _,send,_,_ = self.invoke(['run','--task','check','--artifact-layout','short'])
+        self.assertEqual(send.call_args.args[1][0],'run-short')
+        _,send,_,_ = self.invoke(['run','--task','check'])
+        self.assertEqual(send.call_args.args[1][0],'run')
+
+    def test_short_layout_matches_original_tool_id_preserving_the_full_receipt(self):
+        (self.root/'artifacts-12345678').mkdir()
+        (self.root/'job.abcdabcd').mkdir()
+        with patch.object(node.secrets,'token_hex',side_effect=['12345678','abcdabcd','abc123ef']):
+            job = node.workspace(self.root,'short')
+        self.assertEqual(job.name,'job.abc123ef')
+        out = job/'output'
+        out.mkdir(mode=0o700)
+        (out/'source.txt').write_text('mock')
+        receipt = dict(job_id='e'*32,layout='short',tool_id=job.name)
+        with patch.object(sys,'stderr',new_callable=io.StringIO) as err:
+            node.export(job,receipt)
+        dest = self.root/'artifacts-abc123ef'
+        self.assertIn('Home artifacts: '+str(dest),err.getvalue().splitlines())
+        self.assertEqual(json.loads((dest/'.xdocker-receipt.json').read_text())['job_id'],'e'*32)
+        out.mkdir(mode=0o700)
+        (out/'other').touch()
+        with self.assertRaisesRegex(ValueError,'已存在'):
+            node.export(job,receipt)
+
     def test_receipt_and_unsafe_outputs(self):
         job = self.root/'job.unique'
         out = job/'output'

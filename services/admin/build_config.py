@@ -15,6 +15,8 @@ from workstation import KINDS, block, database, enabled, latest, policy
 NODE_CONFIG = Path.home()/'.config/xdocker/build-node.json'
 # The existing settings table reserves 1 for workstation resource limits.
 BUILD_SETTINGS = 2
+# Keep the v1 rule format readable by earlier consoles. Both rows share one transaction.
+DIRECT_PROJECTS = 3
 DEFAULT_RULE = dict(enabled=True, kinds=list(KINDS), wait=None)
 
 
@@ -57,10 +59,22 @@ def validate_rule(rule):
         raise ValueError('排队上限应留空或填写 0 到 86400 秒的整数')
 
 
+def direct_projects(db):
+    row = db.execute('SELECT value FROM settings WHERE id=?', (DIRECT_PROJECTS,)).fetchone()
+    names = json.loads(row[0]) if row else []
+    if not isinstance(names, list):
+        raise ValueError('本机调度配置异常')
+    for name in names:
+        project_name(name)
+    return names
+
+
 def read_config(db):
     row = db.execute('SELECT value FROM settings WHERE id=?', (BUILD_SETTINGS,)).fetchone()
     if row is None:
-        return dict(revision='initial', node=DEFAULT_RULE.copy(), projects={})
+        if direct_projects(db):
+            raise ValueError('本机调度配置缺少关联策略')
+        return dict(revision='initial', node=DEFAULT_RULE.copy(), projects={}, direct=[])
     data = json.loads(row[0])
     if (not isinstance(data, dict) or set(data) != {'node','projects','revision'}
             or not isinstance(data['projects'], dict) or not isinstance(data['revision'], str)):
@@ -69,12 +83,18 @@ def read_config(db):
     for name, rule in data['projects'].items():
         project_name(name)
         validate_rule(rule)
+    data['direct'] = direct_projects(db)
+    if set(data['direct']) - data['projects'].keys():
+        raise ValueError('本机调度配置缺少关联策略')
     return data
 
 
-def authorize(state, project, kind, wait):
-    project_name(project)
+def authorize(state, project, kind, wait, *, direct=False):
     with database(state) as db:
+        # Unenrolled tools keep their original limits and legacy project names.
+        if direct and project not in direct_projects(db):
+            return wait
+        project_name(project)
         data = read_config(db)
     for label, rule in [('构建节点', data['node']), ('项目 '+project, data['projects'].get(project, DEFAULT_RULE))]:
         if not rule['enabled']:
@@ -94,6 +114,10 @@ def change(data, body):
     if action != 'node':
         keys.add('project')
         project_name(body.get('project'))
+    if action == 'project' and 'direct' in body:
+        keys.add('direct')
+        if type(body['direct']) is not bool:
+            raise ValueError('本机调度开关无效')
     if action != 'reset':
         keys.add('rule')
         validate_rule(body.get('rule'))
@@ -109,6 +133,13 @@ def change(data, body):
         if body['project'] not in data['projects']:
             raise ValueError('该项目已跟随节点')
         del data['projects'][body['project']]
+    if action == 'reset' or 'direct' in body:
+        direct = set(data['direct'])
+        if body.get('direct'):
+            direct.add(body['project'])
+        else:
+            direct.discard(body['project'])
+        data['direct'] = sorted(direct)
     data['revision'] = uuid.uuid4().hex
     return True
 
@@ -145,20 +176,26 @@ def register_build_config(app, state, audit):
                             return jsonify(error='配置已变更，请关闭弹窗并刷新后重新核对'), 409
                     except ValueError as exc:
                         return jsonify(error=str(exc)), 400
-                    db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)',
-                               (BUILD_SETTINGS, json.dumps(data)))
+                    rules = {k:data[k] for k in ('node','projects','revision')}
+                    db.executemany('INSERT OR REPLACE INTO settings VALUES(?,?)',
+                                   [(BUILD_SETTINGS, json.dumps(rules)),
+                                    (DIRECT_PROJECTS, json.dumps(data['direct']))])
                 else:
                     p, sample = policy(db), latest(db)
                     blocked = {k:block(k, sample, p, now) for k in KINDS}
                     projects = [dict(r) for r in db.execute("""
                         SELECT project, max(created) AS last, count(*) AS jobs,
+                            group_concat(DISTINCT source) AS sources,
                             sum(status='running') AS running, sum(status='waiting') AS waiting
                         FROM jobs GROUP BY project ORDER BY last DESC""")]
+                    for item in projects:
+                        item['sources'] = sorted(filter(None, (item['sources'] or '').split(',')))
         except (ValueError, RuntimeError, sqlite3.Error, TypeError, KeyError):
             return jsonify(error='工作站配置或记录无法读取，请检查后重试'), 503
         if write:
             audit('build-config.'+body['action'], body.get('project', socket.gethostname()),
-                  json.dumps(dict(revision=data['revision'], rule=body.get('rule'))))
+                  json.dumps(dict(revision=data['revision'], rule=body.get('rule'),
+                                  direct=body.get('project') in data['direct'])))
             return jsonify(ok=True, config=data)
         return jsonify(enabled=True, writable=writable, config=data, projects=projects, at=now,
                        hostname=socket.gethostname(), checkout=str(checkout), runtime=str(runtime),

@@ -14,7 +14,7 @@ import subprocess as sp
 import sys
 import tarfile
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 PROTOCOL = 'xdocker-build/1'
 TASK_FILE = '.xdocker/build.yaml'
 MAX_BYTES = 512 * 1024**2
@@ -282,6 +282,8 @@ def main():
             p.add_argument('--project')
             p.add_argument('--limit',type=int,choices=range(1,101),default=20,metavar='1..100')
     run.add_argument('--kind',choices=KINDS)
+    run.add_argument('--artifact-layout',choices=('standard','short'),default='standard',
+                     help='产物目录标识，默认完整调度号，short 兼容八位任务目录')
     run.add_argument('--source',default=os.environ.get('XDOCKER_BUILD_SOURCE','terminal'))
     run.add_argument('--project')
     run.add_argument('--task',help='读取 .xdocker/build.yaml 中的任务')
@@ -324,7 +326,9 @@ def main():
     header,payload = snapshot(scope,commit,meta,args.list)
     if args.list:
         return 0
-    return submit(node,['run',project,kind,source,str(args.wait)],header,payload)
+    # A distinct verb prevents old nodes silently producing incompatible artifacts.
+    verb = 'run-short' if args.artifact_layout=='short' else 'run'
+    return submit(node,[verb,project,kind,source,str(args.wait)],header,payload)
 
 
 if __name__ == '__main__':

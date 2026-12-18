@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -12,6 +13,7 @@ import uuid
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(REPO/'services/admin'))
 from workstation import CGROOT, Job, KINDS, enabled
+from build_config import authorize
 
 
 def check_scope(key):
@@ -29,6 +31,10 @@ def check_scope(key):
 
 def run(args, command):
     scope = check_scope(args.entered)
+    # Evaluate once, before registering. A waiting job must not be re-authorized on every poll.
+    wait = authorize(args.state, args.project, args.kind, args.wait, direct=not args.snapshot)
+    if wait < args.wait:
+        print(f'[XDocker] 排队上限已缩短为 {wait} 秒', file=sys.stderr, flush=True)
     job = Job(args.state,args.project,args.source,args.kind,scope,args.entered)
     cancelled = 0
     child = None
@@ -43,7 +49,7 @@ def run(args, command):
     for sig in (signal.SIGTERM,signal.SIGINT,signal.SIGHUP):
         signal.signal(sig,cancel)
     try:
-        deadline = time.monotonic()+args.wait
+        deadline = time.monotonic()+wait
         previous = ''
         while not cancelled:
             reason = job.acquire()
@@ -85,6 +91,7 @@ def main():
     parser.add_argument('--source',default='ssh')
     parser.add_argument('--wait',type=int,default=1800,help='maximum seconds in queue')
     parser.add_argument('--state',type=Path,default=REPO/'data/native-admin/workstation')
+    parser.add_argument('--snapshot', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--entered',help=argparse.SUPPRESS)
     parser.add_argument('command',nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -95,7 +102,7 @@ def main():
         parser.error('工作站未启用，未执行命令')
     if args.entered:
         return run(args,command)
-    if os.getenv('XDOCKER_JOB_ID'):
+    if os.getenv('XDOCKER_JOB_ID') or '/xdockerwork.slice/xdjob-' in Path('/proc/self/cgroup').read_text():
         parser.error('已有任务预算，禁止嵌套排队')
     key = uuid.uuid4().hex
     os.execvp('systemd-run',['systemd-run','--user','--scope','--quiet','--slice=xdockerwork.slice',
@@ -106,6 +113,6 @@ def main():
 if __name__=='__main__':
     try:
         sys.exit(main())
-    except (RuntimeError,OSError,ValueError) as exc:
+    except (RuntimeError,OSError,ValueError,sqlite3.Error,TypeError) as exc:
         print('[XDocker]',exc,file=sys.stderr)
         sys.exit(125)

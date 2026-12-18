@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import signal
 import socket
@@ -22,7 +23,7 @@ RUNNER = REPO/'scripts/workstation-run.py'
 PROTOCOL = 'xdocker-build/1'
 sys.path.insert(0,str(REPO/'services/admin'))
 from workstation import CGROOT, KINDS, block, latest, policy
-from build_config import authorize, locations as node_locations, private, read_config
+from build_config import locations as node_locations, private, read_config
 from docker_api import Docker, DockerError
 
 
@@ -178,6 +179,23 @@ def referenced(job, group):
     return False
 
 
+def workspace(root, layout):
+    if layout == 'standard':
+        return Path(tempfile.mkdtemp(prefix='job.', dir=root))
+    require(layout == 'short', '未知产物目录格式')
+    for _ in range(64):
+        suffix = secrets.token_hex(4)
+        job = root/('job.'+suffix)
+        if os.path.lexists(root/('artifacts-'+suffix)):
+            continue
+        try:
+            job.mkdir(mode=0o700)
+        except FileExistsError:
+            continue
+        return job
+    raise ValueError('无法分配唯一的八位任务目录')
+
+
 def export(job, receipt):
     output = job/'output'
     private(output)
@@ -192,15 +210,21 @@ def export(job, receipt):
         with path.open('rb') as f:
             sha = hashlib.file_digest(f,'sha256').hexdigest()
         items.append(dict(path=str(path.relative_to(output)),size=path.stat().st_size,sha256=sha))
-    dest = job.parent/('artifacts-'+receipt['job_id'])
+    short = receipt.get('layout') == 'short'
+    suffix = job.name.removeprefix('job.') if short else receipt['job_id']
+    require(not short or re.fullmatch('[0-9a-f]{8}',suffix), '任务目录标识无效')
+    dest = job.parent/('artifacts-'+suffix)
     require(not os.path.lexists(dest),'目标产物目录已存在')
     with (output/'.xdocker-receipt.json').open('x') as f:
         json.dump(dict(receipt,artifacts=items,destination=str(dest)),f,ensure_ascii=False)
     output.rename(dest)
     print('XDocker artifacts:',dest,file=sys.stderr,flush=True)
+    if short:
+        # Existing PowerX development switch checks both this marker and the job suffix.
+        print('Home artifacts:',dest,file=sys.stderr,flush=True)
 
 
-def worker(project, kind, source):
+def worker(project, kind, source, layout='standard'):
     key = os.environ.get('XDOCKER_JOB_ID','')
     group = Path('/proc/self/cgroup').read_text().strip().split('::')[-1]
     require(re.fullmatch('[a-f0-9]{32}',key) and group.endswith('/xdockerwork.slice/xdjob-'+key+'.scope'),
@@ -209,11 +233,11 @@ def worker(project, kind, source):
     print(PROTOCOL+' ready',flush=True)
     meta = metadata(sys.stdin.buffer,project,kind,source)
     require(shutil.disk_usage(root).free > meta['size'] + 1024**3,'快照空间不足')
-    job = Path(tempfile.mkdtemp(prefix='job.',dir=root))
+    job = workspace(root, layout)
     private(job)
     identity = job.stat()
     receipt = {k:meta[k] for k in ('revision','branch','sha256','files','size','project','kind','source','scope')}
-    receipt.update(task=meta.get('task',''),job_id=key,workspace=str(job),tool_id=job.name,uid=os.getuid(),
+    receipt.update(layout=layout,task=meta.get('task',''),job_id=key,workspace=str(job),tool_id=job.name,uid=os.getuid(),
                    hostname=socket.gethostname(),created=int(time.time()))
     print('XDocker task',json.dumps(receipt,ensure_ascii=False),file=sys.stderr,flush=True)
     child = None
@@ -283,17 +307,15 @@ def main(argv):
         return worker(*params)
     if verb in ('doctor','jobs'):
         return status([verb,*params])
-    require(verb=='run' and not os.getenv('XDOCKER_JOB_ID'),'禁止重复申请资源')
+    require(verb in ('run','run-short'), '未知构建请求，请核对节点版本')
+    require(not os.getenv('XDOCKER_JOB_ID'),'禁止重复申请资源')
+    layout = 'short' if verb=='run-short' else 'standard'
     project,kind,source,wait = params
     require(kind in KINDS and int(wait)>=0,'调度不可用或参数错误')
     state,_ = locations()
-    effective = authorize(state, project, kind, int(wait))
-    if effective < int(wait):
-        print(f'xdocker-build: 排队上限已缩短为 {effective} 秒', file=sys.stderr)
-    wait = str(effective)
-    os.execv(sys.executable,[sys.executable,'-IB',str(RUNNER),'--state',str(state),'--project',project,'--kind',kind,
+    os.execv(sys.executable,[sys.executable,'-IB',str(RUNNER),'--snapshot','--state',str(state),'--project',project,'--kind',kind,
              '--source',source,'--wait',wait,'--',sys.executable,'-IB',str(Path(__file__).resolve()),
-             PROTOCOL,hostname,'worker',project,kind,source])
+             PROTOCOL,hostname,'worker',project,kind,source,layout])
 
 
 if __name__=='__main__':
