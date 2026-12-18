@@ -19,6 +19,8 @@ on:
       - scripts/smart-monitor*.py
       - scripts/standby-unit.py
       - scripts/admin-native*.py
+      - scripts/*workstation*
+      - scripts/xdockerwork.slice
       - scripts/service-hub.py
       - scripts/repair-powerxdocs-loopback.py
       - scripts/code-sync*.py

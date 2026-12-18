@@ -50,13 +50,13 @@ function stationQueue(d){
       ${stationStats(j)}</tr>`)));
 }
 function stationHistory(d){
-  const options=(key,items)=>Object.entries(items).map(([k,label])=>`<option value="${k}" ${station[key]===k?'selected':''}>${label}</option>`).join('');
+  const options=(key,items)=>Object.entries(items).map(([k,label])=>`<option value="${k}" ${(station.pending||station)[key]===k?'selected':''}>${label}</option>`).join('');
   const filters=`<form id="station-filter" class="station-form">
     <label>统计范围<select name="layer">${options('layer',{process:'进程采样',service:'容器和系统服务',job:'已结束的任务'})}</select></label>
     <label>分组<select name="group">${options('group',{project:'项目汇总',actor:'查看明细'})}</select></label>
     <label>时间跨度<select name="hours">${options('hours',{1:'1 小时',6:'6 小时',24:'24 小时',168:'7 天'})}</select></label>
-    <label>截至北京时间<input type="datetime-local" name="end" value="${esc(station.end)}"></label>
-    <label>查找<input type="search" name="q" maxlength="80" value="${esc(station.q)}" placeholder="项目、进程或来源"></label>
+    <label>截至北京时间<input type="datetime-local" name="end" value="${esc((station.pending||station).end)}"></label>
+    <label>查找<input type="search" name="q" maxlength="80" value="${esc((station.pending||station).q)}" placeholder="项目、进程或来源"></label>
     <button type="submit" class="primary">查询</button></form>`;
   const h=d.history;
   let body='';
@@ -102,6 +102,7 @@ function renderStation(){
     ${verticalTabs('workstation','资源调度',Object.entries(stationTabs).map(([key,label])=>({key,label})),view,body)}</div>`;
   if(selected?.startsWith('view-workstation-'))$(selected)?.focus({preventScroll:true});
   if(!station.busy&&!station.error&&(!d||(view==='history'&&d.enabled&&!d.history)))loadStation();
+  else if(!station.timer&&!station.busy)station.timer=setTimeout(stationTick,15000);
 }
 async function loadStation(){
   if(!loggedIn||current!=='workstation'||station.busy||station.saving)return;
@@ -110,6 +111,7 @@ async function loadStation(){
   if(moduleViews.workstation==='history')params.set('history','1');
   if(station.end)params.set('end',Math.floor(Date.parse(station.end+ '+08:00')/1000));
   clearTimeout(station.timer);
+  station.timer=null;
   station.busy=true;
   station.error='';
   renderStation();
@@ -121,16 +123,17 @@ async function loadStation(){
     if(epoch===stationEpoch){
       station.busy=false;
       renderStation();
-      station.timer=setTimeout(stationTick,15000);
     }
   }
 }
 function stationTick(){
+  station.timer=null;
   if(current!=='workstation'||!loggedIn)return;
-  if(!document.hidden&&['overview','queue'].includes(moduleViews.workstation)&&!document.activeElement?.closest('.station'))loadStation();
+  if(!document.hidden&&['overview','queue'].includes(moduleViews.workstation)&&!document.activeElement?.closest('.station input,.station select'))loadStation();
   else station.timer=setTimeout(stationTick,15000);
 }
 document.addEventListener('input',e=>{
+  if(e.target.form?.id==='station-filter')station.pending=Object.fromEntries(new FormData(e.target.form));
   if(e.target.form?.id==='station-policy'){
     if(!station.draft)station.previous=station.data.policy;
     station.draft=Object.fromEntries(new FormData(e.target.form));
@@ -139,13 +142,17 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('click',e=>{
   if(e.target.closest('[data-station-discard]')){station.draft=null;station.previous=null;station.message='';loadStation();}
-  if(e.target.closest('[data-station-refresh]'))loadStation();
+  if(e.target.closest('[data-station-refresh]')){
+    if(moduleViews.workstation==='history'&&station.pending){Object.assign(station,station.pending);station.pending=null;}
+    loadStation();
+  }
 });
 document.addEventListener('submit',async e=>{
   if(e.target.id==='station-filter'){
     e.preventDefault();
     if(station.busy)return;
     Object.assign(station,Object.fromEntries(new FormData(e.target)));
+    station.pending=null;
     loadStation();
     return;
   }

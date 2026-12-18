@@ -101,6 +101,7 @@ def service_rows(disk, names, coverage):
 class Monitor:
     def __init__(self, root, docker=True):
         self.root, self.docker = root, docker
+        self.boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         self.device = (root/'enabled').read_text().strip()
         self.disk = self.cpu = None
         self.at = self.minute = self.maintenance = 0
@@ -134,7 +135,7 @@ class Monitor:
         for path in ('/','/data'):
             usage = shutil.disk_usage(path)
             disks[path] = round(100*usage.used/(usage.used+usage.free),1)
-        sample = dict(at=now, ready=ready, device=self.device, free=mem['MemAvailable'], cpu=pct,
+        sample = dict(at=now, boot=self.boot, ready=ready, device=self.device, free=mem['MemAvailable'], cpu=pct,
                       dirty=mem['Dirty']+mem['Writeback'], disks=disks, psi=pressure(), latency=delay,
                       rd=rd,wr=wr,seconds=now-self.at if ready else 0,
                       sustained=min(self.delays) if len(self.delays)==3 else 0)

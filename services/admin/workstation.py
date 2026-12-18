@@ -71,6 +71,8 @@ def latest(db):
 def block(kind, sample, p, now):
     if not sample or not 0 <= now - sample['at'] <= 60:
         return '采样中断，等待新数据'
+    if sample.get('boot') and sample['boot'] != Path('/proc/sys/kernel/random/boot_id').read_text().strip():
+        return '系统已重启，等待新数据'
     if not sample.get('ready'):
         return '正在建立磁盘采样基线'
     if sample['free'] < p['stop']*GIB:
@@ -122,6 +124,7 @@ def reap(db, now):
         except (FileNotFoundError, ProcessLookupError):
             pass
         if occupied(row['scope']):
+            db.execute("UPDATE jobs SET reason='主进程已退出，等待子进程结束' WHERE id=? AND reason=''", (row['id'],))
             continue
         db.execute("UPDATE jobs SET status='interrupted',ended=?,reason='任务进程已退出' WHERE id=?",
                    (now, row['id']))
@@ -176,6 +179,14 @@ class Job:
         rd, wr, cpu, peak = counters()
         status = 'interrupted' if reason or code < 0 else 'failed' if code else 'done'
         with database(self.root, write=True) as db:
+            if self.scope:
+                try:
+                    others = (CGROOT/self.scope.lstrip('/')/'cgroup.procs').read_text().split()
+                    if any(int(pid) != os.getpid() for pid in others):
+                        db.execute("UPDATE jobs SET reason='等待同组子进程结束' WHERE id=?",(self.key,))
+                        return
+                except FileNotFoundError:
+                    pass
             db.execute("""UPDATE jobs SET ended=?,status=?,code=?,reason=?,rd=?,wr=?,cpu=?,peak=?
                           WHERE id=? AND """+ACTIVE, (int(time.time()), status, code, reason,
                           rd-self.before[0], wr-self.before[1], cpu-self.before[2], peak, self.key))
@@ -183,12 +194,12 @@ class Job:
 
 def history(db, start, end, layer, q):
     if layer == 'job':
-        src = '(SELECT ended AS at,project,source||" · "||kind AS actor,rd,wr,cpu,peak FROM jobs WHERE started IS NOT NULL)'
+        src = "(SELECT ended AS at,project,source||' · '||kind AS actor,rd,wr,cpu,peak FROM jobs WHERE started IS NOT NULL)"
         params = []
     else:
         src = '(SELECT * FROM usage WHERE layer=?)'
         params = [layer]
-    where = ' FROM '+src+' WHERE at>=? AND at<? AND instr(lower(project||" "||actor),lower(?))>0'
+    where = ' FROM '+src+" WHERE at>=? AND at<? AND instr(lower(project||' '||actor),lower(?))>0"
     params.extend((start, end, q))
     fields = 'sum(rd) rd,sum(wr) wr,round(sum(cpu),2) cpu,max(peak) peak'
     rows = db.execute('SELECT project,actor,'+fields+where+' GROUP BY project,actor ORDER BY wr DESC,rd DESC,cpu DESC LIMIT 100', params)
@@ -220,10 +231,13 @@ def register_workstation(app, state, audit):
             return jsonify(error='调度记录尚未就绪'),503
         with database(root) as db:
             p, sample = policy(db), latest(db)
+            alerts = warnings(sample,p,now)
+            blocked = {k:block(k,sample,p,now) for k in KINDS}
+            sample.pop('boot', None)
             jobs = db.execute("""SELECT id,project,kind,source,status,created,started,ended,reason,code,rd,wr,cpu,peak
                                  FROM jobs ORDER BY ended IS NULL DESC, rowid DESC LIMIT 100""")
-            result = dict(enabled=True, at=now, sample=sample, alerts=warnings(sample,p,now),
-                          blocked={k:block(k,sample,p,now) for k in KINDS}, policy=p, limits=LIMITS,
+            result = dict(enabled=True, at=now, sample=sample, alerts=alerts,
+                          blocked=blocked, policy=p, limits=LIMITS,
                           writable=bool(app.config.get('NATIVE_OPERATIONS_ENABLED')), jobs=list(map(dict,jobs)),
                           since=db.execute('SELECT min(at) FROM samples').fetchone()[0])
             if request.args.get('history')=='1':

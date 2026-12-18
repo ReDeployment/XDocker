@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import shutil
 from pathlib import Path
 import tempfile
 import time
@@ -72,7 +73,7 @@ class WorkstationTest(unittest.TestCase):
     def test_requests_not_consumed(self):
         import source_protection as sp
         base = self.root.parent/'source-protection'
-        base.mkdir()
+        base.mkdir(mode=0o700)
         sp.save(base/'policy.json',dict(enabled=True,host=sp.socket.gethostname(),devices={k:{'uuid':k} for k in sp.DISKS}))
         sp.save(base/'request.json',{'snapshot':'a'*64})
         build = self.job()
@@ -97,6 +98,7 @@ class WorkstationTest(unittest.TestCase):
         start = self.now//60*60+60
         with patch('workstation_monitor.device',side_effect=[('1:0',i,i,i,i*105) for i in range(5)]), \
              patch('workstation_monitor.time.time',side_effect=[start,start+10,start+20,start+30,start+95]), \
+             patch('workstation_monitor.shutil.disk_usage',return_value=shutil.disk_usage('/')), \
              patch('workstation_monitor.service_rows',return_value=[]), \
              patch('workstation_monitor.process_rows',return_value=[]), \
              patch('workstation_monitor.pressure',return_value=0):
