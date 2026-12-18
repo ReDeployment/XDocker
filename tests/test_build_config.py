@@ -71,8 +71,12 @@ class BuildConfigTest(unittest.TestCase):
     def test_pause_precedes_scheduler_and_reset_restores_default(self):
         rev = self.save(enabled=False).get_json()['config']['revision']
         args = [node.PROTOCOL,socket.gethostname(),'run','tool','test','claude','50']
-        with patch.object(node.os,'execv') as runner, patch.object(node.os,'getuid',return_value=self.root.stat().st_uid or 1), \
-                patch.object(node, 'locations', return_value=(self.root,self.root)),patch.object(node.os,'umask'):
+        # Simulate a new caller even when the suite itself is a scheduled job.
+        # No real process or scheduler is invoked and the parent environment is untouched.
+        with patch.object(node,'os') as process, patch.object(node,'locations',return_value=(self.root,self.root)):
+            process.getuid.return_value = 1000
+            process.getenv.return_value = None
+            runner = process.execv
             with self.assertRaisesRegex(ValueError,'项目 tool 已暂停'):
                 node.main(args)
             runner.assert_not_called()

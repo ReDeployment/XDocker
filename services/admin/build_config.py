@@ -30,6 +30,8 @@ def locations(path):
     if not (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077):
         raise ValueError('节点配置须为当前用户的私有文件')
     settings = json.loads(path.read_text())
+    if not isinstance(settings, dict) or not isinstance(settings.get('runtime'), str):
+        raise ValueError('节点配置无效')
     state = Path(settings['state'])
     root = Path(settings['runtime'].replace('{uid}', str(os.getuid())))
     private(root)
@@ -130,7 +132,7 @@ def register_build_config(app, state, audit):
             actual, runtime = locations(NODE_CONFIG)
             if actual != root.resolve() or not checkout.is_absolute() or not (checkout/'scripts/xdocker_build_node.py').is_file():
                 raise ValueError
-        except (KeyError, AttributeError, TypeError, ValueError, OSError):
+        except (KeyError, TypeError, ValueError, OSError):
             return jsonify(error='请检查服务用户的 build-node.json、工作站目录与节点脚本'), 503
         now = int(time.time())
         try:
