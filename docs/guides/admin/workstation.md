@@ -4,7 +4,7 @@
 
 ## 项目构建与工具接入
 
-新项目使用 [xdocker-build](xdocker-build.md) 提交隔离的 Git 源码快照。节点名称由使用者配置。项目声明构建任务，终端、IDE、AI 工具和 CI 共享相同命令。用 `xdocker-build doctor` 和 `xdocker-build jobs` 核对节点与队列。每条执行链只申请一次名额。
+新项目使用 [xdocker-build](xdocker-build.md) 提交隔离的 Git 源码快照。节点名称由使用者配置。项目声明构建任务，终端、IDE、AI 工具和 CI 共享相同命令。用 `xdocker-build doctor` 和 `xdocker-build jobs` 核对节点与队列。每条执行链只申请一次名额。已安装 [PowerX Core 项目命令](xdocker-build.md#powerx-core-项目命令) 的开发机用 `powerx-build` 提交 Core 构建，底层调用 `xdocker-build`。
 
 「开发工作站 → 构建管理」可调整当前节点和项目对 xdocker-build 新提交的接收开关、任务类型与排队时限，也可在浏览器生成客户端和项目配置。见[后台管理构建](xdocker-build.md#在后台管理构建)。直接调用调度器的入口默认遵循本页的资源策略。需要与快照任务共享接收开关、任务类型和时限时，在「项目配置」选择「快照 + 本机调度」。见[项目接入及 PowerX 对照表](xdocker-build.md#已有项目工具怎样接入)。
 
