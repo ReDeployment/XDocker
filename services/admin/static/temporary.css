@@ -1,0 +1,32 @@
+.tmp .tmp-actions,.tmp-strip,.tmp-strip label,.tmp dialog header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.tmp .tmp-actions{flex-wrap:nowrap}
+.tmp .tmp-actions button{width:auto;flex:1;white-space:nowrap}
+.tmp .tmp-strip{padding:12px 20px;background:#f4f7fc;border-block:1px solid var(--line);font-size:13px}
+.tmp-strip span{flex:1;min-width:112px}
+.tmp input.tmp-check{width:17px;height:17px;accent-color:var(--blue);margin:0;cursor:pointer}
+.tmp-sub{color:var(--muted);font-size:12px}
+.tmp .tmp-list,.tmp dialog ul{margin:0;list-style:none;padding:0}
+.tmp-list li{display:grid;grid-template-columns:18px minmax(0,2fr) minmax(120px,.8fr) minmax(110px,1fr) auto;gap:15px;align-items:center;padding:18px 20px;border-bottom:1px solid var(--line);line-height:1.5}
+.tmp-list li:has(input:checked){background:#f2f7ff}
+.tmp-list li.empty{display:block;text-align:center}
+.tmp-list li>*{min-width:0}
+.tmp dialog{border:1px solid var(--line);border-radius:16px;padding:0 22px 22px;width:min(660px,92vw);max-height:84dvh;box-sizing:border-box;color:inherit;overflow:auto;overflow-wrap:anywhere}
+.tmp dialog::backdrop{background:#0f234461}
+.tmp dialog header{justify-content:space-between;position:sticky;top:0;background:white;padding:16px 0;border-bottom:1px solid var(--line)}
+.tmp dialog header h3,.tmp dialog form,.tmp dd{margin:0}
+.tmp dialog li{padding:14px 0;border-top:1px solid var(--line)}
+.tmp dl{display:grid;grid-template-columns:100px minmax(0,1fr);gap:12px;line-height:1.6}
+.tmp dt{color:var(--muted)}
+@media(max-width:1160px){
+ .tmp-list li{grid-template-columns:18px minmax(0,1fr) auto;gap:9px;padding:14px}
+ .tmp-list li div:nth-of-type(2),.tmp-list li div:nth-of-type(3){grid-column:2/-1}
+ .tmp-list li button{grid-row:1;grid-column:3}
+}
+@media(max-width:660px){
+ .tmp .station-form{grid-template-columns:minmax(0,1fr);padding:14px;gap:10px}
+ .tmp .tmp-strip{padding:12px}
+ .tmp dialog{padding-inline:14px}
+ .tmp dl{grid-template-columns:minmax(0,1fr);gap:4px}
+ .tmp dd{margin-bottom:9px}
+ .tmp .intro>div{max-width:100%}
+}

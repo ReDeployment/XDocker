@@ -1,0 +1,210 @@
+"""Cached inventory, serialized collection and ID-only, non-destructive previews."""
+from contextlib import contextmanager
+import fcntl
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from flask import jsonify, request
+from host_metrics import atomic_json, read_json
+from project_identity import identities
+from workstation import enabled
+
+INTERVAL = 6 * 3600
+RETRY = 900
+ROUTE = '/api/resources/temporary'
+REPO = Path(__file__).resolve().parents[2]
+
+
+def read(path):
+    try:
+        return read_json(path)
+    except FileNotFoundError:
+        return {}
+
+
+@contextmanager
+def control(root):
+    fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        info = read(root/'temporary-state.json')
+        yield info
+        atomic_json(root/'temporary-state.json', info)
+    finally:
+        os.close(fd)
+
+
+def schedule(root, docker, stopping):
+    """Use the same host admission control as builds and backups. Never run in a web request."""
+    with control(root) as info:
+        now = int(time.time())
+        if info.get('started') and now-info['started'] < 900:
+            return
+        if not info.get('requested') and now < info.get('next', 0):
+            return
+        info.update(started=now, requested=False, error='')
+    env = os.environ.copy()
+    env.setdefault('XDG_RUNTIME_DIR', '/run/user/'+str(os.getuid()))
+    cmd = [sys.executable, '-IB', str(REPO/'scripts/workstation-run.py'), '--state', str(root),
+           '--project', 'XDocker', '--kind', 'build', '--source', 'inventory', '--wait', '120',
+           '--', 'ionice', '-c', '3', sys.executable, '-IB', str(REPO/'services/admin/temporary_scan.py'),
+           str(root), 'docker' if docker else 'native']
+    code = 125
+    try:
+        with subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL) as child:
+            while child.poll() is None:
+                if stopping.wait(1) or time.time()-now > 720:
+                    child.terminate()
+                    break
+            code = child.wait()
+    finally:
+        message = {0: '', 124: '等待调度超时，稍后重试'}.get(code, '盘点未完成，请检查采集服务日志')
+        with control(root) as info:
+            at = int(time.time())
+            records = [dict(start=now, at=at, error=message)] + info.get('records', [])
+            info.update(started=0, error=message, records=records[:30], next=at+(RETRY if code else INTERVAL))
+
+
+def watch(root, stopping, docker):
+    while not stopping.is_set():
+        try:
+            if enabled(root) and (root/'usage.sqlite3').is_file():
+                info = read(root/'temporary-state.json')
+                if info.get('requested') or time.time() >= info.get('next', 0):
+                    schedule(root, docker, stopping)
+        except Exception as exc:
+            print('XD_TEMPORARY_SCAN_FAILED', type(exc).__name__, file=sys.stderr, flush=True)
+        stopping.wait(10)
+
+
+def grouped(rows, index):
+    """Use confirmed identities only. A similar directory basename is not proof of ownership."""
+    org = index.get('org', {})
+    names = index['names']
+    by_dir = {Path(path): owners for path, owners in index['directories'].items()}
+    owners = {}
+    workspace_names = {g['name'].casefold(): key for key, g in org.get('groups', {}).items()
+                       if g['name'].endswith('Workspace')}
+    scopes = {}
+    def scope(p):
+        if len(p.parts) < 4 or p.parts[1] != 'data' or p.parts[2] not in ('runtime','workspace','worktrees'):
+            return None
+        if p.parts[2] == 'workspace' and p.parts[3] == 'X':
+            return p.parts[:5] if len(p.parts) >= 5 else None
+        return p.parts[:4]
+    for path, projects in by_dir.items():
+        if scope(path):
+            scopes.setdefault(scope(path), set()).update(org.get('members', {}).get(k) for k in projects)
+    for row in rows:
+        p = Path(row['path'])
+        raw = (row['job'] or {}).get('project', '')
+        projects = next((by_dir[q] for q in (p, *p.parents) if q in by_dir), [])
+        project = index['links'].get(raw, raw) if raw else (
+            projects[0] if len(projects) == 1 else owners.get(row['parent'], '') if not projects else '')
+        owners[row['id']] = project
+        group = org.get('members', {}).get(project, '_none')
+        inferred = False
+        area = scope(p)
+        if group == '_none' and not project and area and not projects:
+            # Attribute the workspace only. Never manufacture a project or job ID.
+            name = area[-1].casefold()
+            matches = scopes.get(area, set())
+            if len(matches) == 1 and None not in matches:
+                group = next(iter(matches))
+            elif not matches:
+                group = workspace_names.get(name, workspace_names.get(name+'workspace', '_none'))
+            inferred = group != '_none'
+        row.update(project=project, name=names.get(project, project), group=group, inferred=inferred,
+                   workspace=org.get('groups', {}).get(group, {}).get('name', '未分组'))
+
+
+def preview(data, selected):
+    from temporary_scan import directory, fingerprint
+    rows = {row['id']: row for row in data['rows']}
+    if (not isinstance(selected, list) or not 1 <= len(selected) <= 100 or
+            any(not isinstance(k, str) or k not in rows for k in selected) or len(set(selected)) != len(selected)):
+        raise ValueError('请选择 1 至 100 个不同的盘点项')
+    result = []
+    total = 0
+    for key in selected:
+        row = rows[key]
+        parent = row['parent']
+        overlap = False
+        while parent:
+            if parent in selected:
+                overlap = True
+                break
+            parent = rows[parent]['parent']
+        try:
+            with directory(Path(row['path'])) as fd:
+                changed = fingerprint(os.fstat(fd)) != row['identity']
+        except (OSError, ValueError):
+            changed = True
+        risks = ['目录已变化或无法访问，请重新盘点'] if changed else row['risks']
+        if not overlap:
+            total += row['size']
+        result.append(dict(id=key, overlap=overlap, risks=risks,
+                           status='hold' if changed else row['status']))
+    return dict(items=result, size=total, revision=data['revision'])
+
+
+def register_temporary(app, state, audit):
+    root = Path(state)/'workstation'
+
+    @app.route(ROUTE, methods=['GET', 'POST'])
+    def temporary_status():
+        if not app.config.get('NATIVE_MODE') or not enabled(root):
+            if request.method == 'GET':
+                return jsonify(enabled=False)
+            return jsonify(error='本机未启用工作站'), 409
+        writable = app.config.get('NATIVE_OPERATIONS_ENABLED', False)
+        try:
+            status = read(root/'temporary-state.json')
+            now = int(time.time())
+            if request.method == 'POST':
+                body = request.get_json()
+                if not isinstance(body, dict):
+                    return jsonify(error='请求格式无效'), 400
+                if body == {'action': 'scan'}:
+                    if not writable:
+                        return jsonify(error='当前实例无权请求重新盘点'), 403
+                    with control(root) as info:
+                        if info.get('requested') or (info.get('started') and now-info['started'] < 900):
+                            return jsonify(error='已有待执行的盘点'), 409
+                        if info.get('records') and now-info['records'][0]['at'] < 60:
+                            return jsonify(error='刚刚执行过盘点，请稍后重试'), 409
+                        info.update(requested=now)
+                    audit('temporary.scan', 'workstation', '请求盘点')
+                    return jsonify(queued=True), 202
+                if set(body) != {'action','revision','ids'} or body['action'] != 'preview':
+                    return jsonify(error='仅支持请求盘点和回收预览'), 400
+            report = read(root/'temporary.json')
+            if request.method == 'POST':
+                if not report or body['revision'] != report['revision'] or now-report['at'] > INTERVAL+RETRY:
+                    return jsonify(error='盘点已更新或过期，请刷新或重新盘点后再选'), 409
+                try:
+                    return jsonify(preview(report, body['ids']))
+                except ValueError as exc:
+                    return jsonify(error=str(exc)), 400
+            items = report.get('rows', [])
+            index = identities(app)
+            grouped(items, index)
+            warnings = report.get('warnings', [])
+            if any('扫描不完整' in row['risks'] for row in items):
+                warnings.append('部分目录扫描不完整，占用仅供参考')
+            if index.get('unavailable'):
+                warnings.append('项目登记暂不可用')
+            if report and now-report['at'] > INTERVAL+RETRY:
+                warnings.append('盘点已过期，需重新盘点后预览')
+            if status.get('error'):
+                warnings.append(status['error'])
+            if (status.get('requested') and now-status['requested'] > 90) or (
+                    status.get('started') and now-status['started'] > 900):
+                warnings.append('采集进程未响应，请检查原生控制台的 --collect 设置')
+            return jsonify(enabled=True, writable=writable, report=report, status=status,
+                           warnings=warnings, interval=INTERVAL)
+        except (OSError, ValueError, KeyError, TypeError):
+            return jsonify(error='无法读取盘点记录，请检查状态目录和权限'), 503
