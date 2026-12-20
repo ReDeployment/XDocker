@@ -1,0 +1,269 @@
+"""Local resource registry. Only the scheduler owns jobs. This module never removes files."""
+from contextlib import closing, contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+import time
+import uuid
+
+from build_config import private
+from temporary_scan import directory
+from workstation import database, occupied
+
+STORE = 'resources.sqlite3'
+RENEW = 30
+TTL = 90
+TERMINAL = ('done', 'failed', 'interrupted')
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS resources(
+ id TEXT PRIMARY KEY, path TEXT NOT NULL, dev INTEGER, ino INTEGER, uid INTEGER, kind TEXT,
+ owner TEXT, created INTEGER, revision TEXT, tool TEXT, removed INTEGER);
+CREATE UNIQUE INDEX IF NOT EXISTS live_path ON resources(path) WHERE removed IS NULL;
+CREATE TABLE IF NOT EXISTS leases(
+ resource TEXT, job TEXT, project TEXT, source TEXT, started INTEGER, heartbeat INTEGER,
+ released INTEGER, outcome TEXT, PRIMARY KEY(resource,job));
+CREATE INDEX IF NOT EXISTS live_lease ON leases(job) WHERE released IS NULL;
+CREATE INDEX IF NOT EXISTS recent_lease ON leases(started);
+"""
+
+
+def check(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+@contextmanager
+def registry(state, *, create=False, write=False):
+    private(state)
+    path = state/STORE
+    if create:
+        fd = os.open(path, os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR | os.O_NONBLOCK, 0o600)
+        os.close(fd)
+    st = path.lstat()
+    check(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid()
+          and not st.st_mode & 0o077, '登记文件权限或类型异常')
+    mode = 'rw' if create or write else 'ro'
+    with closing(sqlite3.connect(path.as_uri()+'?mode='+mode, uri=True, timeout=3)) as db:
+        db.row_factory = sqlite3.Row
+        if create:
+            db.executescript(SCHEMA)
+        with db:
+            db.execute('BEGIN IMMEDIATE' if mode == 'rw' else 'BEGIN')
+            yield db
+
+
+def current_job(state):
+    key = os.getenv('XDOCKER_JOB_ID', '')
+    group = Path('/proc/self/cgroup').read_text().strip().split('::')[-1]
+    check(re.fullmatch('[0-9a-f]{32}', key) and group.endswith('/xdockerwork.slice/xdjob-'+key+'.scope'),
+          '必须在调度任务内登记')
+    with database(state) as db:
+        job = db.execute("SELECT id,project,source FROM jobs WHERE id=? AND scope=? AND status='running'",
+                         (key, group)).fetchone()
+    check(job, '调度任务未运行')
+    return dict(job)
+
+
+def safe_label(value):
+    return value if isinstance(value, str) and re.fullmatch(r'[\w./@+-]{1,128}', value) else ''
+
+
+def inspect_resource(base, kind, path, owner, project):
+    private(base)
+    if kind == 'cache':
+        check(path in (base/'go-cache', base/'powerx-core/go-cache'), '不支持的缓存路径')
+    else:
+        pattern = {'job': r'job\.[\w-]+', 'artifact': r'artifacts-[\w-]+'}.get(kind)
+        check(pattern and path.parent == base and re.fullmatch(pattern, path.name), '不支持的资源路径')
+    with directory(path) as fd:
+        st = os.fstat(fd)
+        check(st.st_uid == os.getuid() and not st.st_mode & 0o077, '资源目录必须为本人私有')
+        identity = (st.st_dev, st.st_ino, st.st_uid)
+        if kind == 'cache':
+            return identity, '', ''
+        name = '.home-task.json' if kind == 'job' else '.xdocker-receipt.json'
+        handle = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd)
+        with os.fdopen(handle, 'rb') as stream:
+            info = os.fstat(handle)
+            check(stat.S_ISREG(info.st_mode) and info.st_uid == st.st_uid and info.st_nlink == 1
+                  and info.st_size <= 1024**2, '资源回执无效')
+            data = json.loads(stream.read(1024**2+1))
+    check(isinstance(data, dict) and data.get('uid') == st.st_uid and data.get('project') == project
+          and (data.get('scheduler_job_id') or data.get('job_id')) == owner, '资源回执与任务不匹配')
+    target = data.get('destination') if kind == 'artifact' else data.get('path') or data.get('workspace')
+    check(target == str(path), '资源回执路径不符')
+    revision = data.get('sha256') or data.get('revision') or data.get('commit')
+    return identity, safe_label(revision), safe_label(data.get('tool_id'))
+
+
+def ensure_identity(resource, identity):
+    check(tuple(resource[k] for k in ('dev','ino','uid')) == identity, '目录已更换，需人工复核')
+
+
+def take(db, rid, job, now):
+    db.execute("""INSERT INTO leases VALUES(?,?,?,?,?,?,NULL,NULL)
+                  ON CONFLICT(resource,job) DO UPDATE SET heartbeat=excluded.heartbeat,
+                  released=NULL,outcome=NULL""",
+               (rid, job['id'], job['project'], job['source'], now, now))
+    return rid
+
+
+def register(state, base, kind, path):
+    """One reference per scheduler job. A cache has no exclusive project owner."""
+    with registry(state, create=True) as db:
+        job = current_job(state)
+        identity, revision, tool = inspect_resource(base, kind, path, job['id'], job['project'])
+        existing = db.execute('SELECT * FROM resources WHERE path=? AND removed IS NULL', (str(path),)).fetchone()
+        now = int(time.time())
+        if existing:
+            ensure_identity(existing, identity)
+            check(existing['kind'] == kind and (kind == 'cache' or existing['owner'] == job['id']),
+                  '另一个任务已登记该目录')
+            rid = existing['id']
+        else:
+            rid = uuid.uuid4().hex
+            db.execute('INSERT INTO resources VALUES(?,?,?,?,?,?,?,?,?,?,NULL)',
+                       (rid, str(path), *identity, kind, job['id'] if kind != 'cache' else None,
+                        now, revision, tool))
+        return take(db, rid, job, now)
+
+
+def operate(state, base, action, rid):
+    """Borrow an existing artifact/cache, renew or drop only this job's reference."""
+    with registry(state, write=True) as db:
+        job = current_job(state)
+        item = db.execute('SELECT * FROM resources WHERE id=? AND removed IS NULL', (rid,)).fetchone()
+        check(item, '资源不存在或已收尾')
+        now = int(time.time())
+        if action == 'acquire':
+            check(item['kind'] in ('artifact', 'cache'), '私有任务目录不能借用')
+            owner = db.execute('SELECT project FROM leases WHERE resource=? AND job=?',
+                               (rid, item['owner'])).fetchone()
+            identity, revision, tool = inspect_resource(base, item['kind'], Path(item['path']),
+                                                         item['owner'], owner['project'] if owner else '')
+            ensure_identity(item, identity)
+            check((revision, tool) == (item['revision'], item['tool']), '资源回执已变化')
+            return take(db, rid, job, now)
+        args = (now, rid, job['id'])
+        if action == 'release':
+            check(item['owner'] != job['id'], '自建目录随调度任务收尾')
+            db.execute("""UPDATE leases SET released=?, outcome='released'
+                          WHERE resource=? AND job=? AND released IS NULL""", args)
+            check(db.execute('SELECT 1 FROM leases WHERE resource=? AND job=?', args[1:]).fetchone(),
+                  '当前任务没有此引用')
+        else:
+            check(action == 'renew' and db.execute("""UPDATE leases SET heartbeat=? WHERE resource=?
+                  AND job=? AND released IS NULL""", args).rowcount, '当前任务没有有效引用')
+        return rid
+
+
+@contextmanager
+def retiring(state, base, rid, path):
+    """Only the snapshot worker may confirm disposal of its exclusive, pinned scratch directory."""
+    with registry(state, write=True) as db:
+        job = current_job(state)
+        row = db.execute("""SELECT * FROM resources WHERE id=? AND path=? AND kind='job'
+                            AND owner=? AND removed IS NULL""", (rid, str(path), job['id'])).fetchone()
+        refs = list(db.execute('SELECT job FROM leases WHERE resource=? AND released IS NULL', (rid,)))
+        check(row and len(refs) == 1 and refs[0]['job'] == job['id'], '无法确认任务独占目录')
+        identity, revision, tool = inspect_resource(base, 'job', path, job['id'], job['project'])
+        ensure_identity(row, identity)
+        check((revision, tool) == (row['revision'], row['tool']), '任务回执已变化')
+    # No other job can acquire this private path. Never hold a write lock during filesystem I/O.
+    yield
+    check(not os.path.lexists(path), '任务目录仍存在')
+    with registry(state, write=True) as db:
+        db.execute('UPDATE resources SET removed=? WHERE id=?', (int(time.time()), rid))
+
+
+def reconcile(state, only=None):
+    """Heartbeat from actual scope occupancy, never from a deadline alone."""
+    if not (state/STORE).exists():
+        return
+    now = int(time.time())
+    with registry(state, write=True) as db, database(state) as jobs:
+        pending = db.execute("""SELECT DISTINCT job FROM leases WHERE released IS NULL
+                              AND (? IS NULL OR job=?)""", (only, only)).fetchall()
+        for entry in pending:
+            key = entry['job']
+            job = jobs.execute('SELECT status,ended,scope FROM jobs WHERE id=?', (key,)).fetchone()
+            if not job or not job['scope'] or not job['scope'].endswith('/xdockerwork.slice/xdjob-'+key+'.scope'):
+                continue
+            busy = occupied(job['scope'])
+            if job['status'] in TERMINAL and job['ended'] and not busy:
+                db.execute('UPDATE leases SET released=?,outcome=? WHERE job=? AND released IS NULL',
+                           (job['ended'], job['status'], key))
+            elif job['status'] == 'running' and busy:
+                db.execute('UPDATE leases SET heartbeat=? WHERE job=? AND released IS NULL AND heartbeat<=?',
+                           (now, key, now-RENEW))
+
+
+def ledger_view(state, rows, now):
+    """UI history is bounded. Inventory protections always include ALL outstanding references."""
+    try:
+        (state/STORE).lstat()
+    except FileNotFoundError:
+        return dict(at=now, entries=[], ready=False)
+    with registry(state) as db:
+        refs = {}
+        for ref in db.execute('SELECT resource,heartbeat FROM leases WHERE released IS NULL'):
+            group = refs.setdefault(ref['resource'], dict(active=0, uncertain=0))
+            field = 'active' if 0 <= now-ref['heartbeat'] <= TTL else 'uncertain'
+            group[field] += 1
+        entries = []
+        for item in db.execute("""SELECT l.*,r.path,r.kind,r.tool,r.revision,r.removed,r.owner
+               FROM leases l JOIN resources r ON r.id=l.resource
+               WHERE l.released IS NULL OR l.rowid IN
+                 (SELECT rowid FROM leases WHERE released IS NOT NULL ORDER BY started DESC,rowid DESC LIMIT 500)
+               ORDER BY l.released IS NULL DESC,l.started DESC,l.rowid DESC"""):
+            entry = dict(item)
+            entry.update(refs.get(item['resource'], dict(active=0, uncertain=0)))
+            if not entry['released']:
+                entry['outcome'] = 'active' if 0 <= now-entry['heartbeat'] <= TTL else 'uncertain'
+            entries.append(entry)
+
+        matched = {}
+        paths = [r['path'] for r in rows if r['kind'] in ('job', 'artifact')]
+        for i in range(0, len(paths), 400):
+            block = paths[i:i+400]
+            for found in db.execute("""SELECT r.*,l.project,l.outcome,l.released
+                    FROM resources r JOIN leases l ON r.id=l.resource AND r.owner=l.job
+                    WHERE removed IS NULL AND r.path IN ("""+','.join('?'*len(block))+')', block):
+                matched[found['path']] = found
+
+    by_id = {r['id']: r for r in rows}
+    for row in rows:
+        root = row
+        while root['parent'] and root['path'] not in matched:
+            root = by_id[root['parent']]
+        saved = matched.get(root['path'])
+        if not saved:
+            continue
+        counts = refs.get(saved['id'], dict(active=0, uncertain=0))
+        row['lease'] = dict(resource=saved['id'], **counts)
+        blockers = []
+        if list(root['identity'][:3]) != [saved[k] for k in ('dev','ino','uid')] or (
+                root['job'] and root['job']['id'] != saved['owner']):
+            blockers.append('登记与盘点身份不符，需重新核对')
+        else:
+            if not row['job']:
+                row['job'] = dict(id=saved['owner'], project=saved['project'],
+                                  status=saved['outcome'] or 'running', ended=saved['released'])
+            if saved['released']:
+                days = 7 if saved['kind'] == 'artifact' else int(saved['outcome'] != 'done')
+                row['reviewAt'] = max(row.get('reviewAt') or 0, max(saved['released'], row['modified'])+days*86400)
+                if row['reviewAt'] > now:
+                    blockers.append('仍在保留期')
+                if saved['outcome'] == 'interrupted':
+                    blockers.append('任务中断，需核实现场')
+        if counts['active']:
+            blockers.insert(0, '仍有任务引用')
+        if counts['uncertain']:
+            blockers.insert(0, '续租中断，需核实使用者')
+        if blockers:
+            row['status'] = 'hold'
+            row['risks'] = list(dict.fromkeys(blockers+row['risks']))
+    return dict(at=now, entries=entries, ready=True)

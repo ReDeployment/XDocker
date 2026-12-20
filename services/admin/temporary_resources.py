@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import fcntl
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import time
@@ -11,6 +12,7 @@ from flask import jsonify, request
 from host_metrics import atomic_json, read_json
 from project_identity import identities
 from workstation import enabled
+from resource_leases import ledger_view
 
 INTERVAL = 6 * 3600
 RETRY = 900
@@ -182,6 +184,15 @@ def register_temporary(app, state, audit):
                 if set(body) != {'action','revision','ids'} or body['action'] != 'preview':
                     return jsonify(error='仅支持请求盘点和回收预览'), 400
             report = read(root/'temporary.json')
+            items = report.get('rows', [])
+            try:
+                leases = ledger_view(root, items, now)
+            except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+                if request.method == 'POST':
+                    return jsonify(error='无法核实资源登记，暂不提供预览'), 503
+                leases = dict(at=now, entries=[], error='资源登记暂不可用，所有目录暂时保留')
+                for item in items:
+                    item.update(status='hold', risks=['资源登记不可读']+item['risks'])
             if request.method == 'POST':
                 if not report or body['revision'] != report['revision'] or now-report['at'] > INTERVAL+RETRY:
                     return jsonify(error='盘点已更新或过期，请刷新或重新盘点后再选'), 409
@@ -189,10 +200,13 @@ def register_temporary(app, state, audit):
                     return jsonify(preview(report, body['ids']))
                 except ValueError as exc:
                     return jsonify(error=str(exc)), 400
-            items = report.get('rows', [])
             index = identities(app)
             grouped(items, index)
             warnings = report.get('warnings', [])
+            if leases.get('error'):
+                warnings.append(leases['error'])
+            elif any(e['outcome'] == 'uncertain' for e in leases['entries']):
+                warnings.append('部分资源续租中断，请在「资源登记」核实使用者')
             if any('扫描不完整' in row['risks'] for row in items):
                 warnings.append('部分目录扫描不完整，占用仅供参考')
             if index.get('unavailable'):
@@ -205,6 +219,6 @@ def register_temporary(app, state, audit):
                     status.get('started') and now-status['started'] > 900):
                 warnings.append('采集进程未响应，请检查原生控制台的 --collect 设置')
             return jsonify(enabled=True, writable=writable, report=report, status=status,
-                           warnings=warnings, interval=INTERVAL)
+                           warnings=warnings, interval=INTERVAL, leases=leases)
         except (OSError, ValueError, KeyError, TypeError):
             return jsonify(error='无法读取盘点记录，请检查状态目录和权限'), 503
