@@ -57,7 +57,7 @@ function tempRows(rows,view){
   </form>`;
   const list=page.map(r=>`<li>
     <input type="checkbox" class="tmp-check" data-tmp-item="${r.id}" aria-label="选择 ${esc(r.path)}" ${sel.has(r.id)?'checked':''}>
-    <div><strong>${esc(r.name||r.path.split('/').pop())}</strong> <span class="tmp-sub">${esc(r.workspace)}</span>
+    <div><strong>${esc(r.name||r.path.split('/').pop())}</strong> <span class="tmp-sub">${esc(r.workspace)}${r.inferred?' · 目录推断':''}</span>
       <small>${esc(r.path)}</small><small>${tempKinds[r.kind]}${r.parent?' · 已计入上层目录':''}</small></div>
     <div><strong>${stationSize(r.size)}</strong><small>${stationTime(r.modified)}</small></div>
     <div>${tempStatus(r)}<small>${esc(r.risks[0])}${r.risks.length>1?' 等 '+r.risks.length+' 项':''}</small></div>
@@ -125,9 +125,11 @@ function renderTemporaryTimer(ui){
 }
 async function tempRead(scan=false){
   const ui=tempUI;
-  if(ui!==tempUI||ui.busy||current!=='temporary'||!loggedIn)return;
+  if(ui.busy||current!=='temporary'||!loggedIn)return;
   clearTimeout(ui.timer);ui.busy=true;ui.error='';ui.message='';renderTemporary(true);
   try{
+    if(!scan&&!connection.ready)await checkConnection();
+    if(ui!==tempUI)return;
     if(scan)await api('resources/temporary',{action:'scan'});
     if(ui!==tempUI)return;
     const data=await api('resources/temporary');
@@ -146,7 +148,7 @@ function tempDialog(title,html){
 }
 function tempDetails(r){
   const git=r.git,job=r.job;
-  const pairs=[['路径',r.path],['项目',r.project||'未确认'],['Workspace',r.workspace],['目录属主','UID '+r.owner],
+  const pairs=[['路径',r.path],['项目',r.project||'未确认'],['Workspace',r.workspace+(r.inferred?'（按目录推断，未认领项目）':'')],['目录属主','UID '+r.owner],
     ['占用',stationSize(r.size)+(r.parent?' · 已包含在外层目录':'')],['最近修改',stationTime(r.modified)],
     ['调度任务',job?job.id+' · '+(stationStates[job.status]||job.status):'未匹配'],['最早复核',stationTime(r.reviewAt)]];
   if(git)pairs.push(['源码盘点',stationTime(tempUI.data.report.sourceAt)],['分支 / 提交',(git.branch||'—')+' · '+(git.head||'—')],

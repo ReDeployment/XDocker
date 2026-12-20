@@ -18,7 +18,7 @@ from workstation import database
 
 MAX_ROWS = 2400
 MAX_ENTRIES = 4000000
-DEPENDENCIES = {'node_modules', '.venv', '__pycache__', 'go-build', 'gocache'}
+DEPENDENCIES = {'node_modules', '.venv', 'venv', 'go-build', 'gocache'}
 EXCLUDE = {'go-cache', 'powerx-core', 'go-mod', '.pnpm-store', 'node_modules', 'shared', 'cache'}
 SENSITIVE = {'backup', 'backups', 'uploads', 'postgres', 'pgdata', 'private', 'rollback',
              'current', 'previous', 'secrets', 'storage', '.env'}
@@ -111,7 +111,7 @@ def discover(data, projects, warnings):
     # Include siblings of registered checkouts, even if Git metadata is absent.
     parents = {work} | {Path(k).parent for k in projects if Path(k).is_relative_to(work)
                         and projects[k].get('category') == 'project'}
-    for parent in parents:
+    for parent in sorted(parents):
         for p in children(parent, warnings):
             if p.name.startswith('.') and re.search(r'-(build|test|verify|audit|retirement|authoring)[.-]', p.name):
                 found.setdefault(p, 'copy')
@@ -236,6 +236,8 @@ def classify(row, now):
         row['reviewAt'] = max(job['ended'], row['modified']) + days*DAY
         if row['reviewAt'] > now:
             risks.add('仍在保留期')
+    if row['kind'] == 'dependency' and not job and '扫描不完整' in risks:
+        risks.add('依赖内容未核实')
     row['status'] = 'hold' if risks else 'review'
     row['risks'] = sorted(risks) or (['核实交付与恢复需要'] if job else ['缺少任务归属，需人工核实'])
     if row['kind'] in ('tree', 'copy') and not row['git']:
@@ -268,6 +270,8 @@ class Inventory:
         for row in self.rows:
             if row['job'] and row['job']['status'] in ('waiting', 'running'):
                 row['risks'].add('运行中')
+            if row['kind'] == 'tree':
+                row['risks'].add('工作树需核实使用者')
         add_references(self.rows, self.refs)
         now = int(time.time())
         for row in self.rows:

@@ -44,7 +44,11 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await click('[data-tmp-item="item-20"]');
   await click('#view-temporary-trees');await click('#view-temporary-jobs');
   assert.equal(await $('[data-tmp-item="item-20"]').isChecked(),true);
-  await click('[data-tmp=preview]');await $('#tmp-dialog[open]').waitFor();
+  await click('[data-tmp=preview]');
+  await $('#tmp-dialog[open]').waitFor().catch(async e=>{
+    console.error('preview failed',width,errors,await $('.tmp [role=alert],.tmp-strip').allTextContents());
+    throw e;
+  });
   assert.match(await $('#tmp-dialog').innerText(),/实际释放 0 B/);
   await layout();await page.keyboard.press('Escape');
   await click('[data-tmp-detail]');await $('#tmp-dialog[open]').waitFor();

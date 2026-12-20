@@ -120,6 +120,19 @@ class TemporaryTests(unittest.TestCase):
         api.grouped(rows,index)
         self.assertTrue(all(r['group']=='_none' for r in rows))
 
+    def test_infer_only_workspace_from_common_root(self):
+        self.prepare()
+        rows = self.collect()['rows']
+        for row in rows:
+            row['path'] = '/data/runtime/padelu/dev/artifacts/task'
+        index = dict(names={}, links={}, directories={'/data/runtime/padelu/server':['one','two']},
+                     org=dict(members={'one':'A','two':'A'},groups={'A':dict(name='PadelUWorkspace')}))
+        api.grouped(rows,index)
+        self.assertTrue(all(r['inferred'] and r['group']=='A' and not r['project'] for r in rows))
+        index['org']['members']['two'] = 'B'
+        api.grouped(rows,index)
+        self.assertTrue(all(r['group']=='_none' for r in rows))
+
     def test_read_only_manual_trigger_and_scheduled_retry(self):
         self.assertEqual(self.client.get(api.ROUTE).status_code,401)
         self.prepare()

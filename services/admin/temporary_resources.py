@@ -86,8 +86,18 @@ def grouped(rows, index):
     names = index['names']
     by_dir = {Path(path): owners for path, owners in index['directories'].items()}
     owners = {}
-    workspace_names = {g['name']: key for key, g in org.get('groups', {}).items()
+    workspace_names = {g['name'].casefold(): key for key, g in org.get('groups', {}).items()
                        if g['name'].endswith('Workspace')}
+    scopes = {}
+    def scope(p):
+        if len(p.parts) < 4 or p.parts[1] != 'data' or p.parts[2] not in ('runtime','workspace','worktrees'):
+            return None
+        if p.parts[2] == 'workspace' and p.parts[3] == 'X':
+            return p.parts[:5] if len(p.parts) >= 5 else None
+        return p.parts[:4]
+    for path, projects in by_dir.items():
+        if scope(path):
+            scopes.setdefault(scope(path), set()).update(org.get('members', {}).get(k) for k in projects)
     for row in rows:
         p = Path(row['path'])
         raw = (row['job'] or {}).get('project', '')
@@ -96,11 +106,18 @@ def grouped(rows, index):
             projects[0] if len(projects) == 1 else owners.get(row['parent'], '') if not projects else '')
         owners[row['id']] = project
         group = org.get('members', {}).get(project, '_none')
-        if group == '_none' and not project and p.is_relative_to('/data/workspace'):
-            matches = {workspace_names[name] for name in p.parts[3:5] if name in workspace_names}
-            if len(matches) == 1:
-                group = matches.pop()
-        row.update(project=project, name=names.get(project, project), group=group,
+        inferred = False
+        area = scope(p)
+        if group == '_none' and not project and area and not projects:
+            # Attribute the workspace only. Never manufacture a project or job ID.
+            name = area[-1].casefold()
+            matches = scopes.get(area, set())
+            if len(matches) == 1 and None not in matches:
+                group = next(iter(matches))
+            elif not matches:
+                group = workspace_names.get(name, workspace_names.get(name+'workspace', '_none'))
+            inferred = group != '_none'
+        row.update(project=project, name=names.get(project, project), group=group, inferred=inferred,
                    workspace=org.get('groups', {}).get(group, {}).get('name', '未分组'))
 
 
