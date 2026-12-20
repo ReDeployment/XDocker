@@ -185,6 +185,9 @@ def register_temporary(app, state, audit):
                     return jsonify(error='仅支持请求盘点和回收预览'), 400
             report = read(root/'temporary.json')
             items = report.get('rows', [])
+            if request.method == 'POST' and (
+                    not report or body['revision'] != report['revision'] or now-report['at'] > INTERVAL+RETRY):
+                return jsonify(error='盘点已更新或过期，请刷新或重新盘点后再选'), 409
             try:
                 leases = ledger_view(root, items, now)
             except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
@@ -194,8 +197,6 @@ def register_temporary(app, state, audit):
                 for item in items:
                     item.update(status='hold', risks=['资源登记不可读']+item['risks'])
             if request.method == 'POST':
-                if not report or body['revision'] != report['revision'] or now-report['at'] > INTERVAL+RETRY:
-                    return jsonify(error='盘点已更新或过期，请刷新或重新盘点后再选'), 409
                 try:
                     return jsonify(preview(report, body['ids']))
                 except ValueError as exc:

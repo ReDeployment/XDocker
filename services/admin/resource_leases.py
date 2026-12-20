@@ -179,14 +179,13 @@ def retiring(state, base, rid, path):
         db.execute('UPDATE resources SET removed=? WHERE id=?', (int(time.time()), rid))
 
 
-def reconcile(state, only=None):
+def reconcile(state):
     """Heartbeat from actual scope occupancy, never from a deadline alone."""
     if not (state/STORE).exists():
         return
     now = int(time.time())
     with registry(state, write=True) as db, database(state) as jobs:
-        pending = db.execute("""SELECT DISTINCT job FROM leases WHERE released IS NULL
-                              AND (? IS NULL OR job=?)""", (only, only)).fetchall()
+        pending = db.execute("SELECT DISTINCT job FROM leases WHERE released IS NULL").fetchall()
         for entry in pending:
             key = entry['job']
             job = jobs.execute('SELECT status,ended,scope FROM jobs WHERE id=?', (key,)).fetchone()
@@ -237,7 +236,10 @@ def ledger_view(state, rows, now):
     by_id = {r['id']: r for r in rows}
     for row in rows:
         root = row
+        seen = set()
         while root['parent'] and root['path'] not in matched:
+            check(root['id'] not in seen, '盘点目录关系异常')
+            seen.add(root['id'])
             root = by_id[root['parent']]
         saved = matched.get(root['path'])
         if not saved:

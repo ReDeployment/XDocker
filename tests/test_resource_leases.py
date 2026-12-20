@@ -7,6 +7,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+import xdocker_build_node as node
+
 import resource_leases as leases
 from temporary_resources import preview
 from temporary_scan import fingerprint
@@ -44,7 +46,39 @@ class LeaseTests(unittest.TestCase):
         return path
 
     def view(self, rows=None, now=None):
-        return leases.ledger_view(self.state, rows or [], now or self.now)['entries']
+        return leases.ledger_view(self.state, rows or [], now or int(time.time()))['entries']
+
+    def run_worker(self, busy):
+        key = self.owner['id']
+        meta = dict(revision='a'*40, branch='feat/test', sha256='0'*64, files=1, size=2,
+                    project='PowerX', source='terminal', kind='test', scope='.', command=['mock'])
+        def unpack(stream, manifest, src):
+            (src.parent/'output/result.txt').write_text('ok')
+        with (patch.dict(os.environ, XDOCKER_JOB_ID=key),
+              patch.object(Path, 'read_text', return_value='0::/xdockerwork.slice/xdjob-'+key+'.scope'),
+              patch.object(node,'locations',return_value=(self.state,self.base)),
+              patch.object(node,'metadata',return_value=meta),
+              patch.object(node,'unpack',side_effect=unpack),
+              patch.object(node.signal,'signal'), patch.object(node.sp,'Popen') as proc,
+              patch.object(node,'referenced',return_value=busy)):
+            proc.return_value.wait.return_value = 0
+            return node.worker('PowerX','test','terminal')
+
+    def test_worker_registers_before_work_and_records_only_confirmed_cleanup(self):
+        self.assertEqual(self.run_worker(False),0)
+        resources = {r['kind']: r for r in self.view()}
+        self.assertEqual(set(resources),{'job','artifact','cache'})
+        self.assertTrue(resources['job']['removed'])
+        self.assertFalse(Path(resources['job']['path']).exists())
+        self.assertTrue((Path(resources['artifact']['path'])/'result.txt').exists())
+        self.assertTrue(self.cache.is_dir())
+
+    def test_worker_external_reference_keeps_workspace(self):
+        self.assertEqual(self.run_worker(True),125)
+        resources = {r['kind']: r for r in self.view()}
+        self.assertEqual(set(resources),{'job','cache'})
+        self.assertFalse(resources['job']['removed'])
+        self.assertTrue((Path(resources['job']['path'])/'output/result.txt').exists())
 
     def test_no_job_spoofing(self):
         self.mock.stop()
