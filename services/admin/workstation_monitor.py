@@ -191,6 +191,11 @@ def watch(root, stopping, docker):
                 if sampler is None:
                     sampler = Monitor(root,docker)
                 sampler.collect()
+                try:
+                    from resource_leases import reconcile
+                    reconcile(root)
+                except Exception as exc:
+                    print('XD_RESOURCE_RECONCILE_FAILED', type(exc).__name__, file=sys.stderr, flush=True)
             else:
                 sampler = None
         except Exception as exc:

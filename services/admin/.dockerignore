@@ -61,6 +61,7 @@ static/**
 !workstation.py
 !temporary_resources.py
 !temporary_scan.py
+!resource_leases.py
 !static/temporary.js
 !static/temporary.css
 !project_identity.py

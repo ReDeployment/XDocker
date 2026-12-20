@@ -1,0 +1,37 @@
+#!/usr/bin/env -S python3 -IB
+"""Manage this scheduled job's references to resources on the execution node."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'services/admin'))
+from build_config import locations, NODE_CONFIG
+from resource_leases import operate, register
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='action', required=True)
+    create = commands.add_parser('register')
+    create.add_argument('kind', choices=['job', 'cache', 'artifact'])
+    create.add_argument('path', type=Path)
+    for action in ('acquire', 'renew', 'release'):
+        commands.add_parser(action).add_argument('resource_id')
+    args = parser.parse_args()
+    state, base = locations(NODE_CONFIG)
+    if args.action == 'register':
+        rid = register(state, base, args.kind, args.path)
+    else:
+        rid = operate(state, base, args.action, args.resource_id)
+    print(json.dumps(dict(version=1, resource_id=rid, job_id=os.environ['XDOCKER_JOB_ID'], action=args.action)))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, sqlite3.Error, RuntimeError) as exc:
+        print('xdocker-resource:', str(exc) if type(exc) is ValueError else type(exc).__name__, file=sys.stderr)
+        sys.exit(125)

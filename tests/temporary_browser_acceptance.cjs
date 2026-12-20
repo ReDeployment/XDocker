@@ -7,6 +7,9 @@ const rows=Array.from({length:47},(_,i)=>({
   project:'app',name:'示例项目',group:'a',workspace:'DemoWorkspace',size:100000-i,
   modified:1720000000,risks:['核实任务'],status:'review',kind:i===46?'tree':'job'
 }));
+const leases={at:1720000000,entries:rows.map((_,i)=>({resource:'cache',path:'/runtime/go-cache',
+  kind:'cache',job:'task-'+i,project:'demo',source:i?'terminal':'agy',active:1,uncertain:1,
+  heartbeat:1720000000,started:1720000000,outcome:i===0?'active':i===1?'uncertain':'done',released:i>1?1720000000:null}))};
 const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},jobs:[],events:[],instances:[],
   services:[],sites:[],certificates:[],notifications:[],projects:[]};
 (async()=>{
@@ -30,7 +33,7 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
         assert.equal(body.action,'preview');assert.equal(body.ids.length,21);previewed++;
         return route.fulfill({json:{size:123456,items:rows.filter(r=>body.ids.includes(r.id))}});
       }
-      return route.fulfill({json:{enabled:true,writable:false,status:{},report:{at:1720000000,revision:'test',rows}}});
+      return route.fulfill({json:{enabled:true,writable:false,leases,status:{},report:{at:1720000000,revision:'test',rows}}});
     }
     return route.fulfill({json:fallback});
   });
@@ -42,6 +45,15 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   assert.equal(await $('[data-tmp-item]').count(),20);await layout();
   await click('#tmp-all');await click('[data-tmp-page="2"]');
   await click('[data-tmp-item="item-20"]');
+  await click('#view-temporary-leases');await layout();
+  assert.equal(await $('[data-tmp-lease]').count(),20);
+  await click('[data-tmp-page="2"]');await click('[data-tmp-lease]');
+  assert.match(await $('#tmp-dialog').innerText(),/续租中断/);
+  await layout();await page.keyboard.press('Escape');
+  await $('#tmp-filter input').fill('agy');await click('#tmp-filter .primary');
+  assert.equal(await $('[data-tmp-lease]').count(),1);
+  await click('#view-temporary-overview');await click('#view-temporary-leases');
+  assert.equal(await $('#tmp-filter input').inputValue(),'agy');
   await click('#view-temporary-trees');await click('#view-temporary-jobs');
   assert.equal(await $('[data-tmp-item="item-20"]').isChecked(),true);
   await click('[data-tmp=preview]');

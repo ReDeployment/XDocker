@@ -65,7 +65,8 @@ def run(args, command):
         if cancelled:
             code,message = 128+cancelled,'排队取消'
             return code
-        env = dict(os.environ, XDOCKER_JOB_ID=job.key)
+        env = dict(os.environ, XDOCKER_JOB_ID=job.key,
+                   XDOCKER_RESOURCE_CLI=str(REPO/'scripts/xdocker-resource'))
         if args.kind != 'backup':
             env['GOMAXPROCS']='4'
             env['GOFLAGS']=(env.get('GOFLAGS','')+' -p=4').strip()

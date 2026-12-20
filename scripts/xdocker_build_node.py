@@ -25,6 +25,7 @@ sys.path.insert(0,str(REPO/'services/admin'))
 from workstation import CGROOT, KINDS, block, latest, policy
 from build_config import locations as node_locations, private, read_config
 from docker_api import Docker, DockerError
+import resource_leases as leases
 
 
 def require(condition, message):
@@ -222,6 +223,7 @@ def export(job, receipt):
     if short:
         # Existing PowerX development switch checks both this marker and the job suffix.
         print('Home artifacts:',dest,file=sys.stderr,flush=True)
+    return dest
 
 
 def worker(project, kind, source, layout='standard'):
@@ -229,7 +231,7 @@ def worker(project, kind, source, layout='standard'):
     group = Path('/proc/self/cgroup').read_text().strip().split('::')[-1]
     require(re.fullmatch('[a-f0-9]{32}',key) and group.endswith('/xdockerwork.slice/xdjob-'+key+'.scope'),
             '未获得调度名额')
-    _,root = locations()
+    state,root = locations()
     print(PROTOCOL+' ready',flush=True)
     meta = metadata(sys.stdin.buffer,project,kind,source)
     require(shutil.disk_usage(root).free > meta['size'] + 1024**3,'快照空间不足')
@@ -253,11 +255,13 @@ def worker(project, kind, source, layout='standard'):
 
     code = 125
     keep = False
+    rid = None
     with (job/'.home-task.json').open('x+') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         json.dump(receipt,lock,ensure_ascii=False)
         lock.flush()
         try:
+            rid = leases.register(state, root, 'job', job)
             for sig in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP):
                 signal.signal(sig,cancel)
             src,tmp,out = job/'src',job/'tmp',job/'output'
@@ -267,6 +271,7 @@ def worker(project, kind, source, layout='standard'):
             cache = root/'go-cache'
             cache.mkdir(mode=0o700,exist_ok=True)
             private(cache)
+            leases.register(state, root, 'cache', cache)
             env = dict(os.environ,TMPDIR=str(tmp),GOCACHE=str(cache),
                        PATH=str(Path.home()/'.local/bin')+':'+str(Path.home()/'.local/share/pnpm')+':'+os.environ['PATH'])
             for prefix in ('XDOCKER_BUILD_', 'HOME_BUILD_'):
@@ -282,12 +287,16 @@ def worker(project, kind, source, layout='standard'):
                 private(job)
                 require(os.path.samestat(identity,job.stat()) and
                         os.path.samestat(os.fstat(lock.fileno()),(job/'.home-task.json').lstat()),'目录身份变化')
-                keep = referenced(job,CGROOT/group.lstrip('/'))
+                keep = not rid or referenced(job,CGROOT/group.lstrip('/'))
                 if not keep:
                     if code==0:
-                        export(job,receipt)
-                    shutil.rmtree(job)
-            except (OSError,ValueError,DockerError,sp.SubprocessError) as exc:
+                        dest = export(job,receipt)
+                        if dest:
+                            artifact = leases.register(state, root, 'artifact', dest)
+                            print('XDocker artifact resource:',artifact,file=sys.stderr,flush=True)
+                    with leases.retiring(state, root, rid, job):
+                        shutil.rmtree(job)
+            except (OSError,ValueError,DockerError,sp.SubprocessError,sqlite3.Error,RuntimeError) as exc:
                 print('回收或导出检查失败',type(exc).__name__,file=sys.stderr)
                 keep = True
             if keep:

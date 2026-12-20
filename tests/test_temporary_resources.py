@@ -109,6 +109,16 @@ class TemporaryTests(unittest.TestCase):
         self.collect()
         self.assertEqual(self.post(api.ROUTE,payload).status_code,409)
 
+    def test_bad_registry_blocks_preview(self):
+        self.prepare()
+        result = self.collect()
+        (self.station/'resources.sqlite3').write_bytes(b'broken')
+        data = self.client.get(api.ROUTE).json
+        self.assertIn('暂不可用',data['leases']['error'])
+        self.assertTrue(all(x['status']=='hold' for x in data['report']['rows']))
+        payload = dict(action='preview',revision=result['revision'],ids=[result['rows'][0]['id']])
+        self.assertEqual(self.post(api.ROUTE,payload).status_code,503)
+
     def test_workspace_links_and_ambiguous_directory(self):
         self.prepare()
         rows = self.collect()['rows']
