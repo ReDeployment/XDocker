@@ -540,7 +540,7 @@ document.addEventListener('change',e=>{
     return;
   }
   if(el.id==='tmp-size'){Object.assign(tempForm(),{page:1,size:Number(el.value)});renderTemporary(true);$('tmp-size').focus();return;}
-  if(!el.matches('.tmp-check'))return;
+  if(!el.matches('#tmp-all,#tmp-files-all,[data-tmp-item],[data-file-check]'))return;
   if(el.id==='tmp-files-all'||el.dataset.fileCheck){
     const all=el.id==='tmp-files-all',sel=tempUI.files;
     const ids=all?[...document.querySelectorAll('[data-file-check]')].map(x=>Number(x.dataset.fileCheck)):[Number(el.dataset.fileCheck)];
