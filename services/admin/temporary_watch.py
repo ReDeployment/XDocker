@@ -66,11 +66,11 @@ class Observer:
         if (extra_mount(self.data,p,self.mounts)
                 or not p.is_relative_to(self.data) or '..' in p.parts or depth>4):
             return
-        if len(self.handles)>=LIMIT and p not in self.roots:
-            self.gap('监听目录达到上限',p)
-            return
         try:
             with directory(p) as fd:
+                if len(self.handles)>=LIMIT and p not in self.roots:
+                    self.gap('监听目录达到上限',p)
+                    return
                 wd = self.lib.inotify_add_watch(self.fd,os.fsencode('/proc/self/fd/'+str(fd)),EVENTS)
                 if wd<0:
                     self.gap('部分目录无法注册监听',p)
