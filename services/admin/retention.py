@@ -187,7 +187,7 @@ def preview_fingerprint(report, result, config):
     for item in result['items']:
         r = rows[item['id']]
         inputs.append([r['path'],r['identity'],r.get('seal'),r.get('case'),r.get('lease'),r.get('job'),
-                       r.get('eligible'),item['status'],item['risks'],item['overlap']])
+                       r.get('eligible'),item['status'],item['risks'],item.get('overlap',False)])
     return digest(encode([report['revision'],config['revision'],inputs]).encode())
 
 
@@ -203,6 +203,12 @@ def proposal(state, report, result, config, now):
 
 
 def require_unchanged(row):
+    if row['kind']=='file':
+        path = Path(row['path'])
+        with directory(path.parent) as fd:
+            check(fingerprint(os.stat(path.name,dir_fd=fd,follow_symlinks=False))==row['identity'],
+                  '文件发生变化，请重新盘点')
+        return
     with directory(Path(row['path'])) as fd:
         check(fingerprint(os.fstat(fd)) == row['identity'], '目录发生变化，请重新盘点')
 
@@ -214,7 +220,7 @@ def record(db, row, decision, now, owner, reason, days, *, mode='manual'):
     check(not old or old['status'] not in ACTIVE, '该项正在处理或等待核实')
     queued = 'isolate' if decision == 'isolate' else ''
     if queued:
-        check(row.get('eligible'), '当前不符合隔离条件')
+        check(row['kind']=='job' and row.get('eligible'), '当前不符合隔离条件')
     require_unchanged(row)
     job = row.get('job') or {}
     values = (cid,row['path'],(row.get('lease') or {}).get('resource'),encode(row['identity']),
@@ -232,7 +238,7 @@ def decide(state, report, result, config, body, now):
     check(isinstance(owner,str) and re.fullmatch(r'[\w.@+-]{1,64}',owner)
           and isinstance(reason,str) and 2 <= len(reason.strip()) <= 180 and reason.isprintable()
           and type(days) is int and 1 <= days <= 365, '需填写负责人、原因和 1 至 365 天的复查期限')
-    check(not any(it['overlap'] for it in result['items']), '父子目录请分开复核，不能重复处理')
+    check(not any(it.get('overlap') for it in result['items']), '父子目录请分开复核，不能重复处理')
     rows = {r['id']:r for r in report['rows']}
     with registry(state,write=True) as db:
         ticket = db.execute('SELECT * FROM review_previews WHERE token=?',(body['token'],)).fetchone()

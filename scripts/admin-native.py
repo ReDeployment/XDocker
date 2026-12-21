@@ -69,6 +69,10 @@ def main():
     inventory=threading.Thread(target=watch_temporary,args=(state/'workstation',stopping,not args.without_docker,args.operations),
                                daemon=True) if args.collect else None
     if inventory:inventory.start()
+    from temporary_watch import watch as watch_changes
+    changes=threading.Thread(target=watch_changes,args=(state/'workstation',stopping),
+                             daemon=True) if args.collect else None
+    if changes:changes.start()
     def shutdown(*unused):
         stopping.set()
         sync_worker.stopping.set()
@@ -85,6 +89,7 @@ def main():
         if worker:worker.join(timeout=2)
         if monitor:monitor.join(timeout=3)
         if inventory:inventory.join(timeout=4)
+        if changes:changes.join(timeout=2)
         if gateway_worker:gateway_worker.join(timeout=2)
     raise SystemExit(code)
 

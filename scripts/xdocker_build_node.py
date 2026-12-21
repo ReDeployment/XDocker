@@ -226,6 +226,18 @@ def export(job, receipt):
     return dest
 
 
+def observe_outputs(state,path,receipt,kind='job'):
+    # This journal never authorizes deletion. A failed observation cannot undo an export or a retirement.
+    import temporary_tracking as tracking
+    try:
+        if kind=='retired':
+            tracking.finish_job(state,path,receipt['job_id'])
+        else:
+            tracking.capture_job(state,path,receipt['job_id'],receipt['project'],kind=kind)
+    except tracking.ERRORS as exc:
+        print('文件追踪未完成，保留任务登记',type(exc).__name__,file=sys.stderr,flush=True)
+
+
 def worker(project, kind, source, layout='standard'):
     key = os.environ.get('XDOCKER_JOB_ID','')
     group = Path('/proc/self/cgroup').read_text().strip().split('::')[-1]
@@ -287,20 +299,23 @@ def worker(project, kind, source, layout='standard'):
                 private(job)
                 require(os.path.samestat(identity,job.stat()) and
                         os.path.samestat(os.fstat(lock.fileno()),(job/'.home-task.json').lstat()),'目录身份变化')
-                keep = not rid or referenced(job,CGROOT/group.lstrip('/'))
+                keep = code!=0 or not rid or referenced(job,CGROOT/group.lstrip('/'))
+                observe_outputs(state,job,receipt)
                 if not keep:
                     if code==0:
                         dest = export(job,receipt)
                         if dest:
                             artifact = leases.register(state, root, 'artifact', dest)
+                            observe_outputs(state,dest,receipt,'artifact')
                             print('XDocker artifact resource:',artifact,file=sys.stderr,flush=True)
                     with leases.retiring(state, root, rid, job):
                         shutil.rmtree(job)
+                    observe_outputs(state,job,receipt,'retired')
             except (OSError,ValueError,DockerError,sp.SubprocessError,sqlite3.Error,RuntimeError) as exc:
                 print('回收或导出检查失败',type(exc).__name__,file=sys.stderr)
                 keep = True
             if keep:
-                print('保留任务现场，请核对引用',job,file=sys.stderr)
+                print('任务失败，保留现场等待复核' if code else '保留任务现场，请核对引用',job,file=sys.stderr)
     if code==0 and keep:
         return 125
     return code if code>=0 else 128-code

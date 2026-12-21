@@ -14,6 +14,7 @@ from project_identity import identities
 from workstation import enabled
 from resource_leases import ledger_view, task_coverage
 import retention
+import temporary_tracking as tracking
 
 INTERVAL = 6 * 3600
 RETRY = 900
@@ -168,6 +169,25 @@ def after_action(result, action, root, audit):
 def register_temporary(app, state, audit):
     root = Path(state)/'workstation'
 
+    @app.get(ROUTE+'/history')
+    def temporary_history():
+        if not app.config.get('NATIVE_MODE') or not enabled(root):
+            return jsonify(enabled=False)
+        try:
+            data = tracking.history(root,request.args)
+            if any(item.get('file') for item in data['items']):
+                if (root/tracking.STORE).exists():
+                    with tracking.registry(root) as db:
+                        config = retention.policy(db)
+                else:
+                    config = retention.DEFAULT
+                tracking.explain_files(data,read(root/'temporary.json'),config)
+            return jsonify(data)
+        except ValueError:
+            return jsonify(error='请检查追踪范围、筛选条件和页码'),400
+        except (OSError,sqlite3.Error,TypeError):
+            return jsonify(error='文件追踪暂不可用，请稍后重试'),503
+
     @app.route(ROUTE, methods=['GET', 'POST'])
     def temporary_status():
         if not app.config.get('NATIVE_MODE') or not enabled(root):
@@ -197,9 +217,10 @@ def register_temporary(app, state, audit):
                 fields = {'preview': {'action','revision','ids'},
                           'decide': {'action','revision','ids','token','decision','owner','reason','days'},
                           'policy': {'action','previous','values'}, 'case': {'action','operation','id','version'}}
+                fields.update({'file-preview':fields['preview'],'file-decide':fields['decide']})
                 if not isinstance(action,str) or set(body) != fields.get(action):
                     return jsonify(error='不支持的处理方式或字段'), 400
-                if action!='preview' and not writable:
+                if action not in ('preview','file-preview') and not writable:
                     return jsonify(error='当前实例是只读模式'), 403
                 try:
                     if action=='policy':
@@ -217,6 +238,7 @@ def register_temporary(app, state, audit):
                 return jsonify(error='盘点已更新或过期，请刷新或重新盘点后再选'), 409
             try:
                 leases = ledger_view(root, items, now)
+                tracking.protect_changes(root,report)
                 reviews = retention.history(root,report,now)
             except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
                 if request.method == 'POST':
@@ -227,22 +249,47 @@ def register_temporary(app, state, audit):
                     item.update(status='hold', risks=['资源登记不可读']+item['risks'])
             if request.method == 'POST':
                 try:
-                    result = preview(report,body['ids'])
-                    if action=='preview':
+                    files = action in ('file-preview','file-decide')
+                    if files:
+                        report,result = tracking.file_preview(root,report,reviews,body['ids'])
+                        if action=='file-decide' and body['decision'] not in ('retain','project'):
+                            return jsonify(error='历史文件只允许登记复核或保留'),409
+                    else:
+                        result = preview(report,body['ids'])
+                    if action in ('preview','file-preview'):
                         if writable:
                             retention.proposal(root,report,result,reviews['policy'],now)
                         return jsonify(result)
                     with control(root):
                         if read(root/'temporary.json').get('revision') != report['revision']:
                             return jsonify(error='已重新盘点，请重新预览'),409
-                        grouped(items,identities(app))
+                        if not files:
+                            grouped(items,identities(app))
                         done = retention.decide(root,report,result,reviews['policy'],body,now)
                     return after_action(done,body['decision'],root,audit)
                 except ValueError as exc:
-                    return jsonify(error=str(exc)), 400 if action=='preview' else 409
+                    return jsonify(error=str(exc)), 400 if action in ('preview','file-preview') else 409
+                except OSError:
+                    return jsonify(error='原路径已变化或无法核对，请重新盘点'),409
             index = identities(app)
             grouped(items, index)
-            warnings = report.get('warnings', [])
+            warnings = list(report.get('warnings', []))
+            fresh = bool(report and 0<=now-report.get('at',0)<=INTERVAL+RETRY)
+            if not fresh:
+                for item in items:
+                    item['eligible'] = False
+            tracking.advise(report,now,fresh and reviews is not None)
+            try:
+                tracked = tracking.summary(root)
+            except tracking.ERRORS:
+                tracked = dict(ready=False,watch={})
+                warnings.append('历史追踪索引暂不可用，请检查节点权限和容量')
+            if tracked.get('ready') and not tracked.get('watch',{}).get('running'):
+                warnings.append('实时追踪未运行，请检查采集服务，仍可查询历史')
+            if (tracked.get('watch',{}).get('gaps') or report.get('tracking',{}).get('gaps') or
+                    (tracked.get('watch',{}).get('lost') or 0)>(tracked.get('scan') or 0) or
+                    (tracked.get('limited') or 0)>(tracked.get('scan') or 0)):
+                warnings.append('部分事件或文件明细不完整，见「文件追踪」')
             if leases.get('error'):
                 warnings.append(leases['error'])
             elif any(e['outcome'] == 'uncertain' for e in leases['entries']):
@@ -266,7 +313,7 @@ def register_temporary(app, state, audit):
                 coverage = None if leases.get('error') else task_coverage(root, now)
             except (OSError, sqlite3.Error, ValueError, RuntimeError):
                 coverage = None
-            return jsonify(enabled=True, writable=writable, report=report, status=status, coverage=coverage,
+            return jsonify(enabled=True, writable=writable, report=report, status=status, coverage=coverage, tracking=tracked,
                            warnings=warnings, interval=INTERVAL, leases=leases, reviews=reviews)
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
             return jsonify(error='无法读取盘点记录，请检查状态目录和权限'), 503
