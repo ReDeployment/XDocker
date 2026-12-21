@@ -77,7 +77,7 @@ function tempListPanel(view,filters,sel,full,page,list,pager){
     filters+`<div class="tmp-strip"><label><input type="checkbox" class="tmp-check" id="tmp-all" ${full?'checked':''} ${!page.length?'disabled':''}> 本页全选</label>
     <span>${sel.size} 项已选（含其他页与分区）</span><button data-tmp="unselect" ${sel.size?'':'disabled'}>清空</button>
     <button class="primary" data-tmp="preview" ${!sel.size||tempUI.busy?'disabled':''}>回收预览</button></div>
-    <ul class="tmp-list">${list||'<li class="empty">没有符合条件的资源，请调整筛选。</li>'}</ul>${pager}`);
+    <ul class="tmp-list">${list||`<li class="empty">${tempForm().risk==='eligible'?tempEligibility(tempUI.data.report):'没有符合条件的资源，请调整筛选。'}</li>`}</ul>${pager}`);
 }
 const leaseKinds={job:'任务目录',artifact:'构建产物',cache:'共享缓存'};
 const leaseStates={active:'使用中',uncertain:'续租中断',interrupted:'任务中断',failed:'任务失败',done:'任务完成',released:'已归还'};
@@ -249,12 +249,20 @@ function tempCaseDialog(c){
 const policyFields={failedHours:['失败任务保留小时',24],mediaDays:['截图录像保留天数',3],reportDays:['报告保留天数',7],
   artifactDays:['构建产物复查天数',7],releases:['近期发布保留数',5],backupDays:['验收后归档天数',14],
   partialHours:['未完成文件复查小时',24],isolationHours:['隔离保护小时',24]};
+function tempEligibility(report){
+  if(!report?.at)return '等待首次盘点，尚无法核实可隔离的目录。';
+  const rows=report.rows||[];
+  const managed=rows.filter(r=>r.managed).length;
+  if(report.warnings?.length)return `本轮盘点不完整，暂停隔离和移除。已识别 ${managed} 个托管目录，仍可登记复核。`;
+  if(!managed)return '没有由 XDocker 分配的托管目录。现有目录可登记复核，不能申请隔离。';
+  return `盘点发现 ${managed} 个托管目录，其中 ${rows.filter(r=>r.eligible).length} 个可申请隔离。`;
+}
 function tempPolicies(config){
   if(!config)return '<p class="empty">暂时无法读取策略，请刷新记录。</p>';
   const draft=tempUI.policyDraft||config;
   return panel('回收策略','自动开关由节点维护者单独控制。调整期限只影响后续核验。',`
     <div class="tmp-strip">${badge(config.automatic?'自动回收已开启':'自动回收已关闭',config.automatic?'warn':'blue')}
-      <span>仅限 XDocker 分配的可丢弃目录，先隔离再复核。现有项目目录不会自动加入。</span></div>
+      <span data-tmp-eligibility>${tempEligibility(tempUI.data.report)}</span></div>
     <form id="tmp-policy" class="station-form">
       ${Object.entries(policyFields).map(([name,[title,min]])=>`<label>${title}
         <input type="number" name="${name}" value="${esc(draft[name])}" min="${min}" max="${name.endsWith('Hours')?8760:365}" step="1" required ${tempUI.data.writable?'':'disabled'}></label>`).join('')}
@@ -262,7 +270,7 @@ function tempPolicies(config){
     </form><div class="station-note">成功的临时文件可立即复核。失败任务从结束和最近修改中较晚的时间起算。续租中断、扫描不全或归属不明时保留。</div>
     <details class="tmp-help"><summary>项目和备份的保留边界</summary>
     <p>项目制品由项目工具回收。最近发布数量是保留建议，当前、上一和额外保护版本始终保留。备份必须先确认验收、恢复副本和归档去向，未完成文件到期仅提醒复核。</p>
-    <p>工作树、未推送代码、数据库、共享缓存和运行目录不会进入托管删除流程。</p></details>`);
+    <p>只有 XDocker 专门分配的可丢弃目录能申请隔离，移除前再复核。已有项目、工作树、未推送代码、数据库、共享缓存和运行目录不会自动加入。</p></details>`);
 }
 function tempHistory(status){
   return panel('盘点记录','最近 30 次执行 · 处理和隔离结果见「处理记录」。',`<ul class="station-slots">
@@ -272,13 +280,14 @@ function tempHistory(status){
 function renderTemporary(force=false){
   if(!loggedIn||current!=='temporary')return;
   const ui=tempUI,d=ui.data,view=tempView();
-  if(!ui.loaded&&!ui.busy)return tempRead();
+  if((!ui.loaded||ui.awaitingRefresh&&!ui.error)&&!ui.busy)return tempRead();
   if(!force&&$('view-temporary-panel')?.getAttribute('aria-labelledby')==='view-temporary-'+view)return;
   const status=d?.status||{},report=d?.report||{},rows=report.rows||[];
   const running=status.requested||status.started;
   const alerts=[ui.error,...(d?.warnings||[])].filter(Boolean);
   let body;
   if(!d)body=`<p class="empty">${ui.busy?'正在读取盘点…':'读取失败，请刷新记录。'}</p>`;
+  else if(ui.awaitingRefresh)body=`<p class="empty" data-tmp-pending role="status" aria-busy="${ui.busy}">${ui.busy?'已提交，正在读取最新记录…':'已提交，暂时无法核实最新状态。请刷新记录，无需重复提交。'}</p>`;
   else if(!d.enabled)body='<p class="empty">当前主机未启用原生工作站采集</p>';
   else if(view==='coverage')body=tempCoverage(d.coverage);
   else if(view==='leases')body=tempLeases(d.leases);
@@ -291,9 +300,9 @@ function renderTemporary(force=false){
   $('content').innerHTML=`<div class="station tmp">
     <div class="intro"><div>最近盘点 · ${stationTime(report.at)}<small>北京时间 · 自动回收${d?.reviews?.policy?(d.reviews.policy.automatic?'仅限新托管目录':'已关闭'):'状态未知'} · ${running?'已请求或正在执行':d?.enabled?'每 6 小时自动盘点':'等待读取'}</small></div>
       <div class="tmp-actions"><button data-tmp="reload" ${ui.busy?'disabled':''}>刷新记录</button>
-        ${d?.enabled?(d.writable?`<button data-tmp="scan" ${running||ui.busy?'disabled':''}>重新盘点</button>`:'<span>只读权限</span>'):''}</div></div>
+        ${d?.enabled?(d.writable?`<button data-tmp="scan" ${running||ui.busy||ui.awaitingRefresh?'disabled':''}>重新盘点</button>`:'<span>只读权限</span>'):''}</div></div>
     ${alerts.length?`<p class="station-alert" role="alert">${alerts.map(esc).join(' · ')}</p>`:''}
-    ${ui.message?`<p role="status">${esc(ui.message)}</p>`:''}
+    ${ui.message&&!ui.awaitingRefresh?`<p role="status" data-tmp-message>${esc(ui.message)}</p>`:''}
     ${verticalTabs('temporary','临时资源管理',Object.entries(tempTabs).map(([key,label])=>({key,label})),view,body)}
     <dialog id="tmp-dialog" aria-labelledby="tmp-title"></dialog></div>`;
   const checks=[...document.querySelectorAll('[data-tmp-item]')];
@@ -322,6 +331,7 @@ async function tempRead(scan=false){
       ui.selection.clear();ui.message='盘点已更新，已清空旧选择。';
     }
     ui.data=data;
+    ui.awaitingRefresh=false;
   }catch(e){ui.error=e.message;}
   finally{ui.busy=false;ui.loaded=true;if(ui===tempUI)renderTemporary(true);}
 }
@@ -408,12 +418,13 @@ async function tempSubmit(ui,body){
     dialog.close();
     if(body.action==='decide'){ui.selection.clear();ui.proposal=null;}
     if(body.action==='policy')ui.policyDraft=null;
-    ui.pending=null;ui.busy=false;
+    // A completed write invalidates every action rendered from the previous snapshot.
+    ui.pending=null;ui.busy=false;ui.awaitingRefresh=true;
     await tempRead();
     if(ui!==tempUI)return;
     ui.message=body.action==='policy'?'期限已保存，自动开关未变化。':saved.queued?'已排队。可在处理记录中查看核验结果。':
       body.action==='decide'?'已登记 '+saved.count+' 项，文件保持原位。':'已更新处理记录。';
-    if(!ui.error&&body.action==='decide')selectViewModule('temporary','reviews');
+    if(current==='temporary'&&!ui.error&&body.action==='decide')selectViewModule('temporary','reviews');
     renderTemporary(true);
   }catch(e){
     if(ui!==tempUI)return;

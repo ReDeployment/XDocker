@@ -20,6 +20,8 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
  for(const width of [1440,390,320]){
   const page=await browser.newPage({viewport:{width,height:860},serviceWorkers:'block'});
   const errors=[];let failed=true,previewed=0,write=false,decisions=0,policies=0,conflict=true;
+  let closed=0,blockRefresh=false,resumeRefresh;
+  const paused=new Promise(resolve=>{resumeRefresh=resolve});
   const reviews={cases:[],logs:[],policy:{failedHours:24,mediaDays:3,reportDays:7,artifactDays:7,releases:5,backupDays:14,partialHours:24,isolationHours:24,automatic:false,revision:0}};
   leases.lifecycle={clients:[{id:'core',project:'PowerX',root:'/runtime/dev/releases',component:'backend',
     instance:'dev',reported:1720000000,generation:2,adapter:'core',references:{current:'v55',previous:'v54',protected:['v51']}}],
@@ -58,9 +60,20 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
             size:1000,changed:1720000000,project:'PowerX',detail:'已登记'}];
           return route.fulfill({json:{count:1}});
         }
+        if(body.action==='case'){
+          assert.deepEqual(body,{action:'case',id:'review1',version:1,operation:'close'});
+          Object.assign(reviews.cases[0],{version:2,status:'closed',detail:'已核实路径消失'});
+          closed++;blockRefresh=true;
+          return route.fulfill({json:{queued:false}});
+        }
         throw Error('unexpected action '+body.action);
       }
-      return route.fulfill({json:{enabled:true,writable:write,leases,coverage,reviews,status:{},report:{at:1720000000,revision:'test',rows}}});
+      if(blockRefresh){
+        blockRefresh=false;
+        return paused.then(()=>route.fulfill({status:503,json:{error:'刷新暂时失败'}}));
+      }
+      const warnings=write?['部分同用户进程不可见']:[];
+      return route.fulfill({json:{enabled:true,writable:write,leases,coverage,reviews,status:{},report:{at:1720000000,revision:'test',warnings,rows}}});
     }
     return route.fulfill({json:fallback});
   });
@@ -116,11 +129,13 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await click('[data-tmp=events]');assert.match(await $('#tmp-dialog').innerText(),/ui-sync/);await page.keyboard.press('Escape');
   await click('#view-temporary-reviews');await layout();assert.equal(await $('[data-tmp-review]').count(),0);
   await click('#view-temporary-policy');assert.ok(await $('#tmp-policy input').first().isDisabled());
+  assert.match(await $('[data-tmp-eligibility]').innerText(),/没有由 XDocker 分配的托管目录/);
   write=true;await click('[data-tmp=reload]');await $('[data-tmp=scan]').waitFor();
+  assert.match(await $('[data-tmp-eligibility]').innerText(),/暂停隔离和移除/);
   await $('#tmp-policy [name=mediaDays]').fill('5');
   await click('#view-temporary-jobs');await click('#view-temporary-policy');
   assert.equal(await $('#tmp-policy [name=mediaDays]').inputValue(),'5');await layout();
-  await click('#tmp-policy .primary');await click('#tmp-confirm .primary');await $('.tmp [role=status]').first().waitFor();
+  await click('#tmp-policy .primary');await click('#tmp-confirm .primary');await $('[data-tmp-message]').waitFor();
   await $('#tmp-dialog[open]').waitFor({state:'hidden'});
   assert.equal(policies,1);assert.equal(reviews.policy.automatic,false);
   await click('#view-temporary-jobs');await click('[data-tmp-item]');await click('[data-tmp=preview]');
@@ -132,7 +147,18 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   assert.equal(await $('#tmp-decision [name=owner]').inputValue(),'Core');
   await page.keyboard.press('Escape');await click('[data-tmp=preview]');await review();
   await $('[data-tmp-review]').waitFor();await layout();await click('[data-tmp-review]');
-  assert.match(await $('#tmp-dialog').innerText(),/待核对切换结果/);await page.keyboard.press('Escape');
+  assert.match(await $('#tmp-dialog').innerText(),/待核对切换结果/);
+  await click('[data-case-op=close]');await click('#tmp-confirm .primary');
+  await $('[data-tmp-pending][aria-busy=true]').waitFor();
+  assert.equal(await $('[data-tmp-review]').count(),0);await layout();
+  assert.ok(await $('[data-tmp=scan]').isDisabled());resumeRefresh();
+  await $('[data-tmp-pending][aria-busy=false]').waitFor();
+  assert.match(await $('[data-tmp-pending]').innerText(),/无需重复提交/);
+  assert.equal(await $('[data-tmp-review]').count(),0);await layout();
+  await click('[data-tmp=reload]');await $('[data-tmp-review]').waitFor();
+  await click('[data-tmp-review]');assert.match(await $('#tmp-dialog').innerText(),/已核实路径消失/);
+  assert.equal(await $('[data-case-op]').count(),0);assert.equal(closed,1);
+  await page.keyboard.press('Escape');
   await click('#view-temporary-jobs');await click('[data-tmp-item]');await click('[data-tmp=preview]');
   await $('#tmp-decision [name=owner]').fill('Core');await $('#tmp-decision [name=reason]').fill('申请隔离');
   await $('#tmp-decision [name=decision]').selectOption('isolate');await click('#tmp-decision .primary');
