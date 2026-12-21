@@ -158,8 +158,9 @@ def reconcile(state, scanner, report, started):
                 row.update(firstSeen=record['first']//NS,origin=record['origin'],historyId=record['n'])
         db.execute("INSERT OR IGNORE INTO settings VALUES('baseline',?)",(started,))
         db.execute("INSERT OR REPLACE INTO settings VALUES('scan',?)",(started,))
-    report['tracking'] = dict(files=len(scanner.files),gaps=sorted(scanner.file_gaps),roots=len(scanner.plan),
-                              first=first, at=started//NS)
+    report['tracking'] = dict(files=len(scanner.files),gaps=sorted(scanner.file_gaps),roots=len(scanner.boundaries),
+                              paths=sorted(scanner.boundaries)[:512],omitted=scanner.omitted,
+                              first=first,at=started//NS)
 
 
 def summary(state):

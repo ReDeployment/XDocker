@@ -35,6 +35,7 @@ class Observer:
             raise OSError(ctypes.get_errno(),'inotify_init1')
         self.roots, self.handles, self.gaps, self.pending = {}, {}, set(), []
         self.mounts, self.projects = set(), set()
+        self.omitted = {}
         self.start = int(time.time())
         self.rebuild, self.count, self.lost = False,0,0
         try:
@@ -42,15 +43,20 @@ class Observer:
             self.lost = prior.get('lost',0)
         except FileNotFoundError:
             pass
+        except Exception:
+            os.close(self.fd)
+            raise
 
     def close(self):
         os.close(self.fd)
 
     def status(self,active=True):
         atomic_json(self.state/'temporary-watch.json',dict(at=int(time.time()),active=active,since=self.start,
-            watched=len(self.handles),events=self.count,gaps=sorted(self.gaps),lost=self.lost))
+            watched=len(self.handles),events=self.count,gaps=sorted(self.gaps),omitted=self.omitted,lost=self.lost))
 
-    def gap(self,reason):
+    def gap(self,reason,path=None):
+        if path and len(self.omitted)<24:
+            self.omitted[str(path)[:480]] = reason
         self.lost = int(time.time())
         self.gaps.add(reason)
 
@@ -59,13 +65,13 @@ class Observer:
                 or not p.is_relative_to(self.data) or '..' in p.parts or depth>4):
             return
         if len(self.handles)>=LIMIT:
-            self.gap('监听目录达到上限')
+            self.gap('监听目录达到上限',p)
             return
         try:
             with directory(p) as fd:
                 wd = self.lib.inotify_add_watch(self.fd,os.fsencode('/proc/self/fd/'+str(fd)),EVENTS)
                 if wd<0:
-                    self.gap('部分目录无法注册监听')
+                    self.gap('部分目录无法注册监听',p)
                     return
                 old = self.handles.get(wd)
                 if old:
@@ -80,8 +86,8 @@ class Observer:
                 # Only explicit output trees are followed. Do not recurse into source copies or caches.
                 with os.scandir(fd) as children:
                     for i,child in enumerate(children):
-                        if i>=1024:
-                            self.gap('部分目录的即时核对超过上限')
+                        if i>=12288:
+                            self.gap('部分目录的即时核对超过上限',p)
                             break
                         if not safe_name(child.name) or child.name.lower() in OPAQUE:
                             continue
@@ -97,12 +103,13 @@ class Observer:
         except (NotADirectoryError,FileNotFoundError):
             pass
         except OSError:
-            self.gap('部分目录无权监听')
+            self.gap('部分目录无权监听',p)
 
     def refresh(self):
         warnings = set()
         self.rebuild = False
         self.gaps.clear()
+        self.omitted.clear()
         self.mounts = set(mountpoints())
         try:
             source = read_json(self.state.parent/'source-protection/report.json',32*1024*1024)

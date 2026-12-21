@@ -580,7 +580,7 @@ document.addEventListener('click',e=>{
       ui.forms[key]={...tempDefaults(),group:d.tmpGroup};
       if(!first&&ui.data.report.rows.some(r=>kinds.includes(r.kind)&&r.group===d.tmpGroup))first=key;
     }
-    return selectViewModule('temporary',first?'cleanup':'jobs');
+    return selectViewModule('temporary',first||'jobs');
   }
   if(d.tmp==='unselect')ui.selection.clear();
   else if(d.tmp==='clear')ui.forms[tempView()]=tempDefaults();

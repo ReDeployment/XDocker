@@ -64,8 +64,12 @@ function tempJournalHelp(){
   const fields=[['开始追踪',stationTime(t.started)],['首次完整索引',stationTime(t.baseline)],['最近盘点',stationTime(t.scan)],
     ['监听心跳',stationTime(w.at)],['监听目录',w.watched],['文件记录',t.files],['已离开原路径',t.gone],
     ['最近监听缺口',stationTime(w.lost)],['任务明细超限',stationTime(t.limited)],['本轮提示',[...(w.gaps||[]),...(s.gaps||[])].join(' · ')||'无额外提示']];
+  const gaps={...w.omitted,...s.omitted};
   tempDialog('追踪范围与缺口',`<p>在当前用户的构建根、工作树、工作区及已识别的项目临时目录查找验证输出。只记录候选文件和目录的元数据，不读取日志正文。跳过私有配置、依赖、符号链接和额外挂载。</p>
-    ${tempDL(fields)}<p>历史存量来自上一份盘点和首次补查。后续发现可能是新文件，也可能是后来补查到的旧文件。首次发现时间不能代表创建时间。</p>
+    ${tempDL(fields)}
+    ${Object.keys(gaps).length?`<details open><summary>部分未核实目录</summary><ul>${Object.entries(gaps).map(([p,v])=>`<li>${esc(p)}<small>${esc(v)}</small></li>`).join('')}</ul></details>`:''}
+    ${s.paths?.length?`<details><summary>已核对散落文件的目录（${s.paths.length} / ${s.roots}）</summary><ul>${s.paths.map(p=>`<li>${esc(p)}</li>`).join('')}</ul></details>`:''}
+    <p>历史存量来自上一份盘点和首次补查。后续发现可能是新文件，也可能是后来补查到的旧文件。首次发现时间不能代表创建时间。</p>
     <p>未接入工具的目录、超出监听范围或停机期间产生又消失的文件可能遗漏。实时事件只留线索，等待盘点核对。工具登记可查过往任务及回收回执。</p>
     <div class="tmp-actions"><button data-tmp-scope="registry">查工具登记</button><button data-tmp-nav="coverage">核对项目接入</button></div>`);
 }
@@ -90,7 +94,7 @@ function tempTracking(){
   ui.journalParents=new Map((ui.data.report?.rows||[]).map(r=>[r.id,r]));
   const select=(k,title,values)=>stationSelect(k,title,values,draft[k]||'');
   const registry=draft.scope==='registry',sel=ui.files;
-  const scope={all:'全部观察记录',directories:'仅目录',files:'仅候选文件',present:'最近可见',gone:'已离开原路径',pending:'尚未盘点',registry:'工具登记与回收回执'};
+  const scope={all:'全部观察记录',directories:'仅目录',files:'仅候选文件',present:'最近可见',gone:'已离开原路径',pending:'待盘点',registry:'工具登记与回收回执'};
   const filters=`<form id="tmp-filter" class="station-form">
     <label>查找<input name="q" type="search" maxlength="256" placeholder="文件、路径、项目或任务" value="${esc(draft.q)}"></label>
     ${select('scope','记录范围',scope)}

@@ -20,6 +20,8 @@ from temporary_scope import DEPENDENCIES, GROUPS, STAGING, AVOID, file_type, saf
 
 MAX_ROWS = 2400
 MAX_ENTRIES = 6000000
+MAX_CANDIDATES = 65536
+PER_DIRECTORY = 12288
 SENSITIVE = {'backup', 'backups', 'uploads', 'postgres', 'pgdata', 'private', 'rollback',
              'current', 'previous', 'secrets', 'storage', '.env'}
 PROJECT = {'go.mod', 'package.json', 'pyproject.toml', 'Cargo.toml', 'Makefile', 'src', 'source'}
@@ -326,23 +328,30 @@ class Inventory:
         self.projects, self.jobs = projects, jobs
         self.refs, self.mounts, self.warnings = refs, mounts, warnings
         self.plan, self.files, self.track = {}, [], track
+        self.omitted = {}
+        self.boundaries = set()
         self.data, self.file_gaps, self.file_counts = data, set(), defaultdict(int)
         self.found = discover(data, projects, warnings, self.plan, extra, mounts)
         self.rows, self.links = [], set()
         self.entries = 0
         self.deadline = time.monotonic()+420
 
+    def gap(self,path,reason):
+        self.file_gaps.add(reason)
+        if len(self.omitted)<32:
+            self.omitted[str(path)] = reason
+
     def remember(self, p, st, category, row=None):
         if not self.track or not category:
             return
-        if len(self.files) >= 48000:
-            self.file_gaps.add('文件明细已达单次上限，目录占用仍完整计入')
+        if len(self.files) >= MAX_CANDIDATES:
+            self.gap(row['path'] if row else p.parent,'文件明细已达单次上限，目录占用另计')
             return
         key = row['id'] if row else ''
-        if self.file_counts[key] >= 4096:
-            self.file_gaps.add('部分目录超过 4096 条文件明细上限')
+        if self.file_counts[key or str(p.parent)] >= PER_DIRECTORY:
+            self.gap(row['path'] if row else p.parent,'超过单目录文件明细上限')
             return
-        self.file_counts[key] += 1
+        self.file_counts[key or str(p.parent)] += 1
         self.files.append((str(p), category, fingerprint(st), st.st_blocks*512, key))
 
     def loose_files(self):
@@ -353,6 +362,7 @@ class Inventory:
             dedicated = bool(modes.intersection({'build','scratch','artifact'}))
             try:
                 with directory(p) as fd, os.scandir(fd) as entries:
+                    self.boundaries.add(str(p))
                     for f in entries:
                         k = file_type(f.name,dedicated)
                         if k and f.is_file(follow_symlinks=False):
@@ -360,7 +370,7 @@ class Inventory:
             except (FileNotFoundError,NotADirectoryError):
                 continue
             except OSError:
-                self.file_gaps.add('部分范围无法核对散落文件')
+                self.gap(p,'部分范围无法核对散落文件')
 
     def run(self):
         if self.track:
@@ -376,6 +386,7 @@ class Inventory:
                     self.walk(p, fd, None, 0)
             except OSError:
                 self.warnings.add('部分资源无权读取或已消失')
+                self.gap(p,'目录无权读取或已消失')
         for row in self.rows:
             if row['job'] and row['job']['status'] in ('waiting', 'running'):
                 row['risks'].add('运行中')
