@@ -16,7 +16,7 @@ MAX_FLAT = 256
 ADVISORY = {'缺少任务归属，需人工核实', '核实交付与恢复需要', '人工保留或等待项目复核'}
 PROTECTED = re.compile(r'(?i)(?:^|[._-])(backup|rollback|restore|recovery|migrations?|archive|'
                        r'upgrade|current|previous|releases?|versions?|uploads?|database|private|'
-                       r'secrets?|credentials?|config|locked?|shared|\.?git|\.?env|production)(?:$|[._-])')
+                       r'secrets?|credentials?|config|lock(?:ed)?|shared|\.?git|\.?env|production)(?:$|[._-])')
 
 
 def related(a, b):
@@ -52,6 +52,13 @@ def manifest(path, target, *, probe=False):
     check(parent==target['parent'] and info==target['stat'] and info[2]==os.getuid()
           and info[0]==parent[0], '原对象、属主或上层目录已变化')
     check(not any(PROTECTED.search(n) for n in path.parts), '路径含备份、版本、私有或运行数据线索')
+    for folder in path.parents:
+        with directory(folder) as fd:
+            try:
+                os.stat('.git',dir_fd=fd,follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            raise ValueError('Git 工作区内的文件应由项目专项核实')
     entries = {}
     with directory(path.parent if is_file else path) as fd:
         root = os.fstat(fd)

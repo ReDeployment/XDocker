@@ -253,6 +253,10 @@ class ProjectReviewTests(unittest.TestCase):
         with patch.object(review_guard,'references',return_value=({self.file:{'进程引用'}},set())):
             with self.assertRaises(ValueError):
                 self.run_cli('preflight',target=self.root_id)
+        self.assertEqual(self.case()['review']['phase'],'blocked')
+        self.assertEqual(self.admin('reopen').status_code,200)
+        self.reply()
+        self.assertEqual(self.authorize().status_code,200)
         self.file.write_text('another file of different size')
         self.assertTrue(self.case()['review']['checks'][0]['reasons'])
         with self.assertRaises(ValueError):
@@ -283,6 +287,67 @@ class ProjectReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_cli('preflight',target=target)
         self.assertTrue(self.file.exists())
+
+    def test_new_references_consume_permission_even_if_they_later_clear(self):
+        self.open()
+        self.reply()
+        self.assertEqual(self.authorize().status_code,200)
+        with patch.object(review_guard,'references',return_value=({self.job.parent:{'容器挂载'}},set())):
+            with self.assertRaises(ValueError):
+                self.run_cli('preflight',target=self.root_id)
+        self.assertEqual(self.case()['review']['phase'],'blocked')
+        with self.assertRaises(ValueError):
+            self.run_cli('preflight',target=self.root_id)
+        self.assertEqual(self.authorize().status_code,409)
+        self.assertTrue(self.job.exists())
+
+    def test_no_git_authorization_or_watcher_bypass(self):
+        self.open()
+        self.reply()
+        atomic_json(self.state/'temporary-watch.json',dict(active=False,at=int(time.time())))
+        self.assertEqual(self.authorize().status_code,409)
+        atomic_json(self.state/'temporary-watch.json',dict(active=True,at=int(time.time())))
+        (self.job.parent/'.git').mkdir()
+        self.assertEqual(self.authorize().status_code,409)
+        self.assertTrue(self.job.exists())
+
+    def test_cannot_claim_a_different_registered_project(self):
+        with self.store.connection(write=True) as db:
+            db.execute("UPDATE projects SET directory=? WHERE id='beta'",(str(self.job),))
+        other = self.base/'job.unowned'
+        other.mkdir()
+        self.collect()
+        proposal = self.proposal([self.rows[str(other)],self.root_id])
+        self.assertEqual(self.post(api.ROUTE,proposal).status_code,409)
+        self.assertFalse(self.snapshot()['reviews']['cases'])
+
+    def test_reapproval_requires_current_snapshot_and_policy(self):
+        self.open()
+        self.reply()
+        self.assertEqual(self.authorize().status_code,200)
+        self.collect()
+        with self.assertRaises(ValueError):
+            self.run_cli('preflight',target=self.root_id)
+        self.assertEqual(self.case()['review']['phase'],'blocked')
+        self.assertEqual(self.admin('reopen').status_code,200)
+        self.reply()
+        self.assertEqual(self.authorize().status_code,200)
+        policy = self.snapshot()['reviews']['policy']
+        values = {k:v for k,v in policy.items() if k not in ('enabledAt','automatic','revision')}
+        values['mediaDays'] += 1
+        self.assertEqual(self.post(api.ROUTE,dict(action='policy',previous=policy['revision'],values=values)).status_code,200)
+        with self.assertRaises(ValueError):
+            self.run_cli('preflight',target=self.root_id)
+
+    def test_only_well_formed_temporary_outputs_allowed(self):
+        items = [self.job/'release.dump',self.job/'.env',self.job/'private.tmp',self.job/'main.go']
+        for item in items:
+            item.write_text('placeholder')
+        self.collect()
+        self.open()
+        self.reply()
+        self.assertEqual(self.authorize().status_code,409)
+        self.assertTrue(all(item.exists() for item in items))
 
     def test_cli_command_and_trusted_grant_boundary(self):
         self.open()

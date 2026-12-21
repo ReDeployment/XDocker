@@ -61,7 +61,7 @@ function tempRows(rows,view){
   const list=page.map(r=>`<li>
     <input type="checkbox" class="tmp-check" data-tmp-item="${r.id}" aria-label="选择 ${esc(r.path)}" ${sel.has(r.id)?'checked':''}>
     <div><strong>${esc(r.name||r.path.split('/').pop())}</strong> <span class="tmp-sub">${esc(r.workspace)}${r.inferred?' · 目录推断':''}</span>
-      <small>${esc(r.path)}</small><small>${tempKinds[r.kind]}${r.origin?' · '+tempPeriods[r.origin]:''}${r.case&&!r.projectReview?' · '+esc(caseLabels[r.case.status]||r.case.status):''}${r.parent?' · 已计入上层目录':''}</small>${center?reviewRow(r):''}</div>
+      <small>${esc(r.path)}</small><small>${tempKinds[r.kind]}${r.origin?' · '+tempPeriods[r.origin]:''}${r.case&&!r.projectReview&&!reviewByID(r.case.id)?' · '+esc(caseLabels[r.case.status]||r.case.status):''}${r.parent?' · 已计入上层目录':''}</small>${center?reviewRow(r):''}</div>
     <div><strong>${stationSize(r.size)}</strong><small>${stationTime(r.modified)}</small></div>
     <div>${tempBadge(r)}<small>${esc(r.holders?.[0]||r.risks[0])}${r.holderCount>1?' 等 '+r.holderCount+' 个引用':!r.holderCount&&r.risks.length>1?' 等 '+r.risks.length+' 项':''}</small>
       ${center?`<small>${esc(r.step||'查看原因后复核')}</small>`:''}</div>
@@ -331,14 +331,18 @@ function renderTemporary(force=false){
   if($('tmp-files-all'))$('tmp-files-all').indeterminate=fileChecks.some(x=>x.checked)&&fileChecks.some(x=>!x.checked);
   if($('tmp-all'))$('tmp-all').indeterminate=checks.some(x=>x.checked)&&checks.some(x=>!x.checked);
   clearTimeout(ui.timer);
-  if(!ui.busy&&!ui.error&&(running||(!report.at&&d?.enabled))){
+  if(!ui.busy&&!ui.error&&(running||reviewActive()||(!report.at&&d?.enabled))){
     renderTemporaryTimer(ui);
   }
 }
 function renderTemporaryTimer(ui){
   if(ui!==tempUI||current!=='temporary')return;
-  ui.timer=setTimeout(()=>{if(!document.hidden&&!$('tmp-dialog')?.open&&!document.activeElement?.closest('.tmp input,.tmp select'))tempRead();
-    else renderTemporaryTimer(ui);},10000);
+  const review=reviewActive()&&!ui.data?.status?.requested&&!ui.data?.status?.started;
+  ui.timer=setTimeout(()=>{
+    if(ui!==tempUI||current!=='temporary')return;
+    if(!document.hidden&&!$('tmp-dialog')?.open&&!document.activeElement?.closest('.tmp input,.tmp select,.tmp button:focus-visible'))tempRead();
+    else renderTemporaryTimer(ui);
+  },review?30000:10000);
 }
 async function tempRead(scan=false){
   const ui=tempUI;
@@ -381,7 +385,7 @@ function tempDetails(r){
   if(r.protectedGroups)pairs.push(['其中仅统计的分类',tempProtectedSummary(r)]);
   if(r.lease)pairs.push(['资源编号',r.lease.resource],['登记引用',r.lease.active+' 个任务使用中 · '+r.lease.uncertain+' 个待核实']);
   if(r.category)pairs.push(['托管用途',tempCategories[r.category]||r.category]);
-  if(r.case)pairs.push(['复核记录',caseLabels[r.case.status]],['复查时间',stationTime(r.case.due)]);
+  if(r.case)pairs.push(['复核记录',reviewByID(r.case.id)?.review.label||caseLabels[r.case.status]],['复查时间',stationTime(r.case.due)]);
   if(r.partialAt)pairs.push(['未完成文件复查',stationTime(r.partialAt)]);
   if(r.archive)pairs.push(['备份归档',r.archive]);
   if(git)pairs.push(['源码盘点',stationTime(tempUI.data.report.sourceAt)],['分支 / 提交',(git.branch||'—')+' · '+(git.head||'—')],

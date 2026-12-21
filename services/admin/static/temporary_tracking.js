@@ -141,7 +141,7 @@ function tempTracking(){
   const body=items.map((r,i)=>`<li>
     ${tempFileSelectable(r)?`<input class="tmp-check" type="checkbox" data-file-check="${r.n}" aria-label="复核 ${esc(r.path)}" ${sel.has(r.n)?'checked':''}>`:'<span></span>'}
     <div><strong>${esc(r.path.split('/').pop())}</strong><small>${esc(r.path)}</small>
-      <small>${esc(tempFileKinds[r.kind]||tempKinds[r.kind]||leaseKinds[r.kind]||r.kind)} · ${esc(r.project||'项目待核实')}</small></div>
+      <small>${esc(tempFileKinds[r.kind]||tempKinds[r.kind]||leaseKinds[r.kind]||r.kind)} · ${esc(r.project||'项目待核实')}</small>${r.file&&!r.ended?reviewFile(r):''}</div>
     <div>${esc(tempPeriods[r.origin])}<small>${stationTime(r.first)}</small></div>
     <div>${tempTraceStatus(r)}<small>${r.ended?stationTime(r.ended):r.removed?stationTime(r.removed):stationSize(r.size)}</small></div>
     <button data-trace-detail="${i}">详情</button></li>`).join('');

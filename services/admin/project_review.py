@@ -7,7 +7,7 @@ import uuid
 
 from artifact_registry import KEY, encode, valid
 from host_metrics import read_json
-from resource_leases import check, ledger_view, registry
+from resource_leases import STORE, check, ledger_view, registry
 import retention
 import review_access as access
 import review_guard as guard
@@ -16,7 +16,7 @@ import temporary_tracking as tracking
 
 LABELS = {'open':'待领取', 'claimed':'复核中', 'keep':'建议保留', 'partial':'建议部分回收',
           'all':'建议整体回收', 'authorized':'已单独授权，待项目复查', 'prepared':'等待项目回执',
-          'withdrawn':'已撤回并保留', 'done':'回执已核实'}
+          'withdrawn':'已撤回并保留', 'done':'回执已核实', 'blocked':'执行前核验受阻'}
 ANSWERS = ('keep','partial','all')
 WINDOW = 300
 PREPARED = 120
@@ -25,7 +25,7 @@ ERRORS = (ValueError, TypeError, KeyError, OSError, RuntimeError, sqlite3.Error)
 
 def describe(flow):
     public = {k:flow[k] for k in ('phase','executor','manual','verdict','targets','evidence','issued',
-              'expires','target','receipt','completed','events','workspace','projectName') if k in flow}
+              'expires','target','receipt','completed','events','workspace','projectName','blocker') if k in flow}
     public['label'] = LABELS[flow['phase']]
     public['items'] = [{k:i[k] for k in ('id','path','size','kind','category','resource')} for i in flow['items']]
     return public
@@ -39,6 +39,19 @@ class Context:
         self.projects, self.index = access.catalog(state)
         self.clients = access.active(state,self.projects)
         self.rows = {r['id']:r for r in report.get('rows',[])}
+        self.gaps = []
+        if any(c.get('review',{}).get('phase') in ('all','partial','authorized') for c in reviews['cases']):
+            health = tracking.summary(state)
+            watch = health['watch']
+            if (not health.get('ready') or not watch.get('running') or watch.get('gaps')
+                    or max(watch.get('lost') or 0,health.get('limited') or 0)>(health.get('scan') or 0)):
+                self.gaps.append('实时追踪中断或存在缺口')
+            try:
+                status = read_json(state/'temporary-state.json')
+            except FileNotFoundError:
+                status = {}
+            if status.get('started') or status.get('requested') or status.get('error'):
+                self.gaps.append('本轮盘点尚未完成或失败')
 
     def row(self, item):
         if item['kind']=='file':
@@ -60,7 +73,7 @@ class Context:
         return projects
 
     def blockers(self, flow, item, case):
-        why = guard.reasons(self,flow,item)
+        why = self.gaps+guard.reasons(self,flow,item)
         if self.now>=case['due'] or self.now<flow['issued']:
             why.append('已到复查期限或节点时间异常，需重新复核')
         if flow['phase']=='authorized' and (self.now>=flow['expires']
@@ -112,6 +125,10 @@ def display(state, report, reviews, now):
         view['connected'] = bool(ctx.projects.get(c['project'],{}).get('executors'))
         view['expired'] = bool(flow.get('expires') and now>=flow['expires'])
         view['checks'] = []
+        if flow['items'][0]['kind']!='file':
+            original = flow['items'][0]
+            row = ctx.rows.get(original['id'])
+            view['stale'] = not row or row.get('changedSinceScan') or guard.signature(row)!=original['signature']
         for item in flow['items']:
             row = ctx.rows.get(item['id'])
             if row and item['path']==row['path']:
@@ -213,7 +230,8 @@ def revalidate(db, ctx, flow, item, policy):
           and read_json(ctx.state/'temporary.json')['revision']==ctx.report['revision'],
           '策略、登记或盘点状态已改变')
     guard.unchanged(item,ctx.row(item))
-    key = access.active(ctx.state,ctx.projects).get(flow['client'])
+    projects, _ = access.catalog(ctx.state)
+    key = access.active(ctx.state,projects).get(flow['client'])
     check(key and key['stamp']==flow['stamp'] and key['project']==flow['project'], '凭据已撤销或归属变化')
 
 
@@ -248,7 +266,7 @@ def admin(state, body, now):
                 flow,{k:v for k,v in data.items() if k!='executor'})
         elif op=='reopen':
             check(not data and phase not in ('open','prepared') and now<c['due'],'当前复核单不能退回')
-            for name in ('client','executor','verdict','targets','evidence','manual','target','expires','revision','policy'):
+            for name in ('client','executor','verdict','targets','evidence','manual','target','expires','revision','policy','blocker'):
                 flow.pop(name,None)
             flow.update(phase='open')
             detail = '已退回待领取，原回复和授权失效'
@@ -288,6 +306,8 @@ def dispatch(state, client, body):
     key = access.authenticate(state,client,projects)
     actor = access.EXECUTORS[key['executor']]
     now = int(time.time())
+    if action=='list' and not (state/STORE).exists():
+        return dict(project=key['project'], executor=key['executor'], cases=[])
     with registry(state) as db:
         if action=='list':
             cases = []
@@ -310,12 +330,23 @@ def dispatch(state, client, body):
               type(body['target']) is type(flow['target']) and body['target']==flow['target'],
               '仅限领取人核验已授权的单项')
         item, = choices(flow)
-        ctx = current_context(state)
-        policy = verify_authority(ctx,c,flow,item)
-        guard.live(item)
-        now = int(time.time())
+        try:
+            ctx = current_context(state)
+            policy = verify_authority(ctx,c,flow,item)
+            guard.live(item)
+            now = int(time.time())
+            check(now<flow['expires'], '授权已过期')
+        except ERRORS as exc:
+            # A failed execution check consumes the grant. A second try needs a fresh review.
+            with registry(state,write=True) as db:
+                c,flow = request_case(db,body)
+                reason = str(exc)[:240] if type(exc) is ValueError else '无法确认占用、文件锁或节点状态'
+                flow.update(phase='blocked',blocker=reason)
+                save(db,c,flow,int(time.time()),'XDocker','执行前复查受阻，原授权失效 · '+reason)
+            raise ValueError('已暂停并撤销单项授权，请重新复核') from None
     with registry(state,write=True) as db:
-        key = access.authenticate(state,client,projects)
+        current_projects, _ = access.catalog(state)
+        key = access.authenticate(state,client,current_projects)
         c,flow = request_case(db,body)
         phase = flow['phase']
         check(key['stamp']==flow['stamp'] and key['project']==flow['project']
@@ -336,6 +367,7 @@ def dispatch(state, client, body):
             check(phase=='claimed','请先领取复核单')
             detail = respond(flow, {k:body[k] for k in ('verdict','targets','evidence')})
         elif action=='preflight':
+            now = int(time.time())
             check(now<flow['expires'],'授权已过期')
             revalidate(db,ctx,flow,item,policy)
             flow.update(phase='prepared',prepared=now,expires=min(now+PREPARED,flow['expires']),

@@ -2,10 +2,11 @@
 // Project replies are independent of cleanup rights. All permissions come from the current node response.
 const reviewActors={codex:'Codex',claude:'Claude',agy:'AGY',maintainer:'项目维护者'};
 const reviewLabels={open:'待领取',claimed:'复核中',keep:'建议保留',partial:'建议部分回收',all:'建议整体回收',
-  authorized:'已单独授权',prepared:'等待回执',withdrawn:'已撤回',done:'回执已核实'};
+  authorized:'已单独授权',prepared:'等待回执',blocked:'执行前受阻',withdrawn:'已撤回',done:'回执已核实'};
 const reviewEvidence={purpose:'原任务与用途',code:'独有代码、提交与推送',usage:'占用、共享与回退依赖',recovery:'重建或恢复依据'};
 const reviewCases=()=>tempUI.data?.reviews?.cases.filter(c=>c.review)||[];
-const reviewByID=id=>reviewCases().find(c=>c.id===id);
+const reviewByID=id=>id&&reviewCases().find(c=>c.id===id);
+const reviewActive=()=>tempView()==='project-review'&&reviewPending()>0;
 const reviewPending=()=>reviewCases().filter(c=>c.status==='project').length;
 const reviewName=c=>c.review.projectName||c.project;
 const reviewActor=c=>c.review.executor?(reviewActors[c.review.executor]||c.review.executor)+(c.review.manual?' · 人工转录':' · 项目凭据'):'尚未领取';
@@ -16,6 +17,8 @@ function reviewRight(c){
   if(r.phase==='withdrawn')return ['继续保留','已撤回，未确认回收。'];
   if(reviewStopped())return ['暂停处理','复核信息不完整，请刷新后重试。'];
   if(r.phase==='prepared')return ['等待回执',r.expired?'执行时限已到，须核实实际结果。':'项目工具执行前复查已通过，等待实际处理结果。'];
+  if(r.phase==='blocked')return ['核验未通过',r.blocker||'执行前核验失败，请重新复核。'];
+  if(r.stale)return ['核验未通过','原盘点项已变化。请核对现场，撤回旧单后重新复核。'];
   if(c.overdue)return ['已到复查期','超时继续保留，核对现场后重新建单。'];
   if(r.phase==='keep')return ['继续保留','项目建议保留全部内容。'];
   if(r.manual)return ['继续保留','人工转录仅作参考。退回待领取后，由授权项目工具独立回复。'];
@@ -33,8 +36,11 @@ function reviewRow(r,detail=false){
       <button class="tmp-link" data-project-case="${esc(c.id)}">查看复核单</button>`;
   }
   if(r.managed||r.reserved)return '';
+  const previous=reviewByID(r.case?.id);
+  if(previous&&previous.status==='closed')return '<small class="tmp-case-line">已收到项目回执，请重新盘点核对当前范围。</small>';
+  const nearby=r.inferred?tempUI.data.reviews?.projects?.filter(p=>r.group===p.group).length:0;
   const status=r.case?.status==='project'?'仅登记，未派单':'尚未发起';
-  return `<small class="tmp-case-line">${r.project?'':'项目待确认 · '}${status} · 未授权清理</small>
+  return `<small class="tmp-case-line">${r.project?'':nearby?'同组 '+nearby+' 个项目，待确认 · ':'项目待确认 · '}${status} · 未授权清理</small>
     ${tempUI.data.writable&&!reviewStopped()?`<button class="tmp-link" data-project-start="${esc(r.id)}">发起项目复核</button>`:
       (detail?'<small>请在可操作的节点核实项目登记。</small>':'')}`;
 }
@@ -52,7 +58,7 @@ function reviewInbox(data){
   return panel('项目复核','核对责任项目，跟进执行器回复和回执。到期或无人回复时继续保留。',`
     <div class="tmp-metrics tmp-review-metrics">${card('open','待领取')}${card('claimed','复核中')}${card('blocked','核验未通过')}${card('ready','待单独授权')}</div>
     ${filters}
-    <div class="tmp-strip"><span>${reviewPending()} 张待办 · 复核结论与清理权限分开核对</span>
+    <div class="tmp-strip"><span>${reviewPending()} 张待办 · ${reviewPending()?'空闲时每 30 秒刷新':'复核结论与清理权限分开核对'}</span>
       <button data-project-help>项目如何接入</button><button data-tmp-nav="cleanup">去清理中心</button></div>
     <ul class="tmp-review-list">${page.map(c=>`<li>
       <div><strong>${esc(reviewName(c))}</strong> <span class="tmp-sub">${esc(c.review.workspace)}</span>
@@ -72,6 +78,10 @@ function reviewHelp(){
     <p>管理员可撤回未执行的单据，原路径消失或复核超时都不能替代回执。</p>`);
 }
 
+function reviewFile(r){
+  const c=reviewCases().find(c=>c.status==='project'&&(c.path===r.path||r.path.startsWith(c.path+'/')));
+  return c?'<button class="tmp-link" data-project-case="'+esc(c.id)+'">'+esc(c.review.label)+' · 查看复核单</button>':'';
+}
 function reviewProjects(rows){
   const projects=tempUI.data.reviews?.projects||[];
   const assigned=[...new Set(rows.map(r=>r.project).filter(Boolean))];
@@ -80,7 +90,8 @@ function reviewProjects(rows){
   const rest=projects.filter(p=>!suggested.includes(p));
   const opts=(items)=>items.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.id)}</option>`).join('');
   const name=assigned.length?'登记匹配':'同一 Workspace 的项目，需核对';
-  return `<label class="tmp-wide">责任项目<select name="project" required>
+  const notice=suggested.length?`<small class="tmp-wide">${name} · ${suggested.map(p=>esc(p.name)+' ('+esc(p.id)+')').join('、')}</small>`:'';
+  return `${notice}<label class="tmp-wide">责任项目<select name="project" required>
     <option value="">请选择核实过的主项目</option>
     ${suggested.length?`<optgroup label="${name}">${opts(suggested)}</optgroup>`:''}
     <optgroup label="其他已登记项目">${opts(rest)}</optgroup>
@@ -149,10 +160,10 @@ function reviewCard(c){
   const selected=r.items.filter(i=>r.targets?.includes(i.id));
   const details=selected.map(i=>{
     const check=r.checks?.find(x=>x.id===i.id);
-    const approve=can&&['partial','all'].includes(r.phase)&&!r.manual&&check&&!check.reasons.length&&!c.overdue;
+    const approve=can&&!r.stale&&['partial','all'].includes(r.phase)&&!r.manual&&check&&!check.reasons.length&&!c.overdue;
     return `<li><strong>${esc(i.path)}</strong><small>盘点估算 ${stationSize(i.size)} · ${esc(i.resource||i.id)}</small>
       ${check?.reasons.length?`<small class="tmp-review-warning">${check.reasons.map(esc).join(' · ')}</small>`:''}
-      ${r.target===i.id?`<small>本次单独核准范围 · ${stationTime(r.expires)} 截止</small>`:''}
+      ${r.target===i.id?`<small>原单项授权范围 · ${stationTime(r.expires)} 截止</small>`:''}
       ${approve?`<button class="primary" data-project-allow="${esc(i.id)}" data-id="${esc(c.id)}">核对单项授权</button>`:''}</li>`;
   }).join('');
   const answer=r.verdict?`<h4>项目结论 · ${reviewLabels[r.verdict]}${r.manual?'（人工转录）':''}</h4>
