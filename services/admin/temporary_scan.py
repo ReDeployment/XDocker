@@ -16,15 +16,13 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from host_metrics import atomic_json, read_json
 from workstation import database
+from temporary_scope import DEPENDENCIES, GROUPS, STAGING, AVOID, file_type, safe_name
 
 MAX_ROWS = 2400
 MAX_ENTRIES = 4000000
-DEPENDENCIES = {'node_modules', '.venv', 'venv', 'go-build', 'gocache'}
-EXCLUDE = {'go-cache', 'powerx-core', 'go-mod', '.pnpm-store', 'node_modules', 'shared', 'cache'}
 SENSITIVE = {'backup', 'backups', 'uploads', 'postgres', 'pgdata', 'private', 'rollback',
              'current', 'previous', 'secrets', 'storage', '.env'}
 PROJECT = {'go.mod', 'package.json', 'pyproject.toml', 'Cargo.toml', 'Makefile', 'src', 'source'}
-GROUPS = {'artifacts', 'preview-artifacts', 'release-artifacts', 'releases', 'verification'}
 DANGEROUS = ('.dump', '.sqlite', '.sqlite3', '.db', '.part', '.bak', '.pem', '.key', '.patch', '.diff')
 DAY = 86400
 
@@ -62,63 +60,88 @@ def children(path, warnings):
         warnings.add('部分目录不可读或路径已变化')
 
 
-def discover(data, projects, warnings):
-    """Select resource boundaries, not arbitrary parents of deployments or databases."""
+def discover(data, projects, warnings, plan=None, extra=None, mounts=()):
+    """Select bounded resources. Reuse the same parent list for event observation."""
+    from temporary_scope import candidate, ENVIRONMENTS, safe_name, AVOID
     build = data/'runtime'/('home-build-'+str(os.getuid()))
     work = data/'workspace'
     found = {}
-    for p in children(build, warnings):
-        if p.name in EXCLUDE:
-            continue
-        found[p] = ('artifact' if p.name.startswith(('artifacts-', 'release.')) else 'job')
-    for repo in children(data/'worktrees', warnings):
-        for p in children(repo, warnings):
-            found[p] = 'tree'
-    for app in children(data/'runtime', warnings):
-        if app == build or app.name.startswith('.') or app.name.startswith('home-build-'):
-            continue
-        for sub in children(app, warnings):
-            if sub.name in GROUPS:
-                groups = [sub]
-            elif sub.name in {'dev', 'home', 'test', 'stage'} or any(
-                    str(sub)+'/' in key for key in projects):
-                groups = [p for p in children(sub, warnings) if p.name in GROUPS]
-            else:
+    plan = {} if plan is None else plan
+    project_roots = {Path(k) for k, v in projects.items() if v.get('category')=='project'}
+    def listing(p, mode):
+        if any(a in mounts and a not in (data, Path('/')) for a in (p,*p.parents)):
+            warnings.add('已跳过额外挂载路径')
+            return ()
+        plan.setdefault(p,set()).add(mode)
+        return children(p, warnings)
+    def enroll(p,kind):
+        if kind and p not in project_roots:
+            found.setdefault(p,kind)
+    def group(p,mode):
+        for child in listing(p,mode):
+            enroll(child,candidate(child.name,mode))
+    def area(p,mode):
+        for sub in listing(p,mode):
+            name = sub.name
+            if not safe_name(name) or name.lower() in AVOID:
                 continue
-            for group in groups:
-                for p in children(group, warnings):
-                    found[p] = 'release' if group.name == 'releases' else 'artifact'
+            if name in GROUPS:
+                group(sub,'release' if name=='releases' else 'artifact')
+            elif name in ('tmp','temp'):
+                enroll(sub,'artifact')
+            elif mode=='runtime' and (name in ENVIRONMENTS or
+                     any(k.startswith(str(sub)+'/') for k in projects) or
+                     re.fullmatch(r'[A-Za-z][\w-]*-\d+',name)):
+                area(sub,'environment')
+            else:
+                enroll(sub,candidate(name,mode))
+    group(build,'build')
+    for repo in listing(data/'worktrees','repositories'):
+        if safe_name(repo.name):
+            group(repo,'tree')
+    for app in listing(data/'runtime','apps'):
+        if (app == build or app.name.startswith(('.', 'home-build-')) or
+                not safe_name(app.name) or app.name.lower() in AVOID):
+            continue
+        area(app,'runtime')
+    # Include workspace roots even before a checkout has appeared in the source backup catalog.
+    parents = {work,work/'X'}
     for key, info in projects.items():
         p = Path(key)
-        if '..' in p.parts or p in (work, data/'runtime') or len(p.parts) < len(data.parts)+3:
-            continue
-        if not (p.is_relative_to(work) or p.is_relative_to(data/'runtime')):
-            continue
-        if p.is_relative_to(build) or not p.is_absolute():
+        if ('..' in p.parts or not p.is_absolute() or p in (work,data/'runtime',work/'X')
+                or not (p.is_relative_to(work) or p.is_relative_to(data/'runtime'))
+                or p.is_relative_to(build) or not all(safe_name(n) for n in p.relative_to(data).parts)):
             continue
         category = info.get('category')
-        if category in ('tree', 'copy', 'release'):
-            found[p] = 'tree' if category != 'copy' else 'copy'
-        if category == 'project' and p.is_relative_to(work):
-            for f in ('tmp', 'backend/tmp', 'web-admin/test-results', 'test-results', 'playwright-report'):
-                q = p/f
-                try:
-                    with directory(q):
-                        found[q] = 'artifact'
-                except (FileNotFoundError, NotADirectoryError):
-                    pass
-                except OSError:
-                    warnings.add('部分项目测试目录不可读')
-    # Include siblings of registered checkouts, even if Git metadata is absent.
-    parents = {work} | {Path(k).parent for k in projects if Path(k).is_relative_to(work)
-                        and projects[k].get('category') == 'project'}
+        if category in ('tree','copy','release'):
+            # A catalogued copy directly below /data/workspace used to be lost to the depth filter.
+            found[p] = 'copy' if category=='copy' else 'tree'
+        if category=='project' and p.is_relative_to(work):
+            parents.add(p.parent)
+            for folder in (p,p/'backend',p/'web-admin'):
+                for q in listing(folder,'project'):
+                    if q.name in ('tmp','temp','test-results','playwright-report','test-reports',
+                                  'screenshots','verification','preview-artifacts'):
+                        enroll(q,'artifact')
+                    else:
+                        enroll(q,candidate(q.name,'project'))
+    for top in (work,work/'X'):
+        for p in listing(top,'workspace'):
+            if (not p.name.startswith('.') and safe_name(p.name) and p not in project_roots and
+                    (p.name.lower().endswith('workspace') or p.parent==work and p.name!='X')):
+                parents.add(p)
     for parent in sorted(parents):
-        for p in children(parent, warnings):
-            if p.name.startswith('.') and re.search(r'-(build|test|verify|audit|retirement|authoring)[.-]', p.name):
-                found.setdefault(p, 'copy')
-            elif p.name == 'artifacts':
-                for q in children(p, warnings):
-                    found.setdefault(q, 'artifact')
+        for p in listing(parent,'workspace' if parent==work else 'sibling'):
+            if p.name=='.runtime':
+                group(p,'sandbox')
+            elif p.name in GROUPS:
+                group(p,'release' if p.name=='releases' else 'artifact')
+            elif p.name in ('tmp','temp'):
+                enroll(p,'artifact')
+            else:
+                enroll(p,candidate(p.name,'sibling'))
+    for p, mode in (extra or {}).items():
+        group(p,mode)
     return found
 
 
@@ -182,6 +205,11 @@ def receipt(fd, path, jobs):
     return job, ''
 
 
+def mountpoints():
+    for line in Path('/proc/self/mountinfo').read_text().splitlines():
+        yield Path(re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), line.split()[4]))
+
+
 def references(docker, warnings):
     """Only return local references. Never store process arguments, units or Docker JSON."""
     refs = defaultdict(set)
@@ -190,10 +218,9 @@ def references(docker, warnings):
         if value and value.startswith('/'):
             refs[Path(value.removesuffix(' (deleted)'))].add(kind)
     try:
-        for line in Path('/proc/self/mountinfo').read_text().splitlines():
-            name = re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), line.split()[4])
-            mounts.add(Path(name))
-            mark(name, '挂载点')
+        for path in mountpoints():
+            mounts.add(path)
+            mark(str(path), '挂载点')
     except OSError:
         raise RuntimeError('无法核对挂载点')
     for proc in Path('/proc').iterdir():
@@ -204,7 +231,9 @@ def references(docker, warnings):
                 continue
             for link in (proc/'cwd', proc/'exe', *(proc/'fd').iterdir()):
                 try:
-                    mark(os.readlink(link), '进程引用')
+                    target = os.readlink(link)
+                    mark(target, '进程引用')
+                    mark(target, '进程 PID '+proc.name)
                 except FileNotFoundError:
                     continue
         except (FileNotFoundError, ProcessLookupError):
@@ -216,7 +245,12 @@ def references(docker, warnings):
             from docker_api import Docker, DockerError
             for container in Docker().request('GET', '/containers/json?all=true', timeout=5):
                 for mount in container.get('Mounts', []):
-                    mark(mount.get('Source'), '容器挂载')
+                    target = mount.get('Source')
+                    mark(target, '容器挂载')
+                    names = container.get('Names') or [str(container.get('Id',''))[:12]]
+                    label = str(names[0]).lstrip('/')[:100]
+                    if label:
+                        mark(target,'容器 '+label+('（运行中）' if container.get('State')=='running' else '（保留挂载）'))
         except (OSError, DockerError, ValueError):
             warnings.add('容器挂载核对未完成')
     else:
@@ -245,6 +279,12 @@ def add_references(rows, refs):
             if parent in by_path:
                 row['risks'].update(by_path[parent]['risks'] & {
                     '运行中', '进程引用', '服务引用', '容器挂载', '外部软链', '挂载点', '扫描不完整'})
+            row['risks'].update(r for r in refs.get(parent, ()) if r.startswith('容器 '))
+        users = sorted(r for r in row['risks'] if r.startswith(('容器 ','进程 PID ','服务 ')))
+        if users:
+            row['holders'] = users[:20]
+            row['holderCount'] = len(users)
+            row['risks'].difference_update(users)
 
 
 def classify(row, now):
@@ -277,15 +317,49 @@ def classify(row, now):
 
 
 class Inventory:
-    def __init__(self, data, projects, jobs, refs, mounts, warnings):
+    def __init__(self, data, projects, jobs, refs, mounts, warnings, extra=None, track=False):
         self.projects, self.jobs = projects, jobs
         self.refs, self.mounts, self.warnings = refs, mounts, warnings
-        self.found = discover(data, projects, warnings)
+        self.plan, self.files, self.track = {}, [], track
+        self.data, self.file_gaps, self.file_counts = data, set(), defaultdict(int)
+        self.found = discover(data, projects, warnings, self.plan, extra, mounts)
         self.rows, self.links = [], set()
         self.entries = 0
         self.deadline = time.monotonic()+420
 
+    def remember(self, p, st, category, row=None):
+        if not self.track or not category:
+            return
+        if len(self.files) >= 48000:
+            self.file_gaps.add('文件明细已达单次上限，目录占用仍完整计入')
+            return
+        key = row['id'] if row else ''
+        if self.file_counts[key] >= 4096:
+            self.file_gaps.add('部分目录超过 4096 条文件明细上限')
+            return
+        self.file_counts[key] += 1
+        self.files.append((str(p), category, fingerprint(st), st.st_blocks*512, key))
+
+    def loose_files(self):
+        # Standalone files have no directory-level authority. Record their metadata only.
+        for p,modes in list(self.plan.items()):
+            if any(parent in self.found for parent in (p,*p.parents)):
+                continue
+            dedicated = bool(modes.intersection({'build','scratch','artifact'}))
+            try:
+                with directory(p) as fd, os.scandir(fd) as entries:
+                    for f in entries:
+                        k = file_type(f.name,dedicated)
+                        if k and f.is_file(follow_symlinks=False):
+                            self.remember(p/f.name,f.stat(follow_symlinks=False),k)
+            except (FileNotFoundError,NotADirectoryError):
+                continue
+            except OSError:
+                self.file_gaps.add('部分范围无法核对散落文件')
+
     def run(self):
+        if self.track:
+            self.loose_files()
         for p in sorted(self.found):
             if any(a in self.found for a in p.parents):
                 continue
@@ -309,7 +383,7 @@ class Inventory:
             classify(row, now)
         return dict(revision=uuid.uuid4().hex, at=now, rows=self.rows, warnings=sorted(self.warnings))
 
-    def walk(self, p, fd, parent, depth):
+    def walk(self, p, fd, parent, depth, concealed=False, dedicated=False):
         st = os.fstat(fd)
         kind = self.found.get(p)
         if not kind and p.name in DEPENDENCIES and parent['kind'] != 'dependency':
@@ -329,6 +403,22 @@ class Inventory:
                 row['risks'].add(error)
             self.rows.append(row)
         risks = row['risks']
+        lower = p.name.lower()
+        concealed = (concealed or lower in AVOID-STAGING or lower in DEPENDENCIES or lower in
+                     {'backups','backup','rollback','snapshots','keys','.git','vendor','dist','bin','plugins',
+                      '.cache','media','database','image','images','.output','build-cache','official-registry-blobs'}
+                     or not safe_name(p.name))
+        dedicated = (dedicated or lower in STAGING or (kind in ('artifact','job') and not parent))
+        if lower in ('src','source','backend','web-admin','srcs'):
+            dedicated = False
+        if lower in ('logs','reports'):
+            dedicated = True
+        if kind and (lower in {'backup','backups','rollback'} or re.search(
+                r'(?i)(?:^|[-_.])(?:auto)?(?:backup|rollback|migration|upgrade)(?:[-_.]|$)',lower)):
+            row['backupEvidence'] = True
+            risks.add('需核实备份验收和恢复安排')
+        if kind and (lower.startswith('.xdocker-isolated-') or lower in ('data','instance','config')):
+            row['reserved'] = True
         total, newest = st.st_blocks*512, int(st.st_mtime)
         if st.st_uid != os.getuid():
             risks.add('属主不同')
@@ -356,6 +446,7 @@ class Inventory:
                     if row['kind'] != 'dependency' and (name in PROJECT or name.endswith(('.go','.ts','.vue','.py','.rs','.java','.js'))):
                         risks.add('含源码线索')
                     if stat.S_ISLNK(s.st_mode):
+                        row['links'] = row.get('links',0)+1
                         raw = os.readlink(name, dir_fd=fd)
                         target = Path(os.path.normpath(p/raw))
                         if not target.is_relative_to(row['path']):
@@ -371,12 +462,24 @@ class Inventory:
                             if not os.path.samestat(os.fstat(nxt), s):
                                 risks.add('扫描不完整')
                                 continue
-                            size, mtime = self.walk(child, nxt, row, depth+1)
+                            size, mtime = self.walk(child, nxt, row, depth+1, concealed, dedicated)
                             total += size
                             newest = max(newest, mtime)
                         finally:
                             os.close(nxt)
                     else:
+                        if stat.S_ISREG(s.st_mode):
+                            private_area = concealed or not safe_name(name)
+                            category = None if private_area else file_type(name,dedicated)
+                            if category:
+                                self.remember(p/name,s,category,row)
+                            label = ('protected' if private_area or name.endswith(DANGEROUS) and not category
+                                     else category or 'other')
+                            summary = row.setdefault('files',{}).setdefault(label,[0,0])
+                            summary[0] += 1
+                            summary[1] += s.st_blocks*512
+                        else:
+                            risks.add('含特殊文件')
                         if s.st_nlink > 1:
                             risks.add('含硬链接')
                             inode = (s.st_dev, s.st_ino)
@@ -397,7 +500,15 @@ class Inventory:
 
 
 def collect(root, data, docker, operations=False):
+    import temporary_tracking as tracking
+    from temporary_scope import configured
+    started = time.time_ns()
     warnings = set()
+    try:
+        extra = configured(root,data)
+    except (OSError,ValueError,TypeError):
+        extra = {}
+        warnings.add('自定义盘点范围未加载，需检查节点配置')
     from powerx_evidence import collect_registered
     try:
         if operations:
@@ -421,8 +532,13 @@ def collect(root, data, docker, operations=False):
     with database(root) as db:
         jobs = {r['id']: dict(r) for r in db.execute('SELECT id,project,status,ended FROM jobs')}
     refs, mounts = references(docker, warnings)
-    result = Inventory(data, projects, jobs, refs, mounts, warnings).run()
+    scanner = Inventory(data, projects, jobs, refs, mounts, warnings, extra, track=True)
+    result = scanner.run()
     result['sourceAt'] = source.get('scanned')
+    try:
+        tracking.reconcile(root,scanner,result,started)
+    except tracking.ERRORS:
+        result['warnings'].append('历史追踪未完成，暂停回收并保留上次明细')
     if operations:
         from reclaim import process
         try:

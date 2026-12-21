@@ -53,7 +53,7 @@ class LeaseTests(unittest.TestCase):
     def view(self, rows=None, now=None):
         return leases.ledger_view(self.state, rows or [], now or int(time.time()))['entries']
 
-    def run_worker(self, busy):
+    def run_worker(self, busy, code=0):
         key = self.owner['id']
         meta = dict(revision='a'*40, branch='feat/test', sha256='0'*64, files=1, size=2,
                     project='PowerX', source='terminal', kind='test', scope='.', command=['mock'])
@@ -66,7 +66,7 @@ class LeaseTests(unittest.TestCase):
               patch.object(node,'unpack',side_effect=unpack),
               patch.object(node.signal,'signal'), patch.object(node.sp,'Popen') as proc,
               patch.object(node,'referenced',return_value=busy)):
-            proc.return_value.wait.return_value = 0
+            proc.return_value.wait.return_value = code
             return node.worker('PowerX','test','terminal')
 
     def test_worker_registers_before_work_and_records_only_confirmed_cleanup(self):
@@ -77,6 +77,20 @@ class LeaseTests(unittest.TestCase):
         self.assertFalse(Path(resources['job']['path']).exists())
         self.assertTrue((Path(resources['artifact']['path'])/'result.txt').exists())
         self.assertTrue(self.cache.is_dir())
+
+    def test_failed_worker_tracks_outputs_preserves_failure_and_does_not_claim_removal(self):
+        import temporary_tracking as tracking
+        self.assertEqual(self.run_worker(False,23),23)
+        job = next(r for r in self.view() if r['kind']=='job')
+        self.assertIsNone(job['removed'])
+        self.assertTrue((Path(job['path'])/'output/result.txt').is_file())
+        file = tracking.history(self.state,dict(q='result.txt'))['items'][0]
+        self.assertEqual(file['job'],self.owner['id'])
+        self.assertEqual(file['origin'],'job')
+        self.assertIsNone(file['ended'])
+        snapshot = tracking.history(self.state,dict(scope='registry',q=job['resource']))
+        self.assertEqual(snapshot['total'],1)
+        self.assertEqual(snapshot['items'][0]['path'],job['path'])
 
     def test_worker_external_reference_keeps_workspace(self):
         self.assertEqual(self.run_worker(True),125)

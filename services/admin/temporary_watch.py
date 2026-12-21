@@ -1,0 +1,262 @@
+"""Observe bounded lifecycle events in the existing native collector. Never execute cleanup here."""
+import ctypes
+import os
+from pathlib import Path
+import select
+import stat
+import struct
+import sys
+import time
+
+from host_metrics import atomic_json, read_json
+import temporary_tracking as tracking
+from temporary_scan import directory, discover, fingerprint, mountpoints
+from temporary_scope import candidate, configured, file_type, safe_name, STAGING, AVOID
+from workstation import enabled
+
+CLOSE_WRITE, FROM, TO, CREATE, DELETE = 8, 64, 128, 256, 512
+DELETE_SELF, MOVE_SELF, UNMOUNT, OVERFLOW, IGNORED = 1024, 2048, 8192, 16384, 32768
+ISDIR, ONLYDIR = 0x40000000, 0x01000000
+FORMAT = struct.Struct('iIII')
+LIMIT = 4096
+OUTPUT = STAGING | {'video','report','media','results'}
+OPAQUE = AVOID - STAGING
+DIRECT = {'build','scratch','artifact','output'}
+WATCHED = {'copy','job','artifact','tree'}
+EVENTS = CREATE | DELETE | CLOSE_WRITE | FROM | TO | MOVE_SELF | DELETE_SELF | ONLYDIR
+
+
+class Observer:
+    def __init__(self,state,data):
+        self.state, self.data = state,data
+        self.lib = ctypes.CDLL(None,use_errno=True)
+        self.fd = self.lib.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+        if self.fd < 0:
+            raise OSError(ctypes.get_errno(),'inotify_init1')
+        self.roots, self.handles, self.gaps, self.pending = {}, {}, set(), []
+        self.mounts, self.projects = set(), set()
+        self.start = int(time.time())
+        self.rebuild, self.count, self.lost = False,0,0
+        try:
+            prior = read_json(state/'temporary-watch.json',65536)
+            self.lost = prior.get('lost',0)
+        except FileNotFoundError:
+            pass
+
+    def close(self):
+        os.close(self.fd)
+
+    def status(self,active=True):
+        atomic_json(self.state/'temporary-watch.json',dict(at=int(time.time()),active=active,since=self.start,
+            watched=len(self.handles),events=self.count,gaps=sorted(self.gaps),lost=self.lost))
+
+    def gap(self,reason):
+        self.lost = int(time.time())
+        self.gaps.add(reason)
+
+    def attach(self,p,roles,parent='',depth=0,catch=False):
+        if (p in self.mounts or any(q in self.mounts and q not in (self.data,Path('/')) for q in p.parents)
+                or not p.is_relative_to(self.data) or '..' in p.parts or depth>4):
+            return
+        if len(self.handles)>=LIMIT:
+            self.gap('监听目录达到上限')
+            return
+        try:
+            with directory(p) as fd:
+                wd = self.lib.inotify_add_watch(self.fd,os.fsencode('/proc/self/fd/'+str(fd)),EVENTS)
+                if wd<0:
+                    self.gap('部分目录无法注册监听')
+                    return
+                old = self.handles.get(wd)
+                if old:
+                    if old[0]==p:
+                        old[1].update(roles)
+                        return
+                    self.roots.pop(old[0],None)
+                self.handles[wd] = (p,set(roles),parent,depth)
+                self.roots[p] = wd
+                if not roles.intersection({'root','output'}):
+                    return
+                # Only explicit output trees are followed. Do not recurse into source copies or caches.
+                with os.scandir(fd) as children:
+                    for i,child in enumerate(children):
+                        if i>=1024:
+                            self.gap('部分目录的即时核对超过上限')
+                            break
+                        if not safe_name(child.name) or child.name.lower() in OPAQUE:
+                            continue
+                        if child.is_dir(follow_symlinks=False):
+                            if child.name in OUTPUT or 'output' in roles:
+                                self.attach(p/child.name,{'output'},parent,depth+1,catch)
+                        elif catch and child.is_file(follow_symlinks=False):
+                            kind = file_type(child.name,'output' in roles)
+                            if kind:
+                                self.queue(p/child.name,kind,parent,True,0)
+        except (NotADirectoryError,FileNotFoundError):
+            pass
+        except OSError:
+            self.gap('部分目录无权监听')
+
+    def refresh(self):
+        warnings = set()
+        self.rebuild = False
+        self.gaps.clear()
+        self.mounts = set(mountpoints())
+        try:
+            source = read_json(self.state.parent/'source-protection/report.json',32*1024*1024)
+            projects = {p['dir']:p for p in source['projects']}
+        except tracking.ERRORS:
+            projects = {}
+            warnings.add('源码范围尚未加载')
+        try:
+            extra = configured(self.state,self.data)
+        except tracking.ERRORS:
+            extra = {}
+            warnings.add('自定义范围尚未加载')
+        self.projects = {Path(k) for k,v in projects.items() if v.get('category')=='project'}
+        plan = {}
+        found = discover(self.data,projects,warnings,plan,extra,self.mounts)
+        self.gaps.update(warnings)
+        for p,roles in plan.items():
+            self.attach(p,roles)
+        for p,kind in found.items():
+            if kind not in WATCHED:
+                continue
+            self.attach(p,{'output' if p.name in OUTPUT else 'root'},tracking.path_id(p))
+        # Removing a scope must stop any further observation of its contents.
+        for wd,(p,roles,parent,depth) in list(self.handles.items()):
+            if p in plan or p in found or any(q in found for q in p.parents):
+                continue
+            self.lib.inotify_rm_watch(self.fd,wd)
+            self.detach(wd)
+
+    def detach(self,wd):
+        entry = self.handles.pop(wd,None)
+        if entry:
+            self.roots.pop(entry[0],None)
+
+    def queue(self,path,kind,parent,file,mask):
+        if len(self.pending)>=4096:
+            self.gap('变更密集，部分事件待盘点补查')
+            return
+        ident = size = None
+        if not mask & (FROM|DELETE):
+            try:
+                with directory(path.parent) as fd:
+                    info = os.stat(path.name,dir_fd=fd,follow_symlinks=False)
+                if not (stat.S_ISREG(info.st_mode) if file else stat.S_ISDIR(info.st_mode)):
+                    return
+                ident = fingerprint(info)
+                size = info.st_blocks*512 if file else None
+            except FileNotFoundError:
+                # Preserve a create+delete pair even for a job shorter than the observer tick.
+                if not mask & (TO|CREATE):
+                    return
+            except OSError:
+                self.gap('部分变更无法核对身份')
+                return
+        self.pending.append((str(path),kind,parent,file,mask,ident,size,time.time_ns()))
+
+    def event(self,wd,mask,name):
+        if mask & OVERFLOW:
+            self.gap('系统事件队列溢出，请重新盘点')
+            self.rebuild = True
+        if wd not in self.handles:
+            return
+        if mask & (UNMOUNT|IGNORED|MOVE_SELF|DELETE_SELF):
+            if mask & (UNMOUNT|MOVE_SELF):
+                self.rebuild = True
+            self.detach(wd)
+            return
+        p,roles,parent,depth = self.handles[wd]
+        if not safe_name(name):
+            if name=='.runtime' and mask & ISDIR:
+                self.rebuild = True
+            return
+        path = p/name
+        if mask & ISDIR:
+            if mask & (CREATE|TO) and name.lower() not in OPAQUE and (
+                    'output' in roles or 'root' in roles and name in OUTPUT):
+                self.attach(path,{'output'},parent,depth+1,True)
+            choices = sorted(k for mode in roles if (k:=candidate(name,mode)))
+            if not choices or path in self.projects:
+                if mask & (CREATE|TO) and roles-{'output','root'} and name.lower() not in OPAQUE:
+                    self.rebuild = True
+                return
+            kind = choices[0]
+            self.queue(path,kind,'',False,mask)
+            if mask & (CREATE|TO) and kind in WATCHED:
+                self.attach(path,{'output' if name in OUTPUT else 'root'},tracking.path_id(path),catch=True)
+        else:
+            kind = file_type(name, bool(roles & DIRECT))
+            if kind:
+                self.queue(path,kind,parent,True,mask)
+
+    def flush(self):
+        if not self.pending:
+            return
+        with tracking.index(self.state,write=True) as db:
+            for path,kind,parent,file,mask,ident,size,at in self.pending:
+                if mask & (FROM|DELETE):
+                    tracking.ended(db,path,at,'moved' if mask & FROM else 'missing')
+                    if not file:
+                        # Trigger on an exact directory boundary, not a LIKE expression on user names.
+                        db.execute("""UPDATE seen SET result='parent',ended=? WHERE ended IS NULL
+                                      AND last<=? AND path>=? AND path<?""",(at,at,path+'/',path+'0'))
+                else:
+                    tracking.observe(db,path,kind,ident,size,at,'event',parent=parent,
+                                     file=file,birth=bool(mask & (CREATE|TO)))
+        self.count += len(self.pending)
+        self.pending.clear()
+
+    def poll(self,timeout):
+        if not select.select([self.fd],[],[],timeout)[0]:
+            return
+        for _ in range(4):
+            try:
+                raw = os.read(self.fd,65536)
+            except BlockingIOError:
+                break
+            offset = 0
+            while offset<len(raw):
+                wd,mask,_,length = FORMAT.unpack_from(raw,offset)
+                offset += FORMAT.size
+                name = os.fsdecode(raw[offset:offset+length].split(b'\0')[0])
+                offset += length
+                self.event(wd,mask,name)
+        self.flush()
+
+
+def watch(state,stopping,data=Path('/data')):
+    """Run inside --collect. A disabled workstation never creates a watcher or an index."""
+    while not stopping.is_set():
+        if not enabled(state):
+            stopping.wait(10)
+            continue
+        observer = None
+        try:
+            tracking.start(state)
+            observer = Observer(state,data)
+            refresh = heartbeat = 0
+            while not stopping.is_set() and enabled(state):
+                now = time.monotonic()
+                if now>=refresh or observer.rebuild and now>=refresh-110:
+                    observer.refresh()
+                    refresh, heartbeat = now+120,0
+                if now>=heartbeat:
+                    observer.status()
+                    heartbeat = now+40
+                observer.poll(1)
+            observer.flush()
+            observer.status(False)
+        except Exception as exc:
+            print('XD_TEMPORARY_WATCH_FAILED',type(exc).__name__,file=sys.stderr,flush=True)
+            try:
+                atomic_json(state/'temporary-watch.json',dict(at=int(time.time()),active=False,
+                    lost=int(time.time()),gaps=['实时追踪中断，保留上次盘点，稍后重试']))
+            except OSError:
+                pass
+            stopping.wait(30)
+        finally:
+            if observer:
+                observer.close()

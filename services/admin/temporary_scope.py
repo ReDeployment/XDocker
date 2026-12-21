@@ -1,0 +1,108 @@
+"""Bounded discovery rules shared by the periodic inventory and Linux change observer.
+
+Names select things to examine. They never confer project ownership or removal rights.
+"""
+from pathlib import Path
+import os
+import re
+
+GROUPS = {'artifacts', 'preview-artifacts', 'release-artifacts', 'releases', 'verification',
+          'test-results', 'playwright-report', 'test-reports', 'screenshots', 'traces'}
+DEPENDENCIES = {'node_modules', '.venv', 'venv', 'go-build', 'gocache'}
+EXCLUDE = {'go-cache', 'powerx-core', 'go-mod', '.pnpm-store', 'node_modules', 'shared', 'cache'}
+HIDDEN = {'.git', '.ssh', '.aws', '.env', '.gnupg', '.local', '.docker', '.kube', '.config',
+          '.cache', '.changes', '.migrations', '.runtime', '.idea', '.vscode', '.codex',
+          '.pnpm-store', '.pnpm', '.npm', '.venv', '.recoverable-trash', '.gitlab', '.github'}
+PRIVATE = re.compile(r'(?i)(?:^|[-_.])(?:passw(?:or)?d|token|cookie|secret|credential[s]?|'
+                     r'private|credentials?|secret[s]?|\.?env|oauth|auth|rsa|apikey|accesskey|kms)(?:[-_.]|$)')
+SPECIAL = re.compile(r'(?i)(?:^|[._-])(?:build|test|tests|verify|verification|audit|retirement|'
+                     r'authoring|acceptance|temp|tmp|diagnostics?|smoke|trial|bench|export|preview|'
+                     r'e2e|uat|installer|transfer|migration|rehearsal|backup|upgrade|artifacts?|scratch|'
+                     r'trace|screenshots?|playwright|review|rollback|autobackup|reports?)(?:[-_.]|$)')
+SLOT = re.compile(r'\.[A-Za-z0-9_-]{6,12}$')
+AVOID = {'data','databases','database','db','postgres','pgdata','mysql','redis','uploads','volumes',
+         'keys','private','config','conf','secrets','kms','storage','certificates','node_modules','logs',
+         'go-cache','go-mod','go-build','venv','gocache','cache','caches','current','previous','toolchain'}
+STAGING = {'tmp','temp','scratch','output','reports','test-results','playwright-report','test-reports',
+           'screenshots','traces','verification','videos','artifacts','logs','evidence'}
+ENVIRONMENTS = {'dev','home','test','stage','staging','development','qa','sandbox','local'}
+KINDS = {'scratch': {'.tmp','.log','.out','.trace','.temp'},
+         'media': {'.png','.jpg','.jpeg','.webp','.webm','.mp4'},
+         'report': {'.xml','.txt','.log','.json','.html','.har','.junit'},
+         'partial': {'.part','.partial','.crdownload'}}
+TEMP_OUTPUT = re.compile(r'(?i)(?:^|[-_.])(?:test|screenshot|snapshot|e2e|trace|playwright|'
+                         r'coverage|report|result|junit|benchmark|recording|temp|tmp|verify)(?:[-_.]|$)')
+
+
+def safe_name(name):
+    return (bool(name) and len(name)<=255 and name.isprintable() and not PRIVATE.search(name)
+            and name not in HIDDEN and name not in ('.','..'))
+
+
+def file_type(name, dedicated=False):
+    """Do not expose general config documents or arbitrary source filenames as temporary files."""
+    if not safe_name(name) or name.startswith('.home-task') or name.startswith('.xdocker-'):
+        return None
+    ext = os.path.splitext(name)[1].lower()
+    for kind, extensions in KINDS.items():
+        if ext in extensions and (dedicated or kind in {'scratch','partial'} or TEMP_OUTPUT.search(name)):
+            return kind
+    return None
+
+
+def candidate(name, mode):
+    """Return a directory kind or None for a child of a *known* root."""
+    if not safe_name(name):
+        return None
+    if mode == 'build':
+        if name in EXCLUDE:
+            return None
+        return 'artifact' if name.startswith(('artifacts-', 'release.')) else 'job'
+    if name.lower() in AVOID or name.startswith('home-build-'):
+        return None
+    if mode in ('tree','release','artifact','scratch'):
+        return {'scratch':'job'}.get(mode, mode)
+    if mode == 'sandbox':
+        if name in ('home','prod','production','dev','stage','test','runtime') or name.endswith('-home'):
+            return None
+        return 'copy'
+    if name in ('tmp','temp') or mode=='project' and name in GROUPS-{'releases'}:
+        return 'artifact'
+    if name in GROUPS or name == 'worktrees':
+        return None
+    if mode in ('workspace','sibling','project'):
+        if name.startswith('.') and (SPECIAL.search(name) or
+                (mode != 'project' and '-' in name and re.match(r'^\.[A-Za-z0-9]',name))):
+            return 'copy'
+        if mode!='project' and (re.match(r'^(?:job\.|artifacts-|tmp[-.]|test[-.]|build[-.])',name)
+                or SPECIAL.search(name) and (SLOT.search(name) or re.search(r'20\d{6}',name))):
+            return 'copy'
+    if mode in ('environment','runtime') and (SPECIAL.search(name) or SLOT.search(name)):
+        return 'artifact'
+    return None
+
+
+def configured(state, data):
+    """Optional exact, node-private discovery roots. No user-supplied path on any HTTP route."""
+    from host_metrics import read_json
+    try:
+        cfg = read_json(state/'temporary-scopes.json', 32768)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(cfg,dict) or set(cfg)!={'roots'} or not isinstance(cfg['roots'],list) or len(cfg['roots'])>32:
+        raise ValueError('盘点目录配置无效')
+    result = {}
+    for item in cfg['roots']:
+        if (not isinstance(item,dict) or set(item)!={'path','kind'} or not isinstance(item['path'],str)
+                or item['kind'] not in ('scratch','artifact','tree')):
+            raise ValueError('盘点目录配置无效')
+        p = Path(item['path'])
+        if not p.is_relative_to(data) or not p.is_absolute() or str(p)!=item['path']:
+            raise ValueError('超出盘点范围')
+        parts = p.relative_to(data).parts
+        if (not 3 <= len(parts) <= 10 or parts[0] not in ('workspace','runtime') or
+                any(not safe_name(s) or s.lower() in AVOID or s.startswith('home-build-')
+                    for s in parts[1:]) or p in result):
+            raise ValueError('仅支持项目下专用的临时工作区')
+        result[p] = item['kind']
+    return result

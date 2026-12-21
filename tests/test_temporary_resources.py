@@ -175,3 +175,191 @@ class TemporaryTests(unittest.TestCase):
             self.assertTrue(popen.call_args.args[0][2].endswith('/scripts/workstation-run.py'))
         self.assertTrue(read_json(self.station/'temporary-state.json')['error'])
         self.assertTrue(self.client.get(api.ROUTE).json['report']['rows'])
+
+    def scan_files(self):
+        import temporary_tracking as tracking
+        start = time.time_ns()
+        scanner = scan.Inventory(self.data,self.projects,self.jobs,self.refs,self.mounts,set(),track=True)
+        report = scanner.run()
+        tracking.reconcile(self.station,scanner,report,start)
+        atomic_json(self.station/'temporary.json',report)
+        return report
+
+    def test_sibling_sandboxes_and_nested_backup_protection(self):
+        self.prepare()
+        old = self.data/'workspace/.example-v110-code.a1B2c3'
+        stage = self.data/'workspace/X/ExampleWorkspace/.runtime/profile-acceptance'
+        repo = stage.parent.parent/'app'
+        output = repo/'backend/test-results'
+        service = stage.parent/'home'
+        backup = self.data/'runtime/example/dev/job-backup.a1B2c3'
+        test = self.data/'runtime/example/test/revenue-e2e'
+        for p in (old,stage,output,service,backup,test):
+            p.mkdir(parents=True)
+        self.projects[str(old)] = dict(category='copy')
+        self.projects[str(repo)] = dict(category='project')
+        self.refs[stage/'db'].update(('容器挂载','容器 demo（运行中）'))
+        self.refs[stage/'trace'].update(('进程引用','进程 PID 123'))
+        (output/'case.png').write_text('fixture')
+        (output/'secret-token.txt').write_text('sensitive')
+        self.scan_files()
+        result = self.client.get(api.ROUTE).json
+        rows = {Path(r['path']):r for r in result['report']['rows']}
+        self.assertEqual(rows[old]['kind'],'copy')
+        self.assertEqual(rows[stage]['decision'],'active')
+        self.assertCountEqual(rows[stage]['holders'],['容器 demo（运行中）','进程 PID 123'])
+        self.assertNotIn(service,rows)
+        self.assertNotIn(repo,rows)
+        self.assertEqual(rows[backup]['decision'],'protected')
+        self.assertTrue(rows[backup]['backupEvidence'])
+        self.assertIn(test,rows)
+        self.assertEqual(rows[output]['files']['media'][0],1)
+        self.assertEqual(rows[output]['files']['protected'][0],1)
+        self.assertNotIn('secret-token',str(result))
+        self.assertFalse(any(r['eligible'] for r in rows.values()))
+
+    def test_index_old_cache_backfill_arrivals_reuse_and_private_paths(self):
+        import temporary_tracking as tr
+        self.assertEqual(self.client.get(api.ROUTE+'/history').status_code,401)
+        self.prepare()
+        previous = self.collect()
+        out = self.job/'tmp'
+        out.mkdir()
+        media = out/'case.png'
+        for path in (media,out/'report.json',self.build/'standalone.part',out/'server.env.json',out/'token.png',
+                     self.dep/'test.json',out/'main.py'):
+            path.write_text('never-publish')
+        (out/'linked.tmp').symlink_to(media)
+        (self.job/'logs').mkdir()
+        (self.job/'logs/test.log').write_text('secret-content')
+        first = self.scan_files()
+        self.assertEqual(first['rows'][0]['firstSeen'],previous['at'])
+        self.assertEqual(first['rows'][0]['origin'],'baseline')
+        route = api.ROUTE+'/history'
+        data = self.client.get(route+'?scope=files').json
+        self.assertEqual({Path(r['path']).name for r in data['items']},
+                         {'case.png','report.json','test.log','standalone.part'})
+        self.assertNotIn('secret-content',str(data))
+        self.assertNotIn('never-publish',str(data))
+        oldid = next(r['n'] for r in data['items'] if r['path']==str(media))
+        self.assertEqual(self.client.get(route+'?parent='+first['rows'][0]['id']).json['total'],3)
+        self.assertEqual(self.client.get(route+'?q=%25').json['total'],0)
+        self.assertEqual((self.station/tr.STORE_NAME).stat().st_mode & 0o777,0o600)
+        media.rename(out/'renamed.png')
+        media.write_text('different')
+        (out/'report.json').unlink()
+        self.scan_files()
+        self.scan_files()
+        new = self.client.get(route+'?period=arrivals').json
+        self.assertEqual(new['total'],2)
+        self.assertEqual({r['origin'] for r in new['items']},{'scan'})
+        gone = self.client.get(route+'?scope=gone').json['items']
+        self.assertEqual({r['result'] for r in gone},{'missing','replaced'})
+        self.assertTrue(any(r['n']==oldid for r in gone))
+        self.assertTrue(all('removed' not in r for r in gone))
+        self.assertEqual(tr.summary(self.station)['gone'],2)
+        for arg in ('size=500','q='+('x'*257),'parent=/etc','scope=arbitrary','page=0','path=abc',
+                    'scope=registry&period=baseline','kind=nope','period=nope'):
+            self.assertEqual(self.client.get(route+'?'+arg).status_code,400)
+
+    def test_history_file_review_only_ids_no_mutation_and_proposal_expiry(self):
+        self.prepare()
+        f = self.job/'test.log'
+        f.write_bytes(b'fail')
+        report = self.scan_files()
+        row = self.client.get(api.ROUTE+'/history?scope=files').json['items'][0]
+        preview = dict(action='file-preview',revision=report['revision'],ids=[row['n']])
+        for ids in ([str(f)],[True],[],[row['n']]*2,[0]):
+            self.assertEqual(self.post(api.ROUTE,{**preview,'ids':ids}).status_code,400)
+        self.app.config.update(NATIVE_OPERATIONS_ENABLED=False)
+        self.assertNotIn('token',self.post(api.ROUTE,preview).json)
+        self.app.config.update(NATIVE_OPERATIONS_ENABLED=True)
+        checked = self.post(api.ROUTE,preview).json
+        self.assertFalse(checked['items'][0]['eligible'])
+        decide = dict(**{**preview,'action':'file-decide'},owner='Example',reason='核实测试日志',days=2,
+                      token=checked['token'],decision='project')
+        self.assertEqual(self.post(api.ROUTE,{**decide,'decision':'isolate'}).status_code,409)
+        self.assertEqual(self.post(api.ROUTE,decide,csrf=False).status_code,403)
+        self.assertEqual(self.post(api.ROUTE,decide).status_code,200)
+        self.assertEqual(self.post(api.ROUTE,decide).status_code,409)
+        case = self.client.get(api.ROUTE).json['reviews']['cases'][0]
+        self.assertEqual(case['category'],'file-scratch')
+        self.assertEqual(f.read_bytes(),b'fail')
+        close = dict(action='case',id=case['id'],version=case['version'],operation='close')
+        self.assertEqual(self.post(api.ROUTE,close).status_code,409)
+        checked = self.post(api.ROUTE,preview).json
+        f.rename(self.job/'saved')
+        f.symlink_to(self.job/'saved')
+        self.assertEqual(self.post(api.ROUTE,{**decide,'token':checked['token']}).status_code,409)
+        self.assertEqual(self.post(api.ROUTE,close).status_code,409)
+        f.unlink()
+        self.assertEqual(self.post(api.ROUTE,close).status_code,200)
+
+    def test_extra_scopes_confined_to_private_node_configuration(self):
+        from temporary_scope import configured
+        self.prepare()
+        p = self.data/'workspace/X/staging-special'
+        (p/'result').mkdir(parents=True)
+        target = self.station/'temporary-scopes.json'
+        for raw in ('/etc',str(p/'../outside'),str(p/'db'),str(p/'secrets'),str(self.build/'job.one')):
+            atomic_json(target,{'roots':[{'kind':'scratch','path':raw}]})
+            with self.assertRaises(ValueError):
+                configured(self.station,self.data)
+        atomic_json(target,{'roots':[{'kind':'scratch','path':str(p)}]})
+        found = scan.discover(self.data,{},set(),extra=configured(self.station,self.data))
+        self.assertIn(p/'result',found)
+        target.chmod(0o644)
+        with self.assertRaises(ValueError):
+            configured(self.station,self.data)
+
+    @unittest.skipUnless(sys.platform=='linux','native Linux observer')
+    def test_observer_short_lived_task_moved_file_overflow_and_late_scan(self):
+        import temporary_tracking as tr
+        import temporary_watch as changes
+        self.prepare()
+        tr.start(self.station)
+        ob = changes.Observer(self.station,self.data)
+        self.addCleanup(ob.close)
+        ob.refresh()
+        start = time.time_ns()
+        ephemeral = self.build/'job.short'
+        ephemeral.mkdir()
+        ephemeral.rmdir()
+        ob.poll(0.2)
+        row = tr.history(self.station,dict(scope='gone',q='job.short'))['items'][0]
+        self.assertEqual(row['origin'],'event')
+        self.assertEqual(row['result'],'missing')
+        with tr.index(self.station,write=True) as db:
+            self.assertIsNone(tr.observe(db,str(ephemeral),'job',[0,0,0,0],0,start,'scan',scanned=True))
+        output = self.job/'output'
+        output.mkdir()
+        (output/'screen.png').write_bytes(b'1')
+        ob.poll(0.2)
+        (output/'screen.png').write_bytes(b'2')
+        (output/'secret.json').write_bytes(b'3')
+        (output/'alias.tmp').symlink_to(output/'secret.json')
+        ob.poll(0.2)
+        self.assertEqual(tr.history(self.station,dict(scope='files'))['total'],1)
+        (output/'screen.png').rename(output/'another.png')
+        ob.poll(0.2)
+        self.assertEqual(tr.history(self.station,dict(q='screen.png'))['items'][0]['result'],'moved')
+        self.assertEqual(tr.history(self.station,dict(scope='present',kind='media'))['total'],1)
+        ob.event(-1,changes.OVERFLOW,'')
+        ob.status()
+        self.assertTrue(tr.summary(self.station)['watch']['lost'])
+        self.assertTrue(tr.summary(self.station)['watch']['running'])
+        ob.status(False)
+        self.assertFalse(tr.summary(self.station)['watch']['running'])
+
+    def test_tracking_does_not_follow_replaced_parent_or_equate_gaps_with_absence(self):
+        self.prepare()
+        child = self.job/'tmp'
+        child.mkdir()
+        (child/'temp.log').write_text('x')
+        self.scan_files()
+        child.rename(self.job/'archive')
+        child.symlink_to(self.root)
+        self.scan_files()
+        gone = self.client.get(api.ROUTE+'/history?scope=gone').json
+        self.assertEqual(gone['total'],0)
+        self.assertFalse((self.station/'resources.sqlite3').exists())

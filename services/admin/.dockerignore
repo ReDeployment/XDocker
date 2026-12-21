@@ -61,6 +61,9 @@ static/**
 !workstation.py
 !temporary_resources.py
 !temporary_scan.py
+!temporary_scope.py
+!temporary_watch.py
+!temporary_tracking.py
 !resource_leases.py
 !reclaim.py
 !retention.py
