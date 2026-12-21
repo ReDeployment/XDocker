@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 from build_config import locations, NODE_CONFIG
-from resource_leases import register, confirm_absent
+from resource_leases import register, confirm_absent, finish_jobs
 from temporary_scan import directory, receipt_metadata
 from workstation import CGROOT
 
@@ -65,13 +65,17 @@ class Observer:
     def observe_path(self, path):
         kind = 'job' if path.name.startswith('job.') else 'artifact'
         name = '.home-task.json' if kind == 'job' else '.xdocker-receipt.json'
+        previous = self.seen.get(path)
+        # Once the immutable Framework source digest is recorded, avoid opening a
+        # directory handle during the project's final busy check and RemoveAfter.
+        if previous and previous[2] is None and os.path.samestat(path.lstat(), previous[1]):
+            return
         with directory(path) as fd:
             st = os.fstat(fd)
             if st.st_uid != os.getuid() or st.st_mode & 0o077:
                 return
             marker = os.stat(name, dir_fd=fd, follow_symlinks=False)
             version = (marker.st_ino, marker.st_mtime_ns)
-            previous = self.seen.get(path)
             if previous and os.path.samestat(st, previous[1]) and version == previous[2]:
                 return
             meta, _ = receipt_metadata(fd, path)
@@ -80,7 +84,8 @@ class Observer:
             if self.snapshot and not meta['framework']:
                 return
         rid = register(self.state, self.base, kind, path, runner_key=self.key)
-        self.seen[path] = rid, st, version
+        sealed = meta['framework'] and meta['source_recorded']
+        self.seen[path] = rid, st, None if sealed else version
         if meta['framework'] and meta['purpose'] in ('home-backend', 'home-web-admin', 'publisher-native'):
             self.framework.add(path)
         else:
@@ -104,6 +109,7 @@ class Observer:
             except ERRORS:
                 self.warn()
         if final:
+            finish_jobs(self.state, self.base, self.key)
             return
         for path, st in locked_files(self.scope):
             if (path == self.base/'powerx-core/build.lock' and stat.S_ISREG(st.st_mode)

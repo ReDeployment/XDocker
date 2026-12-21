@@ -1,5 +1,6 @@
 """Local resource registry. Only the scheduler owns jobs. This module never removes files."""
 from contextlib import closing, contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,11 +23,41 @@ CREATE TABLE IF NOT EXISTS resources(
  id TEXT PRIMARY KEY, path TEXT NOT NULL, dev INTEGER, ino INTEGER, uid INTEGER, kind TEXT,
  owner TEXT, created INTEGER, revision TEXT, tool TEXT, removed INTEGER);
 CREATE UNIQUE INDEX IF NOT EXISTS live_path ON resources(path) WHERE removed IS NULL;
+CREATE INDEX IF NOT EXISTS live_jobs ON resources(owner) WHERE removed IS NULL AND kind='job';
 CREATE TABLE IF NOT EXISTS leases(
  resource TEXT, job TEXT, project TEXT, source TEXT, started INTEGER, heartbeat INTEGER,
  released INTEGER, outcome TEXT, PRIMARY KEY(resource,job));
 CREATE INDEX IF NOT EXISTS live_lease ON leases(job) WHERE released IS NULL;
 CREATE INDEX IF NOT EXISTS recent_lease ON leases(started);
+CREATE TABLE IF NOT EXISTS artifact_sources(
+ resource TEXT PRIMARY KEY, receipt TEXT NOT NULL, parent_dev INTEGER, parent_ino INTEGER);
+CREATE TABLE IF NOT EXISTS artifact_clients(
+ id TEXT PRIMARY KEY, project TEXT NOT NULL, instance TEXT NOT NULL, component TEXT NOT NULL,
+ root TEXT UNIQUE NOT NULL, dev INTEGER, ino INTEGER, credential TEXT UNIQUE NOT NULL,
+ adapter TEXT NOT NULL DEFAULT '', checked INTEGER, issue TEXT,
+ generation INTEGER NOT NULL DEFAULT 0, reported INTEGER, report_generation INTEGER, UNIQUE(project,instance,component));
+CREATE TABLE IF NOT EXISTS deliveries(
+ resource TEXT PRIMARY KEY, client TEXT NOT NULL, origin TEXT NOT NULL, version TEXT NOT NULL,
+ transferred INTEGER, generation INTEGER, evidence TEXT, derived_from TEXT);
+CREATE INDEX IF NOT EXISTS delivery_scope ON deliveries(client,version);
+CREATE TABLE IF NOT EXISTS release_refs(
+ client TEXT, role TEXT, version TEXT, PRIMARY KEY(client,role,version));
+CREATE TABLE IF NOT EXISTS artifact_events(
+ client TEXT, request_id TEXT, digest TEXT, resource TEXT, action TEXT, at INTEGER,
+ result TEXT, PRIMARY KEY(client,request_id));
+CREATE INDEX IF NOT EXISTS by_resource ON artifact_events(resource,at);
+CREATE TABLE IF NOT EXISTS managed_scratch(
+ resource TEXT PRIMARY KEY, category TEXT, receipt TEXT, base_dev INTEGER, base_ino INTEGER);
+CREATE TABLE IF NOT EXISTS retention_policy(id INTEGER PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS review_previews(
+ token TEXT PRIMARY KEY, fingerprint TEXT, revision TEXT, expires INTEGER);
+CREATE TABLE IF NOT EXISTS review_cases(
+ id TEXT PRIMARY KEY, path TEXT, resource TEXT, identity TEXT, seal TEXT, category TEXT, project TEXT,
+ size INTEGER, owner TEXT, reason TEXT, status TEXT, due INTEGER, changed INTEGER, queued TEXT,
+ isolated TEXT, isolated_at INTEGER, mode TEXT, detail TEXT, version INTEGER);
+CREATE INDEX IF NOT EXISTS review_action ON review_cases(status,queued);
+CREATE TABLE IF NOT EXISTS review_log(
+ id INTEGER PRIMARY KEY, at INTEGER, case_id TEXT, status TEXT, detail TEXT, owner TEXT, mode TEXT);
 """
 
 
@@ -72,7 +103,7 @@ def safe_label(value):
     return value if isinstance(value, str) and re.fullmatch(r'[\w./@+-]{1,128}', value) else ''
 
 
-def inspect_resource(base, kind, path, owner, project):
+def inspect_resource(base, kind, path, owner, project, *, evidence=None):
     private(base)
     if kind == 'cache':
         check(path in (base/'go-cache', base/'powerx-core/go-cache'), '不支持的缓存路径')
@@ -91,7 +122,12 @@ def inspect_resource(base, kind, path, owner, project):
             info = os.fstat(handle)
             check(stat.S_ISREG(info.st_mode) and info.st_uid == st.st_uid and info.st_nlink == 1
                   and info.st_size <= 1024**2, '资源回执无效')
-            data = json.loads(stream.read(1024**2+1))
+            raw = stream.read(1024**2+1)
+            check(len(raw) == info.st_size, '资源回执长度变化')
+            data = json.loads(raw)
+            if kind == 'artifact' and evidence is not None:
+                parent = base.stat()
+                evidence.extend((hashlib.sha256(raw).hexdigest(), parent.st_dev, parent.st_ino))
     check(isinstance(data, dict) and data.get('uid') == st.st_uid and data.get('project') == project
           and scheduler_key(data, path, st, info) == owner, '资源回执与任务不匹配')
     target = data.get('destination') if kind == 'artifact' else data.get('path') or data.get('workspace')
@@ -118,7 +154,8 @@ def register(state, base, kind, path, *, runner_key=None):
     """One reference per scheduler job. A cache has no exclusive project owner."""
     with registry(state, create=True) as db:
         job = current_job(state, runner_key)
-        identity, revision, tool = inspect_resource(base, kind, path, job['id'], job['project'])
+        evidence = []
+        identity, revision, tool = inspect_resource(base, kind, path, job['id'], job['project'], evidence=evidence)
         existing = db.execute('SELECT * FROM resources WHERE path=? AND removed IS NULL', (str(path),)).fetchone()
         now = int(time.time())
         if existing:
@@ -135,6 +172,10 @@ def register(state, base, kind, path, *, runner_key=None):
             db.execute('INSERT INTO resources VALUES(?,?,?,?,?,?,?,?,?,?,NULL)',
                        (rid, str(path), *identity, kind, job['id'] if kind != 'cache' else None,
                         now, revision, tool))
+        if kind == 'artifact':
+            db.execute('INSERT OR IGNORE INTO artifact_sources VALUES(?,?,?,?)', (rid, *evidence))
+            check(tuple(db.execute('SELECT receipt,parent_dev,parent_ino FROM artifact_sources WHERE resource=?',
+                                  (rid,)).fetchone()) == tuple(evidence), '产物回执已变化')
         return take(db, rid, job, now)
 
 
@@ -147,6 +188,8 @@ def operate(state, base, action, rid):
         now = int(time.time())
         if action == 'acquire':
             check(item['kind'] in ('artifact', 'cache'), '私有任务目录不能借用')
+            if item['kind'] == 'artifact':
+                check(Path(item['path']).parent == base, '已移交的制品请使用版本引用')
             owner = db.execute('SELECT project FROM leases WHERE resource=? AND job=?',
                                (rid, item['owner'])).fetchone()
             identity, revision, tool = inspect_resource(base, item['kind'], Path(item['path']),
@@ -183,22 +226,66 @@ def retiring(state, base, rid, path):
     yield
     check(not os.path.lexists(path), '任务目录仍存在')
     with registry(state, write=True) as db:
-        db.execute('UPDATE resources SET removed=? WHERE id=?', (int(time.time()), rid))
+        db.execute('UPDATE resources SET removed=? WHERE id=? AND removed IS NULL', (int(time.time()), rid))
+
+
+def _record_missing(db, base, fd, item):
+    """ENOENT at this exact location is the only evidence accepted. No unlink, no traversal."""
+    if item['removed'] is not None:
+        return True
+    path = Path(item['path'])
+    check(path.parent == base and re.fullmatch(r'job\.[\w-]+', path.name), '任务根不匹配')
+    try:
+        os.stat(path.name, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        db.execute('UPDATE resources SET removed=? WHERE id=? AND removed IS NULL',
+                   (int(time.time()), item['id']))
+        return True
+    return False
+
+
+# An isolated managed directory deliberately disappears from its original location.
+# Only reclaim can confirm removal of such a directory.
+ORDINARY_JOBS = """SELECT r.* FROM resources r JOIN leases l ON l.resource=r.id AND l.job=r.owner
+                   WHERE r.kind='job' AND NOT EXISTS
+                   (SELECT 1 FROM managed_scratch s WHERE s.resource=r.id)"""
+
+
+def complete_job(state, base, rid, *, runner_key=None, expected_path=None):
+    """Record a project tool's completed cleanup, including an idempotent retry by the owner."""
+    private(base)
+    with registry(state, write=True) as db, directory(base) as fd:
+        job = current_job(state, runner_key)
+        item = db.execute(ORDINARY_JOBS+' AND r.id=? AND r.owner=? AND l.project=?',
+                          (rid, job['id'], job['project'])).fetchone()
+        if expected_path is not None:
+            return bool(item and item['path'] == str(expected_path) and _record_missing(db, base, fd, item))
+        check(item, '当前任务未登记此独占工作目录')
+        check(_record_missing(db, base, fd, item), '任务目录仍存在或已更换')
+        return rid
 
 
 def confirm_absent(state, base, key, path, rid):
-    """Record a project tool's completed cleanup. Never remove or follow a path here."""
-    check(path.parent == base, '任务根不匹配')
+    return complete_job(state, base, rid, runner_key=key, expected_path=path)
+
+
+def finish_jobs(state, base, key=None):
+    """Cover jobs shorter than one sample. The inventory may only reconcile released records."""
+    if not (state/STORE).exists():
+        return
     private(base)
-    with registry(state, write=True) as db, directory(base) as fd:
-        job = current_job(state, key)
-        try:
-            os.stat(path.name, dir_fd=fd, follow_symlinks=False)
-        except FileNotFoundError:
-            return bool(db.execute("""UPDATE resources SET removed=? WHERE id=? AND kind='job'
-                       AND path=? AND owner=? AND removed IS NULL""",
-                       (int(time.time()), rid, str(path), job['id'])).rowcount)
-        return False
+    with registry(state, create=True) as db, directory(base) as fd:
+        task = current_job(state, key)
+        query = ORDINARY_JOBS+' AND r.removed IS NULL'
+        if key is not None:
+            rows = db.execute(query+' AND r.owner=? AND l.project=?', (task['id'], task['project']))
+        else:
+            check(task['project'] == 'XDocker' and task['source'] == 'inventory', '未取得盘点任务授权')
+            rows = db.execute(query+""" AND l.released IS NOT NULL AND l.outcome IN (?,?,?)
+                              AND NOT EXISTS (SELECT 1 FROM leases a WHERE a.resource=r.id
+                                              AND a.released IS NULL)""", TERMINAL)
+        for item in rows.fetchall():
+            _record_missing(db, base, fd, item)
 
 
 def reconcile(state):
@@ -266,6 +353,8 @@ def ledger_view(state, rows, now):
                 entry['outcome'] = 'active' if 0 <= now-entry['heartbeat'] <= TTL else 'uncertain'
             entries.append(entry)
 
+        from artifact_registry import overlay
+        lifecycle = overlay(db, rows, entries)
         matched = {}
         paths = [r['path'] for r in rows if r['kind'] in ('job', 'artifact')]
         for i in range(0, len(paths), 400):
@@ -310,4 +399,4 @@ def ledger_view(state, rows, now):
         if blockers:
             row['status'] = 'hold'
             row['risks'] = list(dict.fromkeys(blockers+row['risks']))
-    return dict(at=now, entries=entries, ready=True)
+    return dict(at=now, entries=entries, ready=True, lifecycle=lifecycle)
