@@ -11,7 +11,7 @@ import time
 from build_config import private
 from host_metrics import read_json
 from resource_leases import registry, STORE
-from temporary_scan import directory, fingerprint
+from temporary_scan import directory, extra_mount, fingerprint
 from temporary_scope import file_type, safe_name
 
 STORE_NAME = 'temporary-history.sqlite3'
@@ -129,7 +129,7 @@ def reconcile(state, scanner, report, started):
     for name, identity in pending:
         path = Path(name)
         if (not path.is_relative_to(scanner.data) or '..' in path.parts or
-                any(a in scanner.mounts and a not in (scanner.data,Path('/')) for a in path.parents)):
+                extra_mount(scanner.data,path,scanner.mounts)):
             continue
         try:
             with directory(path.parent) as fd:

@@ -46,3 +46,27 @@
  .tmp #tmp-policy .tmp-actions{flex-wrap:wrap}
  .tmp dialog .tmp-actions button{white-space:normal}
 }
+
+.tmp .tmp-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:18px 20px}
+.tmp .tmp-metrics button{display:grid;text-align:left;align-content:start;white-space:normal;gap:6px;min-width:0;min-height:105px;padding:14px 16px;background:#f7faff;color:inherit}
+.tmp .tmp-metrics button:hover,.tmp .tmp-metrics button:focus-visible{background:#eff5ff;border-color:var(--blue)}
+.tmp .tmp-metrics strong{font-size:24px;font-variant-numeric:tabular-nums}
+.tmp .tmp-metrics small{line-height:1.4}
+.tmp .tmp-summary-note{padding:14px 20px;color:var(--muted);font-size:13px;line-height:1.6}
+.tmp button.tmp-link{color:var(--blue);background:transparent;border:none;padding:0;text-decoration:underline;text-underline-offset:3px}
+.tmp .tmp-list small{display:block;overflow-wrap:anywhere}
+.tmp dialog h4{margin-block:20px 6px}
+.tmp dialog p{line-height:1.65}
+.tmp .vertical-tab-list{max-height:calc(100vh - 40px);overflow:auto}
+@media(max-width:1180px){
+ .tmp .tmp-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:760px){
+ .tmp .tmp-metrics{gap:8px;padding:12px}
+ .tmp .tmp-metrics button{padding:10px;min-height:95px}
+ .tmp .tmp-metrics strong{font-size:20px}
+ .tmp .tmp-summary-note{padding:12px}
+ .tmp .vertical-tab-list{max-height:none}
+ .tmp .tmp-strip span{flex-basis:100%}
+ .tmp .intro .tmp-actions{flex-wrap:wrap}
+}

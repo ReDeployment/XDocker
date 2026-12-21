@@ -60,6 +60,11 @@ def children(path, warnings):
         warnings.add('部分目录不可读或路径已变化')
 
 
+def extra_mount(data, path, mounts):
+    # The data root may itself be on a separate filesystem. Do not cross mounts below it.
+    return any(a!=data and a.is_relative_to(data) and a in mounts for a in (path,*path.parents))
+
+
 def discover(data, projects, warnings, plan=None, extra=None, mounts=()):
     """Select bounded resources. Reuse the same parent list for event observation."""
     from temporary_scope import candidate, ENVIRONMENTS, safe_name, AVOID
@@ -69,7 +74,7 @@ def discover(data, projects, warnings, plan=None, extra=None, mounts=()):
     plan = {} if plan is None else plan
     project_roots = {Path(k) for k, v in projects.items() if v.get('category')=='project'}
     def listing(p, mode):
-        if any(a in mounts and a not in (data, Path('/')) for a in (p,*p.parents)):
+        if extra_mount(data,p,mounts):
             warnings.add('已跳过额外挂载路径')
             return ()
         plan.setdefault(p,set()).add(mode)
@@ -363,8 +368,7 @@ class Inventory:
         for p in sorted(self.found):
             if any(a in self.found for a in p.parents):
                 continue
-            if p in self.mounts or any(a in self.mounts and a != Path('/data') and a != Path('/')
-                                       for a in p.parents):
+            if extra_mount(self.data,p,self.mounts):
                 self.warnings.add('已跳过额外挂载路径')
                 continue
             try:

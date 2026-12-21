@@ -10,7 +10,7 @@ import time
 
 from host_metrics import atomic_json, read_json
 import temporary_tracking as tracking
-from temporary_scan import directory, discover, fingerprint, mountpoints
+from temporary_scan import directory, discover, extra_mount, fingerprint, mountpoints
 from temporary_scope import candidate, configured, file_type, safe_name, STAGING, AVOID
 from workstation import enabled
 
@@ -55,7 +55,7 @@ class Observer:
         self.gaps.add(reason)
 
     def attach(self,p,roles,parent='',depth=0,catch=False):
-        if (p in self.mounts or any(q in self.mounts and q not in (self.data,Path('/')) for q in p.parents)
+        if (extra_mount(self.data,p,self.mounts)
                 or not p.is_relative_to(self.data) or '..' in p.parts or depth>4):
             return
         if len(self.handles)>=LIMIT:
