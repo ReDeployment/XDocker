@@ -10,6 +10,8 @@ const rows=Array.from({length:47},(_,i)=>({
 const leases={at:1720000000,entries:rows.map((_,i)=>({resource:'cache',path:'/runtime/go-cache',
   kind:'cache',job:'task-'+i,project:'demo',source:i?'terminal':'agy',active:1,uncertain:1,
   heartbeat:1720000000,started:1720000000,outcome:i===0?'active':i===1?'uncertain':'done',released:i>1?1720000000:null}))};
+const coverage={at:1720000000,tasks:rows.map((_,i)=>({id:'task-'+i,source:i?'terminal':'agy',
+  project:'demo',kind:'test',status:'done',started:1720000000,kinds:i?[]:['cache']}))};
 const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},jobs:[],events:[],instances:[],
   services:[],sites:[],certificates:[],notifications:[],projects:[]};
 (async()=>{
@@ -33,7 +35,7 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
         assert.equal(body.action,'preview');assert.equal(body.ids.length,21);previewed++;
         return route.fulfill({json:{size:123456,items:rows.filter(r=>body.ids.includes(r.id))}});
       }
-      return route.fulfill({json:{enabled:true,writable:false,leases,status:{},report:{at:1720000000,revision:'test',rows}}});
+      return route.fulfill({json:{enabled:true,writable:false,leases,coverage,status:{},report:{at:1720000000,revision:'test',rows}}});
     }
     return route.fulfill({json:fallback});
   });
@@ -69,6 +71,14 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await click('#tmp-filter .primary');await $('.tmp-list .empty').waitFor();
   await click('[data-tmp=clear]');await click('[data-tmp=unselect]');
   assert.ok(await $('[data-tmp=preview]').isDisabled());
+  await click('#view-temporary-coverage');await layout();
+  assert.match(await $('.tmp-strip').innerText(),/未见登记 46/);
+  await $('#tmp-filter select[name=risk]').selectOption('missing');await click('#tmp-filter .primary');
+  assert.equal(await $('[data-tmp-job]').count(),0);await click('[data-tmp-page="2"]');
+  await click('[data-tmp=clear]');await $('#tmp-filter input').fill('agy');await click('#tmp-filter .primary');
+  await click('[data-tmp-job]');assert.equal(await $('#tmp-filter input').inputValue(),'task-0');
+  assert.equal(await $('[data-tmp-lease]').count(),1);
+  await click('#view-temporary-coverage');assert.equal(await $('#tmp-filter input').inputValue(),'agy');
   await click('#view-temporary-policy');await layout();await click('#view-temporary-records');
   await page.reload();await $('#view-temporary-records[aria-selected=true]').waitFor();
   assert.equal(previewed,1);assert.deepEqual(errors,[]);console.log('Temporary resources OK',width);await page.close();

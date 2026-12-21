@@ -14,6 +14,8 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(REPO/'services/admin'))
 from workstation import CGROOT, Job, KINDS, enabled
 from build_config import authorize
+sys.path.insert(0,str(REPO/'scripts'))
+import workstation_resources
 
 
 def check_scope(key):
@@ -72,13 +74,14 @@ def run(args, command):
             env['GOFLAGS']=(env.get('GOFLAGS','')+' -p=4').strip()
         print('[XDocker]',job.key[:10],args.project,args.kind,'开始',file=sys.stderr,flush=True)
         try:
+            observer = workstation_resources.observe(args.state, scope, job.key, args.project, args.snapshot)
             child = subprocess.Popen(command,env=env)
         except OSError:
             code,message = 127,'无法启动命令'
             return code
         if cancelled:
             child.send_signal(cancelled)
-        code = child.wait()
+        code = workstation_resources.wait(child, observer)
         message = '执行中断' if cancelled or code<0 else ''
         return 128-code if code < 0 else code
     finally:

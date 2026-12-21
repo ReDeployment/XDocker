@@ -1,5 +1,5 @@
 'use strict';
-const tempTabs={overview:'资源概览',leases:'资源登记',jobs:'临时工作目录',trees:'Git 工作树',artifacts:'构建与测试产物',policy:'回收策略',records:'盘点记录'};
+const tempTabs={overview:'资源概览',leases:'资源登记',coverage:'接入核对',jobs:'临时工作目录',trees:'Git 工作树',artifacts:'构建与测试产物',policy:'回收策略',records:'盘点记录'};
 const tempKinds={job:'任务目录',copy:'源码副本',tree:'Git 工作树',dependency:'依赖与缓存',artifact:'构建与测试产物',release:'发布目录'};
 const tempSections={jobs:['job','copy','dependency'],trees:['tree'],artifacts:['artifact','release']};
 const tempDefaults=()=>({page:1,size:20,q:'',group:'',kind:'',risk:'',sort:'size'});
@@ -81,6 +81,35 @@ function tempListPanel(view,filters,sel,full,page,list,pager){
 }
 const leaseKinds={job:'任务目录',artifact:'构建产物',cache:'共享缓存'};
 const leaseStates={active:'使用中',uncertain:'续租中断',interrupted:'任务中断',failed:'任务失败',done:'任务完成',released:'已归还'};
+function tempCoverage(coverage){
+  if(!coverage)return '<p class="empty">暂时无法比对调度与登记记录，请刷新记录。</p>';
+  const f=tempForm(),draft=f.draft||f,query=f.q.toLowerCase().trim();
+  const tasks=coverage.tasks.filter(t=>(!f.kind||t.kind===f.kind)&&
+    [t.project,t.source,t.id].join(' ').toLowerCase().includes(query));
+  const linked=tasks.filter(t=>t.kinds.length).length;
+  const data=tasks.filter(t=>!f.risk||Boolean(t.kinds.length)===(f.risk==='seen'));
+  const pages=Math.max(1,Math.ceil(data.length/f.size));
+  f.page=Math.min(pages,f.page);
+  const page=data.slice((f.page-1)*f.size,f.page*f.size);
+  return panel('接入核对','截至 '+stationTime(coverage.at)+' · 近 24 小时已开始的任务'+(coverage.limited?' · 仅列最近 2000 项':''),`
+    <form id="tmp-filter" class="station-form">
+      <label>查找<input type="search" name="q" placeholder="项目、来源或任务号" value="${esc(draft.q)}"></label>
+      ${stationSelect('kind','任务类型',{'':'全部类型',build:'构建',test:'测试',pack:'打包',backup:'备份'},draft.kind)}
+      ${stationSelect('risk','登记情况',{'':'全部任务',seen:'有登记',missing:'未见登记'},draft.risk)}
+      <div class="tmp-actions"><button class="primary">查询</button><button type="button" data-tmp="clear">重置</button></div>
+    </form>
+    <div class="tmp-strip"><strong>有登记 ${linked} 项</strong><span>未见登记 ${tasks.length-linked} 项</span></div>
+    <div class="station-note">按项目、来源和类型统计。未见登记的任务可能没有创建资源，也可能尚未接入。已登记的类型仅代表观测到的部分。</div>
+    <ul class="station-slots">${page.map(t=>`<li>
+      <strong>${esc(t.project)}<small>${esc(t.source)} · ${esc(t.id)}</small></strong>
+      <div>${esc(({build:'构建',test:'测试',pack:'打包',backup:'备份'})[t.kind])} · ${esc(stationStates[t.status]||t.status)}
+        <small>${stationTime(t.started)}</small></div>
+      <div>${t.kinds.length?badge('有登记','good'):badge('未见登记','blue')}
+        <small>${t.kinds.map(k=>leaseKinds[k]).join(' · ')||'无法判断资源使用情况'}</small></div>
+      ${t.kinds.length&&tempUI.data.leases.entries.some(r=>r.job===t.id)?`<button data-tmp-job="${esc(t.id)}">查看登记</button>`:''}
+    </li>`).join('')||'<li class="empty">没有符合条件的任务。</li>'}</ul>
+    ${tempPager(f,pages,data.length)}`);
+}
 function tempLeases(ledger){
   if(ledger?.error)return '<p class="empty">无法核对登记，请刷新记录。</p>';
   const f=tempForm(),draft=f.draft||f,query=f.q.toLowerCase().trim();
@@ -143,6 +172,7 @@ function renderTemporary(force=false){
   let body;
   if(!d)body=`<p class="empty">${ui.busy?'正在读取盘点…':'读取失败，请刷新记录。'}</p>`;
   else if(!d.enabled)body='<p class="empty">当前主机未启用原生工作站采集</p>';
+  else if(view==='coverage')body=tempCoverage(d.coverage);
   else if(view==='leases')body=tempLeases(d.leases);
   else if(view==='policy')body=tempPolicies();
   else if(view==='records')body=tempHistory(status);
@@ -252,6 +282,10 @@ document.addEventListener('click',e=>{
   const d=btn.dataset,ui=tempUI;
   if(d.tmp==='reload'||d.tmp==='scan')return tempRead(d.tmp==='scan');
   if(d.tmp==='preview')return tempPreview();
+  if(d.tmpJob){
+    ui.forms.leases={...tempDefaults(),q:d.tmpJob};
+    return selectViewModule('temporary','leases');
+  }
   if(d.tmpLease)return tempLeaseDetails(ui.data.leases.entries.find(r=>r.resource===d.tmpLease&&r.job===d.job));
   if(d.tmpDetail)return tempDetails(ui.data.report.rows.find(r=>r.id===d.tmpDetail));
   if(d.tmpGroup){
