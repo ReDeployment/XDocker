@@ -129,6 +129,8 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await click('[data-tmp=events]');assert.match(await $('#tmp-dialog').innerText(),/ui-sync/);await page.keyboard.press('Escape');
   await click('#view-temporary-reviews');await layout();assert.equal(await $('[data-tmp-review]').count(),0);
   await click('#view-temporary-policy');assert.ok(await $('#tmp-policy input').first().isDisabled());
+  assert.match(await $('.tmp').first().innerText(),/按最晚到期时间执行/);
+  assert.match(await $('.tmp').first().innerText(),/恢复原位置无需等到期/);
   assert.match(await $('[data-tmp-eligibility]').innerText(),/没有由 XDocker 分配的托管目录/);
   write=true;await click('[data-tmp=reload]');await $('[data-tmp=scan]').waitFor();
   assert.match(await $('[data-tmp-eligibility]').innerText(),/暂停隔离和移除/);
@@ -164,6 +166,13 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await $('#tmp-decision [name=decision]').selectOption('isolate');await click('#tmp-decision .primary');
   await $('#tmp-confirm').waitFor();await click('[data-tmp=dismiss]');await layout();
   assert.equal(decisions,1);
+  reviews.cases=[{id:'held',version:2,status:'isolated',owner:'Core',path:rows[0].path,reason:'保留期检查',
+    due:Math.floor(Date.now()/1000)+86400,isolated:'/data/demo/.xdocker-isolated-sample',size:1024}];
+  await click('#view-temporary-reviews');await click('[data-tmp=reload]');
+  await click('[data-tmp-review="held"]');await layout();
+  assert.equal(await $('[data-case-op=restore]').count(),1);
+  assert.equal(await $('[data-case-op=purge]').count(),0);
+  await page.keyboard.press('Escape');
   await click('#view-temporary-versions');assert.equal(await $('[data-tmp-version]').count(),1);
   assert.deepEqual(errors,[]);console.log('Temporary resources and retention OK',width);await page.close();
  }

@@ -73,31 +73,51 @@ def public_case(r):
                               'category','queued','isolated','isolated_at','mode','detail','version')}
 
 
-def listing(db, now):
+def listing(db, now, report):
     config = policy(db)
     if not ready(db):
         return dict(policy=config,cases=[],logs=[])
     cases = [public_case(r) for r in db.execute("""SELECT * FROM review_cases WHERE status NOT IN ('closed','removed')
              OR rowid IN (SELECT rowid FROM review_cases ORDER BY changed DESC,rowid DESC LIMIT 200)
              ORDER BY changed DESC,rowid DESC""")]
+    deadlines = removal_deadlines(db, report, config)
     for c in cases:
-        if c['isolated_at']:
-            c['due'] = c['isolated_at'] + config['isolationHours']*3600
+        if c['status'] == 'isolated':
+            c['due'] = deadlines.get(c['id'])
         c['overdue'] = bool(c['status'] in ('retain','project','blocked') and c['due'] and c['due'] <= now)
     logs = [dict(r) for r in db.execute('SELECT * FROM review_log ORDER BY id DESC LIMIT 200')]
     return dict(policy=config,cases=cases,logs=logs)
 
 
 def retention_due(row, config):
+    """The job outcome and the payload type each impose a minimum, from the later timestamp."""
     job = row.get('job') or {}
     start = max(row['modified'], job.get('ended') or 0)
-    if row.get('category') in ('media','report'):
-        return start+config[row['category']+'Days']*DAY
-    if row['kind'] == 'artifact':
-        return start+config['artifactDays']*DAY
+    delays = []
     if job.get('ended'):
-        return start+(0 if job['status'] == 'done' else config['failedHours']*3600)
-    return None
+        delays.append(0 if job.get('status') == 'done' else config['failedHours']*3600)
+    if row.get('category') in ('media','report'):
+        delays.append(config[row['category']+'Days']*DAY)
+    if row['kind'] == 'artifact':
+        delays.append(config['artifactDays']*DAY)
+    return start + max(delays) if delays else None
+
+
+def removal_deadlines(db, report, config):
+    """Re-evaluate an isolation after a policy edit, including jobs aged out of the scheduler."""
+    modified = dict(report.get('isolatedModified', {}))
+    modified.update((row['path'], row['modified']) for row in report.get('rows', []))
+    deadlines = {}
+    for c in db.execute("""SELECT c.id,c.isolated,c.isolated_at,s.category,l.released,l.outcome
+            FROM review_cases c JOIN managed_scratch s ON s.resource=c.resource
+            JOIN resources r ON r.id=c.resource JOIN leases l ON l.resource=r.id AND l.job=r.owner
+            WHERE c.status='isolated' AND r.removed IS NULL AND l.released IS NOT NULL
+            AND l.outcome IN ('done','failed')"""):
+        # A scan made by an older node may not know the payload's mtime until the next inventory.
+        row = dict(kind='job', category=c['category'], modified=modified.get(c['isolated'], c['isolated_at']),
+                   job=dict(status=c['outcome'], ended=c['released']))
+        deadlines[c['id']] = max(c['isolated_at'] + config['isolationHours']*3600, retention_due(row, config))
+    return deadlines
 
 
 def annotate(report, history, now):
@@ -154,7 +174,7 @@ def annotate(report, history, now):
 def history(state, report, now):
     if (state/STORE).exists():
         with registry(state) as db:
-            result = listing(db,now)
+            result = listing(db,now,report)
     else:
         result = dict(policy=DEFAULT.copy(),cases=[],logs=[])
     annotate(report,result,now)
@@ -234,7 +254,7 @@ def transition(db, case, status, now, detail, **changes):
     log(db,now,case['id'],status,detail,case['owner'],changes.get('mode',case['mode']))
 
 
-def case_action(state, body, now):
+def case_action(state, body, now, report=None):
     op, cid = body['operation'],body['id']
     check(valid(cid,r'[a-f0-9]{32}') and type(body['version']) is int, '记录编号或版本无效')
     with registry(state,write=True) as db:
@@ -243,7 +263,8 @@ def case_action(state, body, now):
         if op in ('restore','purge'):
             check(c['status']=='isolated' and c['isolated'] and c['isolated_at'], '当前未隔离')
             if op=='purge':
-                check(now >= c['isolated_at']+policy(db)['isolationHours']*3600, '隔离保护期尚未结束')
+                due = removal_deadlines(db, report or {}, policy(db)).get(cid)
+                check(due and now >= due, '任务、文件或隔离保护期尚未结束，或归属待核实')
             transition(db,c,'queued',now,'等待重新核验',queued=op,mode='manual')
         elif op=='cancel':
             check(c['status']=='queued','仅可取消尚未执行的请求')

@@ -279,6 +279,94 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(len([r for r in d['report']['rows'] if r['eligible']]),2)
         self.assertFalse(d['reviews']['cases'])
 
+    def test_failure_and_payload_deadlines_use_the_later_time(self):
+        config = dict(retention.MINIMUM, failedHours=240)
+        job = dict(status='failed', ended=120)
+        for kind, category, days in [('job','media',3), ('job','report',7), ('artifact',None,7)]:
+            with self.subTest(kind=kind, category=category):
+                row = dict(kind=kind,category=category,modified=100,job=job)
+                self.assertEqual(retention.retention_due(row,config),120+10*scan.DAY)
+                self.assertEqual(retention.retention_due(row,retention.MINIMUM),120+days*scan.DAY)
+                self.assertEqual(retention.retention_due(dict(row,modified=240),config),240+10*scan.DAY)
+                done = dict(row,job=dict(job,status='done'))
+                self.assertEqual(retention.retention_due(done,config),120+days*scan.DAY)
+
+    def test_extended_failure_period_prevents_early_isolation(self):
+        self.prepare()
+        with patch('time.time',return_value=self.now-100):
+            retention.change_policy(self.state,0,automatic=True)
+        retention.change_policy(self.state,1,dict(retention.MINIMUM,failedHours=240))
+        self.allocate('media',outcome='failed',name='failure.png')
+        report = self.collect(4*scan.DAY)
+        r = report['report']['rows'][0]
+        self.assertFalse(r['eligible'])
+        self.assertEqual(r['reviewAt'],self.now-1+10*scan.DAY)
+        self.assertFalse(report['reviews']['cases'])
+        self.assertTrue(self.file.exists())
+        self.collect(10*scan.DAY)
+        self.assertEqual(self.case()['status'],'isolated')
+
+    def test_extended_hold_blocks_purge_but_allows_verified_restore(self):
+        self.prepare()
+        with patch('time.time',return_value=self.now-100):
+            retention.change_policy(self.state,0,automatic=True)
+        self.allocate('media',name='screen.png')
+        self.collect(4*scan.DAY)
+        retention.change_policy(self.state,1,automatic=False)
+        retention.change_policy(self.state,2,dict(retention.MINIMUM,mediaDays=14))
+        c = self.case()
+        self.assertEqual(c['status'],'isolated')
+        self.assertEqual(c['due'],self.now-1+14*scan.DAY)
+        staged = Path(c['isolated'])/'tmp/screen.png'
+        with patch.object(api,'time',SimpleNamespace(time=lambda:self.now+6*scan.DAY)):
+            self.assertEqual(self.request_case('purge',c).status_code,409)
+            self.assertEqual(self.request_case('restore',c).status_code,202)
+        self.refs[staged].add('进程引用')
+        self.collect(6*scan.DAY)
+        self.assertTrue(staged.exists())
+        self.assertEqual(self.case()['status'],'isolated')
+        self.refs.clear()
+        with patch.object(api,'time',SimpleNamespace(time=lambda:self.now+6*scan.DAY+1)):
+            self.assertEqual(self.request_case('restore').status_code,202)
+        self.collect(6*scan.DAY+2)
+        self.assertFalse(staged.exists())
+        self.assertEqual(self.case()['status'],'retain')
+        self.assertEqual(self.file.read_text(),'disposable')
+
+    def test_auto_purge_rechecks_updated_retention_after_isolation(self):
+        self.prepare()
+        with patch('time.time',return_value=self.now-100):
+            retention.change_policy(self.state,0,automatic=True)
+        self.allocate('media',outcome='failed',name='failure.png')
+        self.collect(4*scan.DAY)
+        retention.change_policy(self.state,1,dict(retention.MINIMUM,failedHours=240))
+        self.jobs.clear()  # The independent resource ledger outlives the scheduler record.
+        self.collect(6*scan.DAY)
+        c = self.case()
+        self.assertEqual(c['status'],'isolated')
+        self.assertEqual(c['mode'],'auto')
+        self.assertEqual(c['due'],self.now-1+10*scan.DAY)
+        self.assertTrue((Path(c['isolated'])/'tmp/failure.png').exists())
+        self.collect(10*scan.DAY)
+        self.assertEqual(self.case()['status'],'removed')
+        self.assertIsNone(self.case()['due'])
+
+    def test_policy_extension_after_queueing_is_checked_before_purge(self):
+        self.prepare()
+        with patch('time.time',return_value=self.now-100):
+            retention.change_policy(self.state,0,automatic=True)
+        self.allocate('report',name='output.xml')
+        self.collect(8*scan.DAY)
+        c = self.case()
+        with patch.object(api,'time',SimpleNamespace(time=lambda:self.now+10*scan.DAY)):
+            self.assertEqual(self.request_case('purge',c).status_code,202)
+        retention.change_policy(self.state,1,dict(retention.MINIMUM,reportDays=30))
+        self.collect(10*scan.DAY)
+        self.assertEqual(self.case()['status'],'isolated')
+        self.assertEqual(self.case()['mode'],'manual')
+        self.assertEqual(self.case()['due'],self.now-1+30*scan.DAY)
+        self.assertTrue((Path(c['isolated'])/'tmp/output.xml').exists())
+
     def test_restart_after_atomic_move_rechecks_without_deletion(self):
         self.prepare()
         c = self.isolate()

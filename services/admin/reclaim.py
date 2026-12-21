@@ -190,9 +190,13 @@ def purge(handles, item, path, expected):
     check(absent(path),'原隔离目录仍然存在')
 
 
-def guarded(item, path, config, mode, now, modified):
+def guarded(item, path, config, mode, now, modified, *, restoring=False):
     check(item and not item['busy'] and item['released'] and item['outcome'] in ('done','failed')
           and item['uid']==os.getuid() and item['path']==str(path),'任务归属、引用或执行状态异常')
+    if restoring:
+        # Extending a hold must never delay a manual return of an intact directory.
+        check(mode=='manual', '仅允许人工申请恢复')
+        return
     due = retention.retention_due(dict(kind='job',category=item['category'],modified=modified,
             job=dict(ended=item['released'],status=item['outcome'])),config)
     check(due is not None and now>=due,'尚未到复核时间')
@@ -207,11 +211,12 @@ def prepare_auto(state, report, now):
         if not cfg['automatic'] or report.get('warnings'):
             return
         items = managed(db)
+        deadlines = retention.removal_deadlines(db, report, cfg)
         remaining = MAX_CASES
         for c in db.execute("SELECT * FROM review_cases WHERE status='isolated' AND mode='auto' ORDER BY changed"):
             if not remaining:
                 return
-            if now >= c['isolated_at'] + cfg['isolationHours']*3600 and (items.get(c['resource']) or {}).get(
+            if c['id'] in deadlines and now >= deadlines[c['id']] and (items.get(c['resource']) or {}).get(
                     'created',0) > cfg['enabledAt']:
                 retention.transition(db,c,'queued',now,'自动策略已到隔离期限',queued='purge')
                 remaining -= 1
@@ -259,7 +264,7 @@ def execute(state,base,cid,report,docker,now):
         with registry(state) as db:
             item = managed(db).get(c['resource'])
             config = retention.policy(db)
-        guarded(item,original,config,mode,now,row['modified'])
+        guarded(item,original,config,mode,now,row['modified'],restoring=op=='restore')
         if op == 'purge':
             check(now >= c['isolated_at']+config['isolationHours']*3600,'隔离期未结束')
         with locked(base,path,item) as handles:
@@ -297,6 +302,9 @@ def execute(state,base,cid,report,docker,now):
                                     status=item['outcome']),managed=item['id'],category=item['category'],
                            seal=c['seal'],status='hold',risks=['已恢复，等待项目复核'])
             else:
+                if op == 'isolate':
+                    # The next scan sees the new path. Preserve its clock for policy edits in between.
+                    report.setdefault('isolatedModified', {})[str(staged)] = row['modified']
                 report['rows'].remove(row)
     except FAILURES as exc:
         with registry(state,write=True) as db:
