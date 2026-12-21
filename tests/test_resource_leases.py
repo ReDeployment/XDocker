@@ -92,6 +92,15 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(snapshot['total'],1)
         self.assertEqual(snapshot['items'][0]['path'],job['path'])
 
+    def test_tracking_index_outage_does_not_break_authoritative_registration(self):
+        import temporary_tracking as tracking
+        tracking.start(self.state)
+        job = self.make()
+        with patch.object(tracking,'registration',side_effect=OSError('blocked')):
+            rid = leases.register(self.state,self.base,'job',job)
+        self.assertEqual(self.view()[0]['resource'],rid)
+        self.assertEqual(tracking.history(self.state,dict(scope='registry'))['total'],1)
+
     def test_worker_external_reference_keeps_workspace(self):
         self.assertEqual(self.run_worker(True),125)
         resources = {r['kind']: r for r in self.view()}

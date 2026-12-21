@@ -176,7 +176,16 @@ def register(state, base, kind, path, *, runner_key=None):
             db.execute('INSERT OR IGNORE INTO artifact_sources VALUES(?,?,?,?)', (rid, *evidence))
             check(tuple(db.execute('SELECT receipt,parent_dev,parent_ino FROM artifact_sources WHERE resource=?',
                                   (rid,)).fetchone()) == tuple(evidence), '产物回执已变化')
-        return take(db, rid, job, now)
+        take(db, rid, job, now)
+    if kind!='cache':
+        import temporary_tracking as tracking
+        try:
+            tracking.registration(state,path,identity,kind,job)
+        except tracking.ERRORS as exc:
+            # The authoritative receipt has committed. Do not cause a retry or delay on journal failure.
+            import sys
+            print('XD_TEMPORARY_OBSERVATION_FAILED',type(exc).__name__,file=sys.stderr,flush=True)
+    return rid
 
 
 def operate(state, base, action, rid):

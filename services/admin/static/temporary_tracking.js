@@ -17,13 +17,14 @@ function tempActions(rows){
       <button data-tmp-phase="ready"><span>可申请隔离</span><strong>${ready}</strong><small>先隔离，保留恢复期</small></button>
       <button data-tmp-phase="review"><span>项目复核</span><strong>${count('review')}</strong><small>确认归属后由项目处理</small></button>
       <button data-tmp-period="arrivals"><span>后续发现</span><strong>${tracked?.arrivals??'—'}</strong><small>含短任务和已消失路径</small></button>
-      <button data-tmp-nav="trash"><span>回收站</span><strong>${n}</strong><small>${cases.filter(c=>c.overdue).length} 项已到复查时间</small></button>
+      <button data-tmp-nav="trash"><span>回收站</span><strong>${n}</strong><small>隔离期间可以恢复</small></button>
     </div>
     <div class="tmp-strip"><span>${!ready?tempEligibility(tempUI.data.report):'勾选后预览，提交后由队列重新核验。'}</span>
       <button class="primary" data-tmp-nav="cleanup">打开清理中心</button>
       <button data-tmp="guide">如何清理</button></div>
     <div class="tmp-summary-note">自动回收${policy?policy.automatic?'仅对开启后新托管的目录生效':'已关闭':'状态未知'} ·
       ${tracked?.watch?.running?'实时追踪中':'实时追踪待核实'} · 历史存量 ${tracked?.baselineCount??'—'} 项 ·
+      <button data-tmp-nav="reviews" class="tmp-link">到期复查 ${cases.filter(c=>c.overdue).length} 项</button> ·
       <button data-tmp-nav="tracking" class="tmp-link">查看文件追踪</button></div>`);
 }
 function tempGuide(){

@@ -37,7 +37,7 @@ def path_id(p):
 
 
 @contextmanager
-def index(state, *, write=False):
+def index(state, *, write=False, timeout=4):
     private(state)
     path = state/STORE_NAME
     if write:
@@ -48,7 +48,7 @@ def index(state, *, write=False):
             and not st.st_mode & 0o077):
         raise ValueError('文件追踪索引权限异常')
     with closing(sqlite3.connect(path.as_uri()+('?mode=rw' if write else '?mode=ro'),
-                               uri=True, timeout=4)) as db:
+                               uri=True, timeout=timeout)) as db:
         db.row_factory = sqlite3.Row
         if write and not db.execute("SELECT 1 FROM sqlite_master WHERE name='seen'").fetchone():
             db.executescript(SCHEMA)
@@ -78,7 +78,8 @@ def observe(db, path, kind, ident, size, at, origin, *, parent='', file=False, j
     if before and before['last'] > at:
         return before
     if before and ((token and before['identity'] and token!=before['identity']) or
-                   before['file']!=int(file) or birth and before['origin']!='job' and not before['scanned']):
+                   before['file']!=int(file) or job and before['job'] and job!=before['job']
+                   or birth and not token and before['identity'] and not before['job']):
         ended(db,path,at,'replaced')
         before = None
     if before:
@@ -94,6 +95,22 @@ def observe(db, path, kind, ident, size, at, origin, *, parent='', file=False, j
                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                    (path,token,kind,parent,int(file),origin,at,at,modified,size,job,project,at if scanned else 0))
     return current(db,path)
+
+
+def registration(state,path,identity,kind,job):
+    """Mirror a verified receipt after the lease commit, never while holding the lease lock."""
+    if not (state/STORE_NAME).exists():
+        return
+    at = time.time_ns()
+    with directory(path) as fd:
+        ident = fingerprint(os.fstat(fd))
+    if tuple(ident[:3])!=identity:
+        return
+    with index(state,write=True,timeout=.25) as db:
+        entry = observe(db,str(path),kind,ident,None,at,'job',job=job['id'],project=job['project'])
+        if entry:
+            db.execute("""UPDATE seen SET job=?,project=? WHERE parent=? AND job='' AND ended IS NULL
+                       AND file=1 AND first>=?""",(job['id'],job['project'],path_id(path),entry['first']))
 
 
 def visit_row(db,row,at,origin):
@@ -211,7 +228,7 @@ def history(state, args):
         cols = """r.id AS resource,r.path,r.kind,r.owner AS job,r.created AS first,l.project,l.source,l.outcome,
                   l.released,r.removed, 'registry' AS origin,r.tool"""
         order = 'r.created DESC,r.rowid DESC'
-        search = "r.path || ' ' || r.owner || ' ' || r.id || ' ' || coalesce(l.project,'') || ' ' || coalesce(r.tool,'')"
+        search = "r.path || ' ' || coalesce(r.owner,'') || ' ' || r.id || ' ' || coalesce(l.project,'') || ' ' || coalesce(r.tool,'')"
     else:
         table = 'seen'
         cols = """n,path,kind,parent,file,origin,first/1000000000 AS first,last/1000000000 AS last,modified/1000000000 AS modified,

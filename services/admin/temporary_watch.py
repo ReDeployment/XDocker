@@ -35,6 +35,7 @@ class Observer:
             raise OSError(ctypes.get_errno(),'inotify_init1')
         self.roots, self.handles, self.gaps, self.pending = {}, {}, set(), []
         self.mounts, self.projects = set(), set()
+        self.identities = {}
         self.omitted = {}
         self.start = int(time.time())
         self.rebuild, self.count, self.lost = False,0,0
@@ -73,6 +74,8 @@ class Observer:
                 if wd<0:
                     self.gap('部分目录无法注册监听',p)
                     return
+                if parent and depth==0:
+                    self.identities[parent] = (str(p),'-'.join(map(str,fingerprint(os.fstat(fd))[:3])))
                 old = self.handles.get(wd)
                 if old:
                     if old[0]==p:
@@ -143,6 +146,8 @@ class Observer:
         entry = self.handles.pop(wd,None)
         if entry:
             self.roots.pop(entry[0],None)
+            if not entry[3]:
+                self.identities.pop(entry[2],None)
 
     def queue(self,path,kind,parent,file,mask):
         if len(self.pending)>=4096:
@@ -164,7 +169,7 @@ class Observer:
             except OSError:
                 self.gap('部分变更无法核对身份')
                 return
-        self.pending.append((str(path),kind,parent,file,mask,ident,size,time.time_ns()))
+        self.pending.append((str(path),kind,parent,file,mask,ident,size,time.time_ns(),self.identities.get(parent)))
 
     def event(self,wd,mask,name):
         if mask & OVERFLOW:
@@ -211,7 +216,7 @@ class Observer:
         if not self.pending:
             return
         with tracking.index(self.state,write=True) as db:
-            for path,kind,parent,file,mask,ident,size,at in self.pending:
+            for path,kind,parent,file,mask,ident,size,at,anchor in self.pending:
                 if mask & (FROM|DELETE):
                     tracking.ended(db,path,at,'moved' if mask & FROM else 'missing')
                     if not file:
@@ -219,7 +224,11 @@ class Observer:
                         db.execute("""UPDATE seen SET result='parent',ended=? WHERE ended IS NULL
                                       AND last<=? AND path>=? AND path<?""",(at,at,path+'/',path+'0'))
                 else:
+                    owner = tracking.current(db,anchor[0]) if anchor else None
+                    if not owner or owner['identity']!=anchor[1] or owner['first']>at:
+                        owner = {}
                     tracking.observe(db,path,kind,ident,size,at,'event',parent=parent,
+                                     job=owner['job'] if owner else '',project=owner['project'] if owner else '',
                                      file=file,birth=bool(mask & (CREATE|TO)))
         self.count += len(self.pending)
         self.pending.clear()

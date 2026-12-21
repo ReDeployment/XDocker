@@ -415,6 +415,40 @@ class TemporaryTests(unittest.TestCase):
         ob.status(False)
         self.assertFalse(tr.summary(self.station)['watch']['running'])
 
+    @unittest.skipUnless(sys.platform=='linux','native Linux observer')
+    def test_post_registration_events_follow_verified_owner_not_reused_slot(self):
+        import resource_leases as leases
+        import temporary_tracking as tr
+        from temporary_watch import Observer
+        self.prepare()
+        self.build.chmod(0o700)
+        tr.start(self.station)
+        ob = Observer(self.station,self.data)
+        self.addCleanup(ob.close)
+        ob.refresh()
+        path = self.build/'job.stable'
+        job = dict(id='a'*32,project='Demo',source='cli')
+        path.mkdir(mode=0o700)
+        (path/'.home-task.json').write_text(json.dumps(dict(project='Demo',path=str(path),uid=os.getuid(),
+                                                        job_id=job['id'],tool_id='receipt',revision='a'*40)))
+        with patch.object(leases,'current_job',return_value=job):
+            rid = leases.register(self.station,self.build,'job',path)
+        ob.poll(.2)
+        (path/'test.log').write_text('ok')
+        ob.poll(.2)
+        result = tr.history(self.station,dict(scope='files',q=job['id']))
+        self.assertEqual(result['total'],1)
+        self.assertEqual(result['items'][0]['project'],'Demo')
+        self.assertEqual(tr.history(self.station,dict(scope='registry',q=job['id']))['items'][0]['resource'],rid)
+        path.rename(self.build/'job.old')
+        path.mkdir(mode=0o700)
+        ob.poll(.2)
+        (path/'other.log').write_text('unknown')
+        ob.poll(.2)
+        other = tr.history(self.station,dict(scope='files',q='other.log'))['items'][0]
+        self.assertEqual(other['job'],'')
+        self.assertEqual(other['project'],'')
+
     def test_tracking_does_not_follow_replaced_parent_or_equate_gaps_with_absence(self):
         self.prepare()
         child = self.job/'tmp'

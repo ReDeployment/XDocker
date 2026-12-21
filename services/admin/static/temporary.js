@@ -23,12 +23,12 @@ function tempSummary(rows){
     groups.set(r.group,group);
   }
   const list=[...groups].sort((a,b)=>b[1].size-a[1].size);
-  return tempActions(rows)+panel('盘点范围','仅计最外层目录的占用，包含在用资源。待复核项需要确认用途。',`
+  return tempActions(rows)+panel('按 Workspace 查看','占用仅计最外层目录，含仍在使用和未登记的资源。',`
     <div class="station-stats">
       <div>已测占用<strong>${stationSize(tempCount(roots))}</strong><small>${roots.length} 个最外层目录</small></div>
       <div>已识别资源<strong>${rows.length} 项</strong><small>其中 ${rows.length-roots.length} 个嵌套子项</small></div>
       <div>有使用引用<strong>${rows.filter(r=>tempPhase(r)==='active').length} 项</strong><small>详见清理中心的使用者记录</small></div>
-    </div>`)+panel('按 Workspace 查看','按外层目录归组，含未登记的资源。选择分组后可切换列表。',`
+    </div>
       <ul class="station-slots">${list.map(([id,g])=>`<li>
         <strong>${esc(g.name)}<small>${g.count} 个目录 · 保留 ${g.hold} 个</small></strong>
         <span>${stationSize(g.size)}</span>
@@ -274,6 +274,12 @@ function tempPolicies(config){
         <input type="number" name="${name}" value="${esc(draft[name])}" min="${min}" max="${name.endsWith('Hours')?8760:365}" step="1" required ${tempUI.data.writable?'':'disabled'}></label>`).join('')}
       ${tempUI.data.writable?'<div class="tmp-actions"><button class="primary">核对修改</button><button type="reset">恢复已保存值</button></div>':'<span>只读权限</span>'}
     </form><div class="station-note">从任务结束和文件最近修改中较晚的时间起算。多条保留规则同时适用时，按最晚到期时间执行。恢复原位置无需等到期，仍须核实归属和占用。</div>
+    <details class="tmp-help"><summary>新任务怎么接入自动回收</summary>
+    <p>项目工具在已调度的任务中运行分配命令。请用真实工具号和源码摘要，只把可丢弃的文件写到返回的 path，按用途分别分配。</p>
+    <code>"$XDOCKER_RESOURCE_CLI" allocate media --tool-id "$execution_id" --revision "$source_sha256"</code>
+    <p>media 用于截图和录像，report 用于测试报告，scratch 用于临时文件。普通任务登记不会授予回收权。</p>
+    <p>节点管理员可以用 <code>scripts/xdocker-resource retention status</code> 核对开关。另获授权后方可在节点启用。仅处理启用后新分配、已到期、无引用且核验完整的目录，先隔离再复查。历史资源不追溯。</p>
+    <button data-tmp="guide">查看手动处理方式</button></details>
     <details class="tmp-help"><summary>项目和备份的保留边界</summary>
     <p>成功任务的普通临时文件可立即复核。失败任务的截图、录像和报告还要满足各自的保留期限。续租中断、扫描不全或归属不明时保留。</p>
     <p>项目制品由项目工具回收。最近发布数量是保留建议，当前、上一和额外保护版本始终保留。备份必须先确认验收、恢复副本和归档去向，未完成文件到期仅提醒复核。</p>
@@ -414,7 +420,7 @@ function tempReviewForm(result){
     <label id="tmp-due">几天后复查<input name="days" type="number" min="1" max="365" value="7" required></label>
     <label class="tmp-wide">处理原因<input name="reason" required minlength="2" maxlength="180" placeholder="请勿填写凭据或私密信息"></label>
     <small id="tmp-effect" class="tmp-wide">只登记负责人和复查期限。到期后提醒核实，文件保持原位。</small>
-    ${allow?'':'<small class="tmp-wide">只允许整批符合条件的托管目录申请隔离。其他目录由项目负责人核实处理。</small>'}
+    ${allow||tempUI.proposal?.action==='file-decide'?'':'<small class="tmp-wide">只允许整批符合条件的托管目录申请隔离。其他目录由项目负责人核实处理。</small>'}
     <button class="primary" type="submit">确认登记</button>
   </form>`;
 }
