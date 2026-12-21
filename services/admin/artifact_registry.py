@@ -160,7 +160,7 @@ def check_source(db, client, base, data):
     return row
 
 
-def verify_target(row, target):
+def verify_target(row, target, client):
     with directory(target) as fd:
         st = os.fstat(fd)
         ensure_identity(row, (st.st_dev, st.st_ino, st.st_uid))
@@ -172,6 +172,11 @@ def verify_target(row, target):
               and (data.get('scheduler_job_id') or data.get('job_id') or data.get('scheduler')) == row['owner']
               and (data.get('sha256') or data.get('revision') or data.get('commit')) == row['revision']
               and data.get('destination') == (row['origin'] or row['path']), '移交回执与来源不一致')
+        component = data.get('component')
+        if not component and data.get('scope') in ('backend','web-admin'):
+            component = data['scope']
+        check((not component or component == client['component'])
+              and (not data.get('instance') or data['instance']==client['instance']), '回执的组件或实例不匹配')
         with directory(target) as again:
             check(os.path.samestat(st, os.fstat(again)), '核验期间制品已更换')
         return digest(raw)
@@ -197,7 +202,9 @@ def set_references(db, client, data, now):
     for name in {v for _, v in pairs if v}:
         path = Path(client['root'])/name
         private(path)
-        item = db.execute('SELECT resource FROM deliveries WHERE client=? AND version=?', (cid, name)).fetchone()
+        item = db.execute("""SELECT d.resource FROM deliveries d JOIN resources r ON r.id=d.resource
+                        WHERE d.client=? AND d.version=? AND (r.removed IS NULL OR ?!='framework')
+                        ORDER BY d.rowid DESC LIMIT 1""", (cid,name,client['adapter'])).fetchone()
         if item:
             row = owned(db, client, item[0])
             check(not row['removed'] and row['path'] == str(path), '不能引用已回收或已更换的版本')
@@ -205,7 +212,7 @@ def set_references(db, client, data, now):
                 st = path.stat()
                 ensure_identity(row, (st.st_dev, st.st_ino, st.st_uid))
             else:
-                verify_target(row, path)
+                verify_target(row, path, client)
     # Replace the complete snapshot in one transaction. Keep legacy names even without a resource id.
     db.execute('DELETE FROM release_refs WHERE client=?', (cid,))
     db.executemany('INSERT INTO release_refs VALUES(?,?,?)', [(cid, r, n) for r,n in pairs if n])
@@ -279,7 +286,7 @@ def mutate(db, client, base, data, now):
         if action == 'transfer':
             check(valid(name), '版本标识无效')
             target = Path(client['root'])/name
-            proof = verify_target(row, target)
+            proof = verify_target(row, target, client)
             deliver(db, client, row, name, now, proof)
         elif action == 'removed':
             check(row['version'] and row['version'] == name, '须先移交并核对版本名称')
@@ -318,7 +325,7 @@ def dispatch(state, base, key, data):
             result.update(describe(owned(db, client, data['resource_id'])))
         elif 'release' in data:
             check(valid(data['release']), '版本标识无效')
-            rows = db.execute('SELECT resource FROM deliveries WHERE client=? AND version=?',
+            rows = db.execute('SELECT resource FROM deliveries WHERE client=? AND version=? ORDER BY rowid DESC LIMIT 1',
                               (client['id'],data['release']))
             result['artifacts'] = [describe(owned(db,client,r[0])) for r in rows]
         elif 'job_id' in data:
@@ -348,7 +355,7 @@ def overlay(db, rows, entries):
                      JOIN leases l ON r.id=l.resource AND l.job=r.owner
                      WHERE r.removed IS NULL OR d.rowid IN
                      (SELECT rowid FROM deliveries ORDER BY rowid DESC LIMIT 500)
-                     ORDER BY d.transferred DESC""")
+                     ORDER BY d.transferred DESC,d.rowid DESC""")
     for item in records:
         roles = paths.get(Path(item['path']), []) if not item['removed'] else []
         delivered[item['resource']] = dict(item, roles=roles)

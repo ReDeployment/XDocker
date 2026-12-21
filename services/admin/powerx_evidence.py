@@ -170,7 +170,7 @@ def attach_core(db, client, base, version, entry, now):
         return None
     row = check_source(db, client, base, dict(resource_id=item[0], job_id=entry['job_id'],
                                             tool_id=tool, revision=entry['upload_sha256']))
-    proof = verify_target(row, Path(client['root'])/version)
+    proof = verify_target(row, Path(client['root'])/version, client)
     check(proof == entry['receipt_sha256'] and entry['source_sha256'] == row['revision'], 'Core 回执摘要不符')
     deliver(db, client, row, version, now, proof)
     return row['id']
@@ -183,8 +183,12 @@ def attach_plugin(db, client, base, version, source, now):
         FROM resources r JOIN leases l ON r.id=l.resource AND r.owner=l.job
         WHERE r.kind='job' AND r.uid=? AND l.project=? AND r.revision=? AND l.released IS NOT NULL
         AND l.outcome='done' ORDER BY l.released DESC LIMIT 100""", (os.getuid(),client['project'],source))
+    last = db.execute("""SELECT max(r.removed) FROM deliveries d JOIN resources r ON r.id=d.resource
+                       WHERE d.client=? AND d.version=?""",(client['id'],version)).fetchone()[0]
     matches = []
     for row in candidates:
+        if last and row['released'] <= last:
+            continue
         tool = row['tool']
         if not valid(tool, r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'):
             continue
@@ -222,7 +226,8 @@ def sync(db, client, base, now):
     with live_snapshot(client) as (refs, sources):
         linked = []
         for name, evidence in sources.items():
-            if not db.execute('SELECT 1 FROM deliveries WHERE client=? AND version=?', (client['id'],name)).fetchone():
+            if not db.execute("""SELECT 1 FROM deliveries d JOIN resources r ON r.id=d.resource WHERE
+                              d.client=? AND d.version=? AND r.removed IS NULL""", (client['id'],name)).fetchone():
                 rid = attach(db, client, base, name, evidence, now)
                 if rid:
                     linked.append(rid)

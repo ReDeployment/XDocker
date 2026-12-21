@@ -265,3 +265,83 @@ class RetentionTests(unittest.TestCase):
         d = self.collect(8*scan.DAY)
         self.assertEqual(len([r for r in d['report']['rows'] if r['eligible']]),2)
         self.assertFalse(d['reviews']['cases'])
+
+    def test_restart_after_atomic_move_rechecks_without_deletion(self):
+        self.prepare()
+        c = self.isolate()
+        with leases.registry(self.state,write=True) as db:
+            db.execute("UPDATE review_cases SET status='working',queued='isolate',isolated_at=NULL")
+        self.collect()
+        self.assertEqual(self.case()['status'],'isolated')
+        self.assertTrue((Path(c['isolated'])/'tmp/one.tmp').exists())
+        with leases.registry(self.state,write=True) as db:
+            db.execute("UPDATE review_cases SET status='working',queued='purge'")
+        self.job.mkdir(mode=0o700)
+        self.collect()
+        self.assertEqual(self.case()['status'],'uncertain')
+        self.assertTrue(self.job.is_dir())
+        self.assertTrue((Path(c['isolated'])/'tmp/one.tmp').exists())
+
+    def test_auto_disabled_while_quarantined_and_cannot_adopt_existing_tree(self):
+        self.prepare()
+        with patch('time.time',return_value=self.now-100):
+            retention.change_policy(self.state,0,automatic=True)
+        self.allocate()
+        imitation = self.base/'job.imitation'
+        imitation.mkdir(mode=0o700)
+        (imitation/'tmp').mkdir(mode=0o700)
+        record = json.loads((self.job/reclaim.MARKER).read_bytes())
+        (imitation/reclaim.MARKER).write_text(json.dumps(dict(record,path=str(imitation))))
+        self.collect(1)
+        case = self.case()
+        self.assertEqual(case['status'],'isolated')
+        retention.change_policy(self.state,1,automatic=False)
+        self.collect(10*scan.DAY)
+        self.assertEqual(self.case()['status'],'isolated')
+        self.assertTrue(Path(case['isolated']).exists())
+        self.assertTrue(imitation.exists())
+
+    def test_unsafe_payload_no_eligibility(self):
+        self.prepare()
+        self.allocate()
+        for name in ('service.db','app.py','source.go','keep.part.log','token.log','password.tmp','secret.tmp'):
+            test = self.file.parent/name
+            test.write_text('sample')
+            self.collect()
+            self.assertFalse(self.preview()['items'][0]['eligible'])
+            test.unlink()
+        self.file.chmod(0o700)
+        self.collect()
+        self.assertFalse(self.preview()['items'][0]['eligible'])
+
+    def test_retention_hints_conservative(self):
+        self.prepare()
+        old = self.base/'job.historical'
+        old.mkdir()
+        (old/'data.dump').touch()
+        part = old/'data.part'
+        part.touch()
+        os.utime(part,(self.now-90000,self.now-90000))
+        for i in range(6):
+            (self.data/'runtime/Example/releases'/str(i)).mkdir(parents=True)
+        rows = self.collect()['report']['rows']
+        entry = next(r for r in rows if r['path']==str(old))
+        self.assertEqual(entry['partialAt'],self.now-3600)
+        self.assertIn('14',entry['archive'])
+        self.assertEqual(sum(any(k.startswith('近期发布') for k in r['risks']) for r in rows),5)
+        self.assertTrue(all(r['status']=='hold' and not r['eligible'] for r in rows))
+
+    def test_verified_queue_identity_required(self):
+        self.prepare()
+        with scan.database(self.state,init=True):
+            pass
+        with patch('resource_leases.current_job',return_value=dict(source='other',project='XDocker')), \
+             patch.object(scan,'references',return_value=(self.refs,self.mounts)), \
+             patch.object(reclaim,'process') as process:
+            scan.collect(self.state,self.data,True,operations=True)
+            process.assert_not_called()
+        with patch('resource_leases.current_job',return_value=dict(source='inventory',project='XDocker')), \
+             patch.object(scan,'references',return_value=(self.refs,self.mounts)), \
+             patch.object(reclaim,'process') as process:
+            scan.collect(self.state,self.data,True,operations=True)
+            process.assert_called_once()

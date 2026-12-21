@@ -1,5 +1,4 @@
 """Human review, retention policy and bounded proposals. No file mutations on the HTTP path."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,7 +14,6 @@ MINIMUM = dict(failedHours=24, mediaDays=3, reportDays=7, artifactDays=7, releas
                backupDays=14, partialHours=24, isolationHours=24)
 DEFAULT = dict(MINIMUM, revision=0, automatic=False, enabledAt=None)
 ACTIVE = ('isolated', 'queued', 'working', 'uncertain')
-LIMIT = 100
 
 
 def ready(db):
@@ -106,7 +104,18 @@ def annotate(report, history, now):
     """The preview model can only add blockers. Missing information never implies permission."""
     cases = {r['id']:r for r in history['cases']}
     config = history['policy']
+    releases = {}
     for row in report.get('rows', []):
+        if row['kind'] == 'release':
+            releases.setdefault(Path(row['path']).parent,[]).append(row)
+        if row.get('partialModified'):
+            row['partialAt'] = row['partialModified']+config['partialHours']*3600
+            row['status'] = 'hold'
+            row['risks'] = ['未完成文件已到复查时间' if now>=row['partialAt'] else '未完成文件仍在保护期']+row['risks']
+        if row.get('backupEvidence'):
+            row['archive'] = '确认验收后至少保留 '+str(config['backupDays'])+' 天，按备份策略归档'
+            row['status'] = 'hold'
+            row['risks'] = ['需核实备份验收和恢复安排']+row['risks']
         cid = case_id(row)
         case = cases.get(cid)
         if case:
@@ -134,6 +143,12 @@ def annotate(report, history, now):
                                and row['job']['status'] in ('done','failed') and not blockers)
         row['next'] = ('isolate' if row['eligible'] else 'project' if row.get('job') or row['kind'] in
                        ('tree','release','artifact') else 'verify')
+    # This is a conservative extra hold, never a determination that an older release can be removed.
+    for group in releases.values():
+        recent = sorted(group,key=lambda r:(-r['modified'],r['path']))[:config['releases']]
+        for row in recent:
+            row['status'] = 'hold'
+            row['risks'] = list(dict.fromkeys(['近期发布保留范围（按同目录修改时间估算）']+row['risks']))
 
 
 def history(state, report, now):

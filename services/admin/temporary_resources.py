@@ -234,6 +234,7 @@ def register_temporary(app, state, audit):
                     with control(root):
                         if read(root/'temporary.json').get('revision') != report['revision']:
                             return jsonify(error='已重新盘点，请重新预览'),409
+                        grouped(items,identities(app))
                         done = retention.decide(root,report,result,reviews['policy'],body,now)
                     return after_action(done,body['decision'],root,audit)
                 except ValueError as exc:

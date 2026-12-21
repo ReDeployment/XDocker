@@ -308,6 +308,28 @@ def execute(state,base,cid,report,docker,now):
                                      isolated=str(staged) if started or c['isolated_at'] else None)
 
 
+def interrupted(db, base, c, now):
+    """Reconstruct an interrupted rename from both names and an exact inventory. Never retry a purge."""
+    try:
+        staged = base/('.xdocker-isolated-'+c['id'])
+        original = Path(c['path'])
+        check(str(staged)==c['isolated'] and original.parent==base and absent(original)!=absent(staged),
+              '移动结果不唯一')
+        where = original if absent(staged) else staged
+        item = managed(db)[c['resource']]
+        with locked(base,where,item) as handles:
+            check(fingerprint(handles[3])==json.loads(c['identity']) and manifest(handles,item)[0]==c['seal'],
+                  '内容已变化')
+        if where==original:
+            retention.transition(db,c,'retain',now,'中断后核实目录仍在原位',mode='manual',isolated=None,
+                                 isolated_at=None,queued='',due=now+DAY)
+        else:
+            retention.transition(db,c,'isolated',now,'中断后已核实隔离内容，重新计算保护期',mode='manual',
+                                 isolated_at=now,queued='',due=now+retention.policy(db)['isolationHours']*3600)
+    except FAILURES:
+        retention.transition(db,c,'uncertain',now,'上次执行中断，请人工核实两处路径',mode='manual',queued='')
+
+
 def process(state,base,report,docker):
     """Runs only inside the existing serialized queued inventory. A read-only node cannot execute."""
     if not (state/STORE).exists():
@@ -327,7 +349,7 @@ def process(state,base,report,docker):
         prepare_auto(state,assessed,now)
     with registry(state,write=True) as db:
         for c in db.execute("SELECT * FROM review_cases WHERE status='working'").fetchall():
-            retention.transition(db,c,'uncertain',now,'上次执行中断，请人工核实两处路径',mode='manual',queued='')
+            interrupted(db,base,c,now)
         pending = [r[0] for r in db.execute("""SELECT id FROM review_cases WHERE status='queued'
                   ORDER BY changed,rowid LIMIT ?""",(MAX_CASES,))]
     for cid in pending:

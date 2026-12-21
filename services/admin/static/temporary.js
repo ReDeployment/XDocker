@@ -38,7 +38,7 @@ function tempSummary(rows){
 function tempRows(rows,view){
   const f=tempForm(), kinds=tempSections[view], query=f.q.toLowerCase().trim();
   const data=rows.filter(r=>kinds.includes(r.kind)&&(!f.group||r.group===f.group)&&
-    (!f.kind||r.kind===f.kind)&&(!f.risk||r.status===f.risk&&f.risk!=='eligible'||f.risk==='eligible'&&r.eligible)&&
+    (!f.kind||r.kind===f.kind)&&(!f.risk||(f.risk==='eligible'?r.eligible:r.status===f.risk))&&
     [r.path,r.name,r.project,r.workspace,r.job?.id,r.git?.branch,r.lease?.resource,...r.risks].join(' ').toLowerCase().includes(query))
     .sort((a,b)=>b[f.sort]-a[f.sort]||a.path.localeCompare(b.path));
   const pages=Math.max(1,Math.ceil(data.length/f.size));
@@ -166,13 +166,14 @@ function tempVersions(lifecycle){
     '<p class="empty">暂无组件登记。请先核实节点接入和资源登记状态。</p>');
   const items=[],clients=lifecycle.clients;
   for(const c of clients){
-    const mapped=new Map(lifecycle.deliveries.filter(r=>r.client===c.id).map(r=>[r.version,r]));
+    const records=lifecycle.deliveries.filter(r=>r.client===c.id);
     const refs=c.references;
-    const names=new Set([refs.current,refs.previous,...refs.protected,...mapped.keys()].filter(Boolean));
-    if(!names.size)names.add('');
-    for(const name of names){
-      const item=mapped.get(name);
-      const roles=[refs.current===name?'current':'',refs.previous===name?'previous':'',refs.protected.includes(name)?'protected':''].filter(Boolean);
+    const names=new Set([refs.current,refs.previous,...refs.protected].filter(Boolean));
+    const versions=[...names].map(n=>[n,records.find(r=>!r.removed&&r.version===n)]);
+    versions.push(...records.filter(r=>r.removed||!names.has(r.version)).map(r=>[r.version,r]));
+    if(!versions.length)versions.push(['',null]);
+    for(const [name,item] of versions){
+      const roles=item?.removed?[]:[refs.current===name?'current':'',refs.previous===name?'previous':'',refs.protected.includes(name)?'protected':''].filter(Boolean);
       const tags=[...roles,item?.removed?'removed':item?'delivered':'unbound'];
       const path=name?c.root+'/'+name:c.root;
       const search=[c.project,c.instance,c.component,path,item?.origin,item?.owner,item?.resource,item?.tool,item?.derived_from,item?.revision].join(' ');

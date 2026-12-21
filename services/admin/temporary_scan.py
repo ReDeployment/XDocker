@@ -347,6 +347,10 @@ class Inventory:
                         risks.add('含 Git 元数据')
                         if kind == 'copy' and stat.S_ISREG(s.st_mode):
                             row['kind'] = 'tree'
+                    if name.endswith('.part'):
+                        row['partialModified'] = max(row.get('partialModified',0),int(s.st_mtime))
+                    if name in ('backup','backups','rollback') or name.endswith(('.bak','.dump')):
+                        row['backupEvidence'] = True
                     if name in SENSITIVE or name.endswith(DANGEROUS) or name.startswith('.env.'):
                         risks.add('含数据、配置或回退线索')
                     if row['kind'] != 'dependency' and (name in PROJECT or name.endswith(('.go','.ts','.vue','.py','.rs','.java','.js'))):
@@ -397,9 +401,14 @@ def collect(root, data, docker, operations=False):
     from powerx_evidence import collect_registered
     try:
         if operations:
+            from resource_leases import current_job
+            task = current_job(root)
+            if task['project'] != 'XDocker' or task['source'] != 'inventory':
+                raise ValueError('未取得盘点任务授权')
             warnings.update(collect_registered(root, data/'runtime'/('home-build-'+str(os.getuid()))))
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
-        warnings.add('制品版本核对未完成')
+        operations = False
+        warnings.add('调度身份或制品版本核对未完成，已暂停回收')
     try:
         source = read_json(root.parent/'source-protection/report.json', 32*1024*1024)
         projects = {p['dir']: p for p in source['projects']}

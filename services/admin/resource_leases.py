@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS artifact_clients(
  generation INTEGER NOT NULL DEFAULT 0, reported INTEGER, report_generation INTEGER, UNIQUE(project,instance,component));
 CREATE TABLE IF NOT EXISTS deliveries(
  resource TEXT PRIMARY KEY, client TEXT NOT NULL, origin TEXT NOT NULL, version TEXT NOT NULL,
- transferred INTEGER, generation INTEGER, evidence TEXT, derived_from TEXT, UNIQUE(client,version));
+ transferred INTEGER, generation INTEGER, evidence TEXT, derived_from TEXT);
+CREATE INDEX IF NOT EXISTS delivery_scope ON deliveries(client,version);
 CREATE TABLE IF NOT EXISTS release_refs(
  client TEXT, role TEXT, version TEXT, PRIMARY KEY(client,role,version));
 CREATE TABLE IF NOT EXISTS artifact_events(
