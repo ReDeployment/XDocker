@@ -166,7 +166,7 @@ def receipt_metadata(fd, path):
                 return None, '回执路径或属主不符'
             key = scheduler_key(value, path, os.fstat(fd), st)
             return dict(key=key, project=value.get('project'), framework='xdocker_job_id' in value,
-                        purpose=value.get('purpose')), ''
+                        source_recorded=bool(value.get('source_sha256')), purpose=value.get('purpose')), ''
         except (ValueError, OSError, RecursionError):
             return None, '回执格式无效'
     return None, ''
@@ -401,11 +401,13 @@ def collect(root, data, docker, operations=False):
     from powerx_evidence import collect_registered
     try:
         if operations:
-            from resource_leases import current_job
+            from resource_leases import current_job, finish_jobs
             task = current_job(root)
             if task['project'] != 'XDocker' or task['source'] != 'inventory':
                 raise ValueError('未取得盘点任务授权')
-            warnings.update(collect_registered(root, data/'runtime'/('home-build-'+str(os.getuid()))))
+            base = data/'runtime'/('home-build-'+str(os.getuid()))
+            finish_jobs(root, base)
+            warnings.update(collect_registered(root, base))
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         operations = False
         warnings.add('调度身份或制品版本核对未完成，已暂停回收')

@@ -101,6 +101,19 @@ class RetentionTests(unittest.TestCase):
         self.assertTrue((Path(case['isolated'])/'tmp/one.tmp').exists())
         return case
 
+    def test_isolation_is_not_job_removal(self):
+        self.prepare()
+        self.isolate()
+        with patch.object(leases,'current_job',return_value=self.owner):
+            with self.assertRaises(ValueError):
+                leases.complete_job(self.state,self.base,self.rid)
+            leases.finish_jobs(self.state,self.base,self.owner['id'])
+        with patch.object(leases,'current_job',return_value=dict(project='XDocker',source='inventory')):
+            leases.finish_jobs(self.state,self.base)
+        with leases.registry(self.state) as db:
+            self.assertIsNone(db.execute('SELECT removed FROM resources WHERE id=?',(self.rid,)).fetchone()[0])
+        self.assertEqual(self.case()['status'],'isolated')
+
     def test_manual_restore_no_data_loss(self):
         self.prepare()
         c = self.isolate()

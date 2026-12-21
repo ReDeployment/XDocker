@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'services/admin'))
 from build_config import locations, NODE_CONFIG
-from resource_leases import check, operate, register
+from resource_leases import check, complete_job, operate, register
 import artifact_registry as artifacts
 
 
@@ -19,6 +19,7 @@ def main():
     create = commands.add_parser('register')
     create.add_argument('kind', choices=['job', 'cache', 'artifact'])
     create.add_argument('path', type=Path)
+    commands.add_parser('complete-job', help='原任务确认项目工具已清理登记的独占工作目录').add_argument('resource_id')
     for action in ('acquire', 'renew', 'release'):
         commands.add_parser(action).add_argument('resource_id')
     admin = commands.add_parser('grant', help='节点维护者为项目、实例和组件绑定已有 releases 目录')
@@ -68,6 +69,8 @@ def main():
         return
     if args.action == 'register':
         rid = register(state, base, args.kind, args.path)
+    elif args.action == 'complete-job':
+        rid = complete_job(state, base, args.resource_id)
     else:
         rid = operate(state, base, args.action, args.resource_id)
     print(json.dumps(dict(version=1, resource_id=rid, job_id=os.environ['XDOCKER_JOB_ID'], action=args.action)))

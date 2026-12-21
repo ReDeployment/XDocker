@@ -128,6 +128,86 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(len({r['resource'] for r in self.view() if r['kind']=='job'}),2)
         self.assertNotEqual(new['execution_id'],data['execution_id'])
 
+    def test_complete_job_is_exclusive_idempotent_and_does_not_release_the_lease(self):
+        path, marker, _ = self.framework_job()
+        rid = leases.register(self.state,self.base,'job',path)
+        other = leases.register(self.state,self.base,'cache',self.cache)
+        artifact = leases.register(self.state,self.base,'artifact',self.make('artifact'))
+        for resource in (rid, other, artifact, 'f'*32):
+            with self.assertRaises(ValueError):
+                leases.complete_job(self.state,self.base,resource)
+        marker.unlink()
+        path.rmdir()
+        path.symlink_to(self.base/'nonexistent')
+        with self.assertRaises(ValueError):
+            leases.complete_job(self.state,self.base,rid)
+        path.unlink()
+        self.current.return_value = self.user
+        with self.assertRaises(ValueError):
+            leases.complete_job(self.state,self.base,rid)
+        self.current.return_value = self.owner
+        with patch.object(leases.time,'time',return_value=self.now):
+            self.assertEqual(leases.complete_job(self.state,self.base,rid),rid)
+        self.framework_job()
+        new = leases.register(self.state,self.base,'job',path)
+        with patch.object(leases.time,'time',return_value=self.now+10):
+            self.assertEqual(leases.complete_job(self.state,self.base,rid),rid)
+        rows = {r['resource']:r for r in self.view()}
+        self.assertNotEqual(new,rid)
+        self.assertEqual(rows[rid]['removed'],self.now)
+        self.assertEqual(rows[rid]['active'],1)
+        self.assertIsNone(rows[new]['removed'])
+        self.assertTrue(path.exists())
+
+    def test_finish_short_or_preexisting_slots_never_seen(self):
+        observer = self.observer()
+        for preexisting in (False,True):
+            path, marker, _ = self.framework_job()
+            if preexisting:
+                observer = self.observer()
+            leases.register(self.state,self.base,'job',path)
+            marker.unlink()
+            path.rmdir()
+            self.current.return_value = self.user
+            leases.finish_jobs(self.state,self.base,self.user['id'])
+            self.assertEqual(sum(not r['removed'] for r in self.view()),1)
+            self.current.return_value = self.owner
+            observer.collect(final=True)
+            self.assertTrue(all(r['removed'] for r in self.view()))
+            self.assertFalse(observer.seen)
+        self.assertEqual(len(self.view()),2)
+
+    def test_interrupted_cleanup_only_reconciles_released_missing_job_from_inventory(self):
+        path = self.make()
+        leases.register(self.state,self.base,'job',path)
+        (path/'.home-task.json').unlink()
+        path.rmdir()
+        with self.assertRaises(ValueError):
+            leases.finish_jobs(self.state,self.base)
+        self.current.return_value = dict(self.user,project='XDocker',source='inventory')
+        leases.finish_jobs(self.state,self.base)
+        self.assertFalse(self.view()[0]['removed'])
+        with database(self.state,write=True) as db:
+            db.execute("UPDATE jobs SET status='interrupted',ended=?",(self.now,))
+        with patch.object(leases,'occupied',return_value=False):
+            leases.reconcile(self.state)
+        self.make()
+        leases.finish_jobs(self.state,self.base)
+        self.assertFalse(self.view()[0]['removed'])
+        (path/'.home-task.json').unlink()
+        path.rmdir()
+        leases.finish_jobs(self.state,self.base)
+        self.assertTrue(self.view()[0]['removed'])
+
+    def test_registered_framework_source_no_longer_opens_the_slot(self):
+        observer = self.observer()
+        path, marker, data = self.framework_job()
+        marker.write_text(json.dumps(dict(data,source_sha256='f'*64)))
+        observer.collect(final=True)
+        with patch.object(bridge,'directory',wraps=scan.directory) as opened:
+            observer.collect(final=True)
+            self.assertNotIn(path,[c.args[0] for c in opened.call_args_list])
+
     def test_old_slots_conflicts_and_malformed_receipts_not_claimed(self):
         watcher = self.observer()
         path, marker, data = self.framework_job()
