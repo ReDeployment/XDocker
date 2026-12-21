@@ -199,7 +199,10 @@ def attach_plugin(db, client, base, version, source, now):
         trace = decode(raw)
         if trace.get('artifact_sha256') != version or trace.get('purpose') != 'home-'+client['component']:
             continue
+        # Older execution receipts lack the resource id. Never ignore a newer, conflicting binding.
         check(trace['status'] == 'succeeded' and trace.get('finished_at') and trace['cleanup_pending'] is False
+              and trace.get('xdocker_resource_id', row['id']) == row['id']
+              and trace.get('xdocker_completion_pending', False) is False and not trace.get('registration_pending')
               and trace['project'] == row['project'] and trace['xdocker_job_id'] == row['owner']
               and trace['uid'] == row['uid'] and trace['source_sha256'] == source and trace['execution_id'] == tool
               and trace['identity'] == f"{row['dev']}:{row['ino']}" and valid(trace['task_id'], SHA)
@@ -249,7 +252,7 @@ def collect_registered(state, base):
         try:
             with registry(state, write=True) as db:
                 c = validate_root(db.execute('SELECT * FROM artifact_clients WHERE id=?', (cid,)).fetchone())
-                mutate(db, c, base, dict(action='sync', request_id='inventory-'+uuid.uuid4().hex,
+                mutate(db, c, state, base, dict(action='sync', request_id='inventory-'+uuid.uuid4().hex,
                                          generation=c['generation']), now)
         except (OSError, ValueError, KeyError, AttributeError, TypeError, sqlite3.Error, RuntimeError):
             issue = '未核实最新版本，请检查项目锁、回执和目录，沿用上次保护记录'

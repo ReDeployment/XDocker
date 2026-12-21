@@ -292,21 +292,33 @@ def reconcile(state):
     """Heartbeat from actual scope occupancy, never from a deadline alone."""
     if not (state/STORE).exists():
         return
+    with registry(state, write=True) as db:
+        reconcile_open(state, db)
+
+
+def reconcile_open(state, db, *, project=None):
+    """The monitor renews active jobs. A trusted project report can only settle its finished jobs."""
+    query = 'SELECT DISTINCT job,project FROM leases WHERE released IS NULL'
+    if project is None:
+        pending = db.execute(query).fetchall()
+    else:
+        pending = db.execute(query+' AND project=?', (project,)).fetchall()
+    if not pending:
+        return
     now = int(time.time())
-    with registry(state, write=True) as db, database(state) as jobs:
-        pending = db.execute("SELECT DISTINCT job FROM leases WHERE released IS NULL").fetchall()
+    with database(state) as jobs:
         for entry in pending:
             key = entry['job']
-            job = jobs.execute('SELECT status,ended,scope FROM jobs WHERE id=?', (key,)).fetchone()
+            job = jobs.execute('SELECT status,ended,scope FROM jobs WHERE id=? AND project=?',
+                               (key, entry['project'])).fetchone()
             if not job or not job['scope'] or not job['scope'].endswith('/xdockerwork.slice/xdjob-'+key+'.scope'):
                 continue
-            busy = occupied(job['scope'])
-            if job['status'] in TERMINAL and job['ended'] and not busy:
-                db.execute('UPDATE leases SET released=?,outcome=? WHERE job=? AND released IS NULL',
-                           (job['ended'], job['status'], key))
-            elif job['status'] == 'running' and busy:
-                db.execute('UPDATE leases SET heartbeat=? WHERE job=? AND released IS NULL AND heartbeat<=?',
-                           (now, key, now-RENEW))
+            if job['status'] in TERMINAL and job['ended'] and not occupied(job['scope']):
+                db.execute('UPDATE leases SET released=?,outcome=? WHERE job=? AND project=? AND released IS NULL',
+                           (job['ended'], job['status'], key, entry['project']))
+            elif project is None and job['status'] == 'running' and occupied(job['scope']):
+                db.execute('UPDATE leases SET heartbeat=? WHERE job=? AND project=? AND released IS NULL AND heartbeat<=?',
+                           (now, key, entry['project'], now-RENEW))
 
 
 def task_coverage(state, now):

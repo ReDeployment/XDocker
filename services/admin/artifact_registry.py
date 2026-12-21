@@ -11,7 +11,7 @@ import time
 import uuid
 
 from build_config import private, project_name
-from resource_leases import check, ensure_identity, registry
+from resource_leases import check, ensure_identity, reconcile_open, registry
 from temporary_scan import directory
 
 LABEL = r'[A-Za-z0-9][A-Za-z0-9.+_@-]{0,127}'
@@ -258,7 +258,7 @@ FIELDS = {
 }
 
 
-def mutate(db, client, base, data, now):
+def mutate(db, client, state, base, data, now):
     action, cid = data['action'], client['id']
     check(action in FIELDS and data.keys() == COMMON | FIELDS[action], '操作或字段不符合接口约定')
     key = data['request_id']
@@ -270,6 +270,10 @@ def mutate(db, client, base, data, now):
         check(prior['digest'] == fingerprint, '请求编号已用于不同内容')
         return dict(json.loads(prior['result']), replayed=True)
     check(data['generation'] == client['generation'], '登记已变化，请查询后重新核对')
+    # The project can report as soon as systemd-run exits, before the next monitor tick.
+    # Settle from scheduler evidence in this transaction, after authentication and replay checks.
+    if action in ('sync', 'transfer', 'removed', 'core-reconcile'):
+        reconcile_open(state, db, project=client['project'])
     evidence = None
     if action == 'sync':
         from powerx_evidence import sync
@@ -316,7 +320,7 @@ def dispatch(state, base, key, data):
     with registry(state, write=data['action'] != 'status') as db:
         client = authenticate(db, key)
         if data['action'] != 'status':
-            return mutate(db, client, base, data, int(time.time()))
+            return mutate(db, client, state, base, data, int(time.time()))
         check(data.keys() <= {'action','resource_id','job_id','release'} and len(data) <= 2, '查询只能指定一个标识')
         result = dict(version=1, action='status', project=client['project'], instance=client['instance'],
                       component=client['component'], root=client['root'], generation=client['generation'],
