@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -IB
-"""Manage this scheduled job's references to resources on the execution node."""
+"""登记调度资源，或者使用节点私有凭据在构建后移交制品和核对回收。"""
 import argparse
 import json
 import os
@@ -9,7 +9,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'services/admin'))
 from build_config import locations, NODE_CONFIG
-from resource_leases import operate, register
+from resource_leases import check, operate, register
+import artifact_registry as artifacts
 
 
 def main():
@@ -20,8 +21,28 @@ def main():
     create.add_argument('path', type=Path)
     for action in ('acquire', 'renew', 'release'):
         commands.add_parser(action).add_argument('resource_id')
+    admin = commands.add_parser('grant', help='节点维护者为项目、实例和组件绑定已有 releases 目录')
+    admin.add_argument('--client', type=Path, required=True, help='新凭据路径，私有目录，禁止覆盖')
+    admin.add_argument('--rotate', action='store_true')
+    for key in ('project', 'instance', 'component'):
+        admin.add_argument('--'+key, required=True)
+    admin.add_argument('--root', type=Path, required=True)
+    api = commands.add_parser('artifact', help='从标准输入读取一条 JSON，返回一条 JSON',
+                              description='action: status, '+', '.join(artifacts.FIELDS))
+    api.add_argument('--client', type=Path, required=True, help='凭据文件路径，不接受明文令牌')
     args = parser.parse_args()
     state, base = locations(NODE_CONFIG)
+    if args.action == 'grant':
+        check(not os.environ.get('XDOCKER_JOB_ID') and '/xdockerwork.slice/xdjob-' not in
+              Path('/proc/self/cgroup').read_text(), '不能在调度任务内授权')
+        result = artifacts.grant(state, base, args.client, args.project, args.instance, args.component,
+                                 args.root, args.rotate)
+        print(artifacts.encode(result))
+        return
+    if args.action == 'artifact':
+        request = artifacts.decode(sys.stdin.buffer.read(65537))
+        print(artifacts.encode(artifacts.dispatch(state, base, args.client, request)))
+        return
     if args.action == 'register':
         rid = register(state, base, args.kind, args.path)
     else:
@@ -32,6 +53,6 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError, KeyError, sqlite3.Error, RuntimeError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, sqlite3.Error, RuntimeError) as exc:
         print('xdocker-resource:', str(exc) if type(exc) is ValueError else type(exc).__name__, file=sys.stderr)
         sys.exit(125)

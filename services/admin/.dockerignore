@@ -62,6 +62,8 @@ static/**
 !temporary_resources.py
 !temporary_scan.py
 !resource_leases.py
+!powerx_evidence.py
+!artifact_registry.py
 !static/temporary.js
 !static/temporary.css
 !project_identity.py

@@ -1,5 +1,6 @@
 """Local resource registry. Only the scheduler owns jobs. This module never removes files."""
 from contextlib import closing, contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,21 @@ CREATE TABLE IF NOT EXISTS leases(
  released INTEGER, outcome TEXT, PRIMARY KEY(resource,job));
 CREATE INDEX IF NOT EXISTS live_lease ON leases(job) WHERE released IS NULL;
 CREATE INDEX IF NOT EXISTS recent_lease ON leases(started);
+CREATE TABLE IF NOT EXISTS artifact_sources(
+ resource TEXT PRIMARY KEY, receipt TEXT NOT NULL, parent_dev INTEGER, parent_ino INTEGER);
+CREATE TABLE IF NOT EXISTS artifact_clients(
+ id TEXT PRIMARY KEY, project TEXT NOT NULL, instance TEXT NOT NULL, component TEXT NOT NULL,
+ root TEXT UNIQUE NOT NULL, dev INTEGER, ino INTEGER, credential TEXT UNIQUE NOT NULL,
+ generation INTEGER NOT NULL DEFAULT 0, reported INTEGER, report_generation INTEGER, UNIQUE(project,instance,component));
+CREATE TABLE IF NOT EXISTS deliveries(
+ resource TEXT PRIMARY KEY, client TEXT NOT NULL, origin TEXT NOT NULL, version TEXT NOT NULL,
+ transferred INTEGER, generation INTEGER, evidence TEXT, UNIQUE(client,version));
+CREATE TABLE IF NOT EXISTS release_refs(
+ client TEXT, role TEXT, version TEXT, PRIMARY KEY(client,role,version));
+CREATE TABLE IF NOT EXISTS artifact_events(
+ client TEXT, request_id TEXT, digest TEXT, resource TEXT, action TEXT, at INTEGER,
+ result TEXT, PRIMARY KEY(client,request_id));
+CREATE INDEX IF NOT EXISTS by_resource ON artifact_events(resource,at);
 """
 
 
@@ -72,7 +88,7 @@ def safe_label(value):
     return value if isinstance(value, str) and re.fullmatch(r'[\w./@+-]{1,128}', value) else ''
 
 
-def inspect_resource(base, kind, path, owner, project):
+def inspect_resource(base, kind, path, owner, project, *, evidence=None):
     private(base)
     if kind == 'cache':
         check(path in (base/'go-cache', base/'powerx-core/go-cache'), '不支持的缓存路径')
@@ -91,7 +107,12 @@ def inspect_resource(base, kind, path, owner, project):
             info = os.fstat(handle)
             check(stat.S_ISREG(info.st_mode) and info.st_uid == st.st_uid and info.st_nlink == 1
                   and info.st_size <= 1024**2, '资源回执无效')
-            data = json.loads(stream.read(1024**2+1))
+            raw = stream.read(1024**2+1)
+            check(len(raw) == info.st_size, '资源回执长度变化')
+            data = json.loads(raw)
+            if kind == 'artifact' and evidence is not None:
+                parent = base.stat()
+                evidence.extend((hashlib.sha256(raw).hexdigest(), parent.st_dev, parent.st_ino))
     check(isinstance(data, dict) and data.get('uid') == st.st_uid and data.get('project') == project
           and scheduler_key(data, path, st, info) == owner, '资源回执与任务不匹配')
     target = data.get('destination') if kind == 'artifact' else data.get('path') or data.get('workspace')
@@ -118,7 +139,8 @@ def register(state, base, kind, path, *, runner_key=None):
     """One reference per scheduler job. A cache has no exclusive project owner."""
     with registry(state, create=True) as db:
         job = current_job(state, runner_key)
-        identity, revision, tool = inspect_resource(base, kind, path, job['id'], job['project'])
+        evidence = []
+        identity, revision, tool = inspect_resource(base, kind, path, job['id'], job['project'], evidence=evidence)
         existing = db.execute('SELECT * FROM resources WHERE path=? AND removed IS NULL', (str(path),)).fetchone()
         now = int(time.time())
         if existing:
@@ -135,6 +157,10 @@ def register(state, base, kind, path, *, runner_key=None):
             db.execute('INSERT INTO resources VALUES(?,?,?,?,?,?,?,?,?,?,NULL)',
                        (rid, str(path), *identity, kind, job['id'] if kind != 'cache' else None,
                         now, revision, tool))
+        if kind == 'artifact':
+            db.execute('INSERT OR IGNORE INTO artifact_sources VALUES(?,?,?,?)', (rid, *evidence))
+            check(tuple(db.execute('SELECT receipt,parent_dev,parent_ino FROM artifact_sources WHERE resource=?',
+                                  (rid,)).fetchone()) == tuple(evidence), '产物回执已变化')
         return take(db, rid, job, now)
 
 
@@ -147,6 +173,8 @@ def operate(state, base, action, rid):
         now = int(time.time())
         if action == 'acquire':
             check(item['kind'] in ('artifact', 'cache'), '私有任务目录不能借用')
+            if item['kind'] == 'artifact':
+                check(Path(item['path']).parent == base, '已移交的制品请使用版本引用')
             owner = db.execute('SELECT project FROM leases WHERE resource=? AND job=?',
                                (rid, item['owner'])).fetchone()
             identity, revision, tool = inspect_resource(base, item['kind'], Path(item['path']),
@@ -266,6 +294,8 @@ def ledger_view(state, rows, now):
                 entry['outcome'] = 'active' if 0 <= now-entry['heartbeat'] <= TTL else 'uncertain'
             entries.append(entry)
 
+        from artifact_registry import overlay
+        lifecycle = overlay(db, rows, entries)
         matched = {}
         paths = [r['path'] for r in rows if r['kind'] in ('job', 'artifact')]
         for i in range(0, len(paths), 400):
@@ -310,4 +340,4 @@ def ledger_view(state, rows, now):
         if blockers:
             row['status'] = 'hold'
             row['risks'] = list(dict.fromkeys(blockers+row['risks']))
-    return dict(at=now, entries=entries, ready=True)
+    return dict(at=now, entries=entries, ready=True, lifecycle=lifecycle)
