@@ -30,3 +30,19 @@
  .tmp dd{margin-bottom:9px}
  .tmp .intro>div{max-width:100%}
 }
+.tmp .tmp-decision{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:12px;padding:16px;background:#f5f8fe;border-radius:12px;margin:14px 0}
+.tmp .tmp-decision label:not([hidden]){display:grid;gap:6px;min-width:0;font-size:13px}
+.tmp .tmp-decision button,.tmp .tmp-decision select,.tmp .tmp-decision input{min-width:0;max-width:100%;width:100%}
+.tmp .tmp-wide{grid-column:1/-1}
+.tmp .tmp-help{padding:12px 20px 20px;line-height:1.7;font-size:14px}
+.tmp .tmp-help summary{cursor:pointer;color:var(--blue)}
+.tmp .tmp-versions li>*{min-width:0;overflow-wrap:anywhere}
+.tmp .tmp-versions .badge{margin:2px 0}
+.tmp dialog .tmp-actions{flex-wrap:wrap}
+.tmp dialog small{display:block;color:var(--muted);line-height:1.6}
+.tmp #tmp-policy .tmp-actions{grid-column:1/-1;max-width:320px}
+@media(max-width:660px){
+ .tmp .tmp-decision{grid-template-columns:minmax(0,1fr);padding:10px}
+ .tmp #tmp-policy .tmp-actions{flex-wrap:wrap}
+ .tmp dialog .tmp-actions button{white-space:normal}
+}

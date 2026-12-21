@@ -19,7 +19,13 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
  try{
  for(const width of [1440,390,320]){
   const page=await browser.newPage({viewport:{width,height:860},serviceWorkers:'block'});
-  const errors=[];let failed=true,previewed=0;
+  const errors=[];let failed=true,previewed=0,write=false,decisions=0,policies=0,conflict=true;
+  const reviews={cases:[],logs:[],policy:{failedHours:24,mediaDays:3,reportDays:7,artifactDays:7,releases:5,backupDays:14,partialHours:24,isolationHours:24,automatic:false,revision:0}};
+  leases.lifecycle={clients:[{id:'core',project:'PowerX',root:'/runtime/dev/releases',component:'backend',
+    instance:'dev',reported:1720000000,generation:2,adapter:'core',references:{current:'v55',previous:'v54',protected:['v51']}}],
+    deliveries:[{resource:'a'.repeat(32),client:'core',version:'v55',owner:'1'.repeat(32),tool:'job.demo',origin:'/tmp/demo',revision:'b'.repeat(64)},
+      {resource:'c'.repeat(32),client:'core',version:'v52',removed:1720000000,origin:'/tmp/demo2'}],
+    events:[{at:1720000000,action:'sync',request_id:'ui-sync',project:'PowerX',generation:2,component:'backend'}]};
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(6000);
   const $=s=>page.locator(s),click=s=>$(s).first().click();
@@ -32,10 +38,29 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
       if(failed){failed=false;return route.fulfill({status:503,json:{error:'读取失败'}})}
       if(route.request().method()==='POST'){
         const body=route.request().postDataJSON();
-        assert.equal(body.action,'preview');assert.equal(body.ids.length,21);previewed++;
-        return route.fulfill({json:{size:123456,items:rows.filter(r=>body.ids.includes(r.id))}});
+        if(body.action==='preview'){
+          assert.equal(body.ids.length,write?1:21);previewed++;
+          return route.fulfill({json:{token:write?'ticket':null,size:123456,items:rows.filter(r=>body.ids.includes(r.id)).map(r=>({...r,eligible:write}))}});
+        }
+        assert.ok(write);
+        if(body.action==='policy'){
+          assert.equal(body.values.mediaDays,5);
+          assert.equal(body.previous,0);assert.equal(body.values.automatic,undefined);
+          Object.assign(reviews.policy,body.values,{revision:1});policies++;
+          return route.fulfill({json:{policy:reviews.policy}});
+        }
+        if(body.action==='decide'){
+          assert.equal(body.token,'ticket');assert.equal(body.revision,'test');assert.equal(body.decision,'project');
+          assert.equal(body.owner,'Core');assert.equal(body.reason,'待核对切换结果');
+          if(conflict){conflict=false;return route.fulfill({status:409,json:{error:'预览已过期'}});}
+          decisions++;
+          reviews.cases=[{id:'review1',version:1,status:'project',path:rows[0].path,owner:body.owner,reason:body.reason,
+            size:1000,changed:1720000000,project:'PowerX',detail:'已登记'}];
+          return route.fulfill({json:{count:1}});
+        }
+        throw Error('unexpected action '+body.action);
       }
-      return route.fulfill({json:{enabled:true,writable:false,leases,coverage,status:{},report:{at:1720000000,revision:'test',rows}}});
+      return route.fulfill({json:{enabled:true,writable:write,leases,coverage,reviews,status:{},report:{at:1720000000,revision:'test',rows}}});
     }
     return route.fulfill({json:fallback});
   });
@@ -81,7 +106,40 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await click('#view-temporary-coverage');assert.equal(await $('#tmp-filter input').inputValue(),'agy');
   await click('#view-temporary-policy');await layout();await click('#view-temporary-records');
   await page.reload();await $('#view-temporary-records[aria-selected=true]').waitFor();
-  assert.equal(previewed,1);assert.deepEqual(errors,[]);console.log('Temporary resources OK',width);await page.close();
+  assert.equal(previewed,1);
+  await click('#view-temporary-versions');await layout();
+  assert.equal(await $('[data-tmp-version]').count(),4);
+  await click('[data-tmp-version="0"]');await layout();
+  assert.match(await $('#tmp-dialog').innerText(),/当前运行/);await page.keyboard.press('Escape');
+  await $('#tmp-filter select[name=risk]').selectOption('removed');await click('#tmp-filter .primary');
+  assert.equal(await $('[data-tmp-version]').count(),1);
+  await click('[data-tmp=events]');assert.match(await $('#tmp-dialog').innerText(),/ui-sync/);await page.keyboard.press('Escape');
+  await click('#view-temporary-reviews');await layout();assert.equal(await $('[data-tmp-review]').count(),0);
+  await click('#view-temporary-policy');assert.ok(await $('#tmp-policy input').first().isDisabled());
+  write=true;await click('[data-tmp=reload]');await $('[data-tmp=scan]').waitFor();
+  await $('#tmp-policy [name=mediaDays]').fill('5');
+  await click('#view-temporary-jobs');await click('#view-temporary-policy');
+  assert.equal(await $('#tmp-policy [name=mediaDays]').inputValue(),'5');await layout();
+  await click('#tmp-policy .primary');await click('#tmp-confirm .primary');await $('.tmp [role=status]').first().waitFor();
+  await $('#tmp-dialog[open]').waitFor({state:'hidden'});
+  assert.equal(policies,1);assert.equal(reviews.policy.automatic,false);
+  await click('#view-temporary-jobs');await click('[data-tmp-item]');await click('[data-tmp=preview]');
+  const review=async()=>{
+    await $('#tmp-decision [name=owner]').fill('Core');await $('#tmp-decision [name=reason]').fill('待核对切换结果');
+    await $('#tmp-decision [name=decision]').selectOption('project');await layout();await click('#tmp-decision .primary');
+  };
+  await review();await $('#tmp-dialog [role=alert]').waitFor();
+  assert.equal(await $('#tmp-decision [name=owner]').inputValue(),'Core');
+  await page.keyboard.press('Escape');await click('[data-tmp=preview]');await review();
+  await $('[data-tmp-review]').waitFor();await layout();await click('[data-tmp-review]');
+  assert.match(await $('#tmp-dialog').innerText(),/待核对切换结果/);await page.keyboard.press('Escape');
+  await click('#view-temporary-jobs');await click('[data-tmp-item]');await click('[data-tmp=preview]');
+  await $('#tmp-decision [name=owner]').fill('Core');await $('#tmp-decision [name=reason]').fill('申请隔离');
+  await $('#tmp-decision [name=decision]').selectOption('isolate');await click('#tmp-decision .primary');
+  await $('#tmp-confirm').waitFor();await click('[data-tmp=dismiss]');await layout();
+  assert.equal(decisions,1);
+  await click('#view-temporary-versions');assert.equal(await $('[data-tmp-version]').count(),1);
+  assert.deepEqual(errors,[]);console.log('Temporary resources and retention OK',width);await page.close();
  }
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

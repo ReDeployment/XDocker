@@ -1,5 +1,5 @@
 'use strict';
-const tempTabs={overview:'资源概览',leases:'资源登记',coverage:'接入核对',jobs:'临时工作目录',trees:'Git 工作树',artifacts:'构建与测试产物',policy:'回收策略',records:'盘点记录'};
+const tempTabs={overview:'资源概览',leases:'资源登记',versions:'制品与版本',coverage:'接入核对',jobs:'临时工作目录',trees:'Git 工作树',artifacts:'构建与测试产物',reviews:'处理记录',policy:'回收策略',records:'盘点记录'};
 const tempKinds={job:'任务目录',copy:'源码副本',tree:'Git 工作树',dependency:'依赖与缓存',artifact:'构建与测试产物',release:'发布目录'};
 const tempSections={jobs:['job','copy','dependency'],trees:['tree'],artifacts:['artifact','release']};
 const tempDefaults=()=>({page:1,size:20,q:'',group:'',kind:'',risk:'',sort:'size'});
@@ -12,7 +12,7 @@ resetTemporary();
 const tempView=()=>moduleViews.temporary;
 const tempForm=()=>(tempUI.forms[tempView()]??=tempDefaults());
 const tempCount=rows=>rows.reduce((total,row)=>total+row.size,0);
-const tempStatus=row=>row.status==='hold'?badge('保留','warn'):badge('待复核','blue');
+const tempStatus=row=>row.eligible?badge('可申请隔离','good'):row.status==='hold'?badge('保留','warn'):badge('待复核','blue');
 function tempSummary(rows){
   const roots=rows.filter(r=>!r.parent);
   const review=rows.filter(r=>r.status==='review').length;
@@ -38,8 +38,8 @@ function tempSummary(rows){
 function tempRows(rows,view){
   const f=tempForm(), kinds=tempSections[view], query=f.q.toLowerCase().trim();
   const data=rows.filter(r=>kinds.includes(r.kind)&&(!f.group||r.group===f.group)&&
-    (!f.kind||r.kind===f.kind)&&(!f.risk||r.status===f.risk)&&
-    [r.path,r.name,r.project,r.workspace,r.job?.id,r.git?.branch,...r.risks].join(' ').toLowerCase().includes(query))
+    (!f.kind||r.kind===f.kind)&&(!f.risk||r.status===f.risk&&f.risk!=='eligible'||f.risk==='eligible'&&r.eligible)&&
+    [r.path,r.name,r.project,r.workspace,r.job?.id,r.git?.branch,r.lease?.resource,...r.risks].join(' ').toLowerCase().includes(query))
     .sort((a,b)=>b[f.sort]-a[f.sort]||a.path.localeCompare(b.path));
   const pages=Math.max(1,Math.ceil(data.length/f.size));
   f.page=Math.min(pages,f.page);
@@ -50,7 +50,7 @@ function tempRows(rows,view){
   const filters=`<form id="tmp-filter" class="station-form">
     <label>查找<input type="search" name="q" placeholder="目录、项目或任务号" value="${esc((f.draft||f).q)}"></label>
     ${opts('group','Workspace',{'':'全部分组',...groups})}
-    ${opts('risk','处理建议',{'':'全部状态',hold:'保留',review:'待复核'})}
+    ${opts('risk','处理建议',{'':'全部状态',hold:'保留',review:'待复核',eligible:'可申请隔离'})}
     ${opts('kind','资源类型',{'':'全部类型',...Object.fromEntries(kinds.map(k=>[k,tempKinds[k]]))})}
     ${opts('sort','排序',{size:'占用最大优先',modified:'最近修改优先'})}
     <div class="tmp-actions"><button class="primary">查询</button><button type="button" data-tmp="clear">重置</button></div>
@@ -58,7 +58,7 @@ function tempRows(rows,view){
   const list=page.map(r=>`<li>
     <input type="checkbox" class="tmp-check" data-tmp-item="${r.id}" aria-label="选择 ${esc(r.path)}" ${sel.has(r.id)?'checked':''}>
     <div><strong>${esc(r.name||r.path.split('/').pop())}</strong> <span class="tmp-sub">${esc(r.workspace)}${r.inferred?' · 目录推断':''}</span>
-      <small>${esc(r.path)}</small><small>${tempKinds[r.kind]}${r.parent?' · 已计入上层目录':''}</small></div>
+      <small>${esc(r.path)}</small><small>${tempKinds[r.kind]}${r.case?' · '+esc(caseLabels[r.case.status]||r.case.status):''}${r.parent?' · 已计入上层目录':''}</small></div>
     <div><strong>${stationSize(r.size)}</strong><small>${stationTime(r.modified)}</small></div>
     <div>${tempStatus(r)}<small>${esc(r.risks[0])}${r.risks.length>1?' 等 '+r.risks.length+' 项':''}</small></div>
     <button data-tmp-detail="${r.id}">详情</button>
@@ -114,7 +114,7 @@ function tempLeases(ledger){
   if(ledger?.error)return '<p class="empty">无法核对登记，请刷新记录。</p>';
   const f=tempForm(),draft=f.draft||f,query=f.q.toLowerCase().trim();
   const data=(ledger?.entries||[]).filter(r=>(!f.kind||r.kind===f.kind)&&(!f.risk||r.outcome===f.risk)&&
-    [r.path,r.project,r.source,r.tool,r.resource,r.job].join(' ').toLowerCase().includes(query));
+    [r.path,r.origin,r.version,r.project,r.source,r.tool,r.resource,r.job].join(' ').toLowerCase().includes(query));
   const pages=Math.max(1,Math.ceil(data.length/f.size));
   f.page=Math.min(f.page,pages);
   const page=data.slice((f.page-1)*f.size,f.page*f.size);
@@ -130,7 +130,7 @@ function tempLeases(ledger){
       <strong>${esc(r.project)} · ${leaseKinds[r.kind]}<small>${esc(r.path)}</small>
         <small>${esc(r.source)} · 任务 ${esc(r.job.slice(0,10))}</small></strong>
       <div>${badge(leaseStates[r.outcome],r.outcome==='active'?'good':['done','released'].includes(r.outcome)?'blue':'warn')}
-        <small>${r.removed?'原路径已不存在':'当前使用 '+r.active+' 个任务 · 待核实 '+r.uncertain+' 个'}</small>
+        <small>${r.removed?(r.kind==='artifact'?'已确认回收':'原路径已不存在'):r.version?(r.roles.map(k=>versionLabels[k]).join(' · ')||'已移交'):'当前使用 '+r.active+' 个任务 · 待核实 '+r.uncertain+' 个'}</small>
         <small>${r.released?'归还 ':'续租 '}${stationTime(r.released||r.heartbeat)}</small></div>
       <button data-tmp-lease="${esc(r.resource)}" data-job="${esc(r.job)}">详情</button>
     </li>`).join('')||'<li class="empty">暂无符合条件的登记。未登记的目录请到盘点列表复核。</li>'}</ul>
@@ -142,22 +142,129 @@ function tempLeaseDetails(r){
     ['资源编号',r.resource],['调度任务',r.job],['工具编号',r.tool||'—'],['版本或摘要',r.revision||'—'],
     ['开始使用',stationTime(r.started)],['最后续租',stationTime(r.heartbeat)],
     ['使用状态',leaseStates[r.outcome]],['归还引用',stationTime(r.released)],['确认路径消失',stationTime(r.removed)]];
+  if(r.origin)pairs.push(['原始位置',r.origin],['版本引用',r.roles.map(k=>versionLabels[k]).join(' · ')||'无登记引用']);
   tempDialog('登记详情',`<dl>${pairs.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
     <h4>尚未归还引用的任务</h4><ul>${entries.map(x=>`<li>${esc(x.project)} · ${esc(x.source)} · ${leaseStates[x.outcome]}<small>${esc(x.job)}</small></li>`).join('')||'<li>暂无登记中的使用者，仍需核对外部引用。</li>'}</ul>`);
 }
-function tempPolicies(){
-  return panel('回收策略','当前只提供预览。系统不会按目录名称、大小或时间删除文件。',`
-    <ul class="station-slots">
-      <li><strong>使用中或续租中断</strong><span>保留，任务中断后需核实现场。共享资源按任务分别归还引用。</span></li>
-      <li><strong>有任务记录的临时目录</strong><span>成功后可复核，失败或中断保留至少 24 小时</span></li>
-      <li><strong>构建与测试产物</strong><span>有结束记录时至少保留 7 天</span></li>
-      <li><strong>工作树与发布目录</strong><span>保留，核对提交、分支、在用版本和回退需要</span></li>
-      <li><strong>数据、引用和异常</strong><span>发现风险或检查不完整时保留</span></li>
-      <li><strong>无归属的目录</strong><span>先确认项目和负责人，不按名称认领</span></li>
-    </ul><div class="station-note">按任务结束与目录内最近修改的较晚时间计算。当前只核对同用户可见进程、可见服务、挂载及扫描范围内的软链接。仍需由项目维护者确认依赖和恢复需要。</div>`);
+const versionLabels={current:'当前运行',previous:'上一回退',protected:'受保护',removed:'已确认回收',unbound:'仅版本登记',delivered:'已移交'};
+const caseLabels={retain:'人工保留',project:'待项目复核',queued:'排队中',working:'核验中',isolated:'已隔离',
+  blocked:'核验受阻',uncertain:'结果待核实',closed:'原路径已消失',removed:'已确认移除',policy:'策略变更',isolate:'申请隔离'};
+const tempCategories={scratch:'临时文件',media:'截图与录像',report:'测试报告'};
+const tempDL=pairs=>' <dl>'+pairs.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v??'—')}</dd>`).join('')+'</dl>';
+function tempFiltered(rows,choices,placeholder){
+  const f=tempForm(),draft=f.draft||f,q=f.q.toLowerCase().trim();
+  const all=rows.filter(r=>(!f.risk||r.tags.includes(f.risk))&&r.search.toLowerCase().includes(q));
+  const pages=Math.max(1,Math.ceil(all.length/f.size));
+  f.page=Math.min(f.page,pages);
+  return {page:all.slice((f.page-1)*f.size,f.page*f.size),pager:tempPager(f,pages,all.length),
+    filters:`<form id="tmp-filter" class="station-form"><label>查找<input type="search" name="q" placeholder="${esc(placeholder)}" value="${esc(draft.q)}"></label>
+     ${stationSelect('risk','状态',{'':'全部状态',...choices},draft.risk)}
+     <div class="tmp-actions"><button class="primary">查询</button><button type="button" data-tmp="clear">重置</button></div></form>`};
+}
+function tempVersions(lifecycle){
+  if(!lifecycle?.clients?.length)return panel('制品与版本','项目在执行节点授权后，可以在这里核对当前版本、回退版本和制品来源。',
+    '<p class="empty">暂无组件登记。请先核实节点接入和资源登记状态。</p>');
+  const items=[],clients=lifecycle.clients;
+  for(const c of clients){
+    const mapped=new Map(lifecycle.deliveries.filter(r=>r.client===c.id).map(r=>[r.version,r]));
+    const refs=c.references;
+    const names=new Set([refs.current,refs.previous,...refs.protected,...mapped.keys()].filter(Boolean));
+    if(!names.size)names.add('');
+    for(const name of names){
+      const item=mapped.get(name);
+      const roles=[refs.current===name?'current':'',refs.previous===name?'previous':'',refs.protected.includes(name)?'protected':''].filter(Boolean);
+      const tags=[...roles,item?.removed?'removed':item?'delivered':'unbound'];
+      const path=name?c.root+'/'+name:c.root;
+      const search=[c.project,c.instance,c.component,path,item?.origin,item?.owner,item?.resource,item?.tool,item?.derived_from,item?.revision].join(' ');
+      items.push({c,item,path,name,roles,tags,search,index:items.length});
+    }
+  }
+  tempUI.versions=items;
+  const {page,pager,filters}=tempFiltered(items,versionLabels,'项目、版本、任务号或资源编号');
+  const failed=clients.filter(c=>c.issue);
+  const alerts=failed.map(c=>`<p class="station-alert" role="alert">${esc(c.project)} · ${esc(c.component)}　${esc(c.issue)}</p>`).join('');
+  return panel('制品与版本','按组件核对当前、回退和保护引用。显示全部在用登记以及最近 500 条移交中的已回收项。',alerts+filters+`
+    <div class="tmp-strip"><strong>${clients.length} 个组件</strong><span>${items.filter(v=>v.roles.length).length} 个版本有保护引用</span><button data-tmp="events">交付记录</button></div>
+    <ul class="station-slots tmp-versions">${page.map(v=>`<li>
+      <strong>${esc(v.c.project)} · ${esc(v.c.component)}<small>${esc(v.c.instance)} · ${esc(v.name||'尚未报告版本')}</small>
+      <small>${v.item?esc(v.item.resource):'未关联制品编号'}</small></strong>
+      <div>${v.roles.length?v.roles.map(k=>badge(versionLabels[k],k==='current'?'good':'blue')).join(' '):badge(versionLabels[v.tags.at(-1)],v.item?.removed?'good':'warn')}
+      <small>${v.item?.removed?'回收 '+stationTime(v.item.removed):'引用报告 '+stationTime(v.c.reported)}</small></div>
+      <button data-tmp-version="${v.index}">详情</button></li>`).join('')||'<li class="empty">没有匹配的版本。</li>'}</ul>${pager}`);
+}
+function tempVersionDetails(v){
+  const {c,item:r}=v;
+  const pairs=[['项目',c.project+' · '+c.instance+' · '+c.component],['版本目录',v.path],
+    ['引用',v.roles.map(k=>versionLabels[k]).join(' · ')||'无登记引用'],['引用报告',stationTime(c.reported)],
+    ['读取方式',({core:'PowerX Core 版本文件',framework:'Framework 版本及执行回执'})[c.adapter]||'项目工具上报'],
+    ['登记修订号',c.generation]];
+  if(r)pairs.push(['制品编号',r.resource],[r.derived_from?'来源工作目录':'原构建目录',r.origin],['来源资源',r.derived_from||'沿用原编号'],
+    ['构建任务',r.owner],['工具编号',r.tool],['源码版本',r.revision],['移交记录',stationTime(r.transferred)],
+    ['回收确认',r.removed?stationTime(r.removed):'未收到回收确认']);
+  tempDialog('制品详情',tempDL(pairs)+(r?'':'<p>仅保留版本关系，暂无唯一匹配的制品回执。</p>')+
+     '<p>即使没有登记引用，也需由项目核对实际使用情况和回退需要。</p>');
+}
+function tempEvents(){
+  const events=tempUI.data.leases.lifecycle.events;
+  const labels={sync:'核对项目版本',references:'更新引用',transfer:'移交制品',removed:'确认回收','core-reconcile':'核实历史回收','core-references':'核对 Core 版本'};
+  tempDialog('最近 100 条交付记录',`<ul>${events.map(r=>`<li><strong>${esc(r.project)} · ${esc(r.component)} · ${esc(labels[r.action]||r.action)}</strong>
+    <small>${stationTime(r.at)} · 修订 ${esc(r.generation)} · ${esc(r.request_id)}</small>
+    <small>${esc(r.resource_id||r.evidence?.linked?.join(' · ')||'')}</small>
+    ${r.evidence?.cleanup?`<small>更新归档 ${esc(r.evidence.update)}<br>回收归档 ${esc(r.evidence.cleanup)}</small>`:''}</li>`).join('')||'<li>暂无事件</li>'}</ul>`);
+}
+function tempCases(reviews){
+  if(!reviews)return '<p class="empty">记录暂不可用，请刷新。</p>';
+  const cases=reviews.cases.map(r=>({...r,search:[r.path,r.project,r.resource,r.owner,r.reason,r.id].join(' '),
+    tags:[r.status,...(r.overdue?['overdue']:[])]}));
+  const {policy:_,isolate:__,...labels}=caseLabels;
+  const {page,pager,filters}=tempFiltered(cases,{overdue:'已到复查时间',...labels},'项目、目录、负责人或编号');
+  return panel('处理记录','保留全部待处理记录和最近 200 条记录中的已结束项。待项目复核只登记交接，不向外发送消息。',filters+`
+    <div class="tmp-strip"><strong>需复查 ${cases.filter(c=>c.overdue).length} 项</strong>
+      <span>隔离中 ${cases.filter(c=>c.status==='isolated').length} 项 · 隔离不释放空间</span><button data-tmp="log">操作记录</button></div>
+    <ul class="station-slots">${page.map(c=>`<li>
+      <strong>${esc(c.project||'待核实项目')} · ${esc(c.owner)}<small>${esc(c.path)}</small><small>${esc(c.reason)}</small></strong>
+      <div>${badge(caseLabels[c.status],['blocked','uncertain'].includes(c.status)||c.overdue?'warn':'blue')}
+        <small>${c.due?(c.status==='isolated'?'最早移除 ':'复查 ')+stationTime(c.due):stationTime(c.changed)}</small>
+        <small>${esc(c.detail)}</small></div>
+      <button data-tmp-review="${esc(c.id)}">查看处理</button></li>`).join('')||'<li class="empty">暂无匹配记录。可在临时工作目录或构建与测试产物中多选后预览。</li>'}</ul>${pager}`);
+}
+function tempLog(){
+  const rows=tempUI.data.reviews.logs;
+  tempDialog('最近 200 条操作记录',`<ul>${rows.map(r=>`<li><strong>${esc(caseLabels[r.status]||r.status)} · ${esc(r.owner)}</strong>
+    <small>${stationTime(r.at)} · ${r.mode==='auto'?'自动':'人工'} · ${esc(r.case_id||'策略')}</small>
+    <small>${esc(r.detail)}</small></li>`).join('')||'<li>暂无记录</li>'}</ul>`);
+}
+const opLabels={cancel:'取消申请',restore:'恢复原位置',purge:'永久移除隔离内容',close:'核实原路径已消失'};
+function tempCaseDialog(c){
+  const fields=[['复核编号',c.id],['原路径',c.path],['项目',c.project||'待核实'],['资源编号',c.resource],['占用估算',stationSize(c.size)],
+    ['负责人',c.owner],['处理原因',c.reason],['处理方式',c.mode==='auto'?'自动':'人工'],['最近状态',caseLabels[c.status]+' · '+c.detail],
+    ['更新时间',stationTime(c.changed)],['复查或到期',stationTime(c.due)]];
+  if(c.isolated)fields.push(['隔离路径',c.isolated]);
+  const ops=c.status==='isolated'?['restore',...(c.due<=Date.now()/1000?['purge']:[])]:c.status==='queued'?['cancel']:
+    ['project','retain','blocked'].includes(c.status)?['close']:[];
+  const foot=tempUI.data.writable?`<div class="tmp-actions">${ops.map(k=>`<button data-case-op="${k}" data-id="${esc(c.id)}">${opLabels[k]}</button>`).join('')}</div>`:'';
+  tempDialog('处理详情',tempDL(fields)+foot);
+}
+const policyFields={failedHours:['失败任务保留小时',24],mediaDays:['截图录像保留天数',3],reportDays:['报告保留天数',7],
+  artifactDays:['构建产物复查天数',7],releases:['近期发布保留数',5],backupDays:['验收后归档天数',14],
+  partialHours:['未完成文件复查小时',24],isolationHours:['隔离保护小时',24]};
+function tempPolicies(config){
+  if(!config)return '<p class="empty">暂时无法读取策略，请刷新记录。</p>';
+  const draft=tempUI.policyDraft||config;
+  return panel('回收策略','自动开关由节点维护者单独控制。调整期限只影响后续核验。',`
+    <div class="tmp-strip">${badge(config.automatic?'自动回收已开启':'自动回收已关闭',config.automatic?'warn':'blue')}
+      <span>仅限 XDocker 分配的可丢弃目录，先隔离再复核。现有项目目录不会自动加入。</span></div>
+    <form id="tmp-policy" class="station-form">
+      ${Object.entries(policyFields).map(([name,[title,min]])=>`<label>${title}
+        <input type="number" name="${name}" value="${esc(draft[name])}" min="${min}" max="${name.endsWith('Hours')?8760:365}" step="1" required ${tempUI.data.writable?'':'disabled'}></label>`).join('')}
+      ${tempUI.data.writable?'<div class="tmp-actions"><button class="primary">核对修改</button><button type="reset">恢复已保存值</button></div>':'<span>只读权限</span>'}
+    </form><div class="station-note">成功的临时文件可立即复核。失败任务从结束和最近修改中较晚的时间起算。续租中断、扫描不全或归属不明时保留。</div>
+    <details class="tmp-help"><summary>项目和备份的保留边界</summary>
+    <p>项目制品由项目工具回收。最近发布数量是保留建议，当前、上一和额外保护版本始终保留。备份必须先确认验收、恢复副本和归档去向，未完成文件到期仅提醒复核。</p>
+    <p>工作树、未推送代码、数据库、共享缓存和运行目录不会进入托管删除流程。</p></details>`);
 }
 function tempHistory(status){
-  return panel('盘点记录','最近 30 次执行 · 仅记录盘点结果，本模块没有删除操作。',`<ul class="station-slots">
+  return panel('盘点记录','最近 30 次执行 · 处理和隔离结果见「处理记录」。',`<ul class="station-slots">
     ${(status.records||[]).map(r=>`<li><strong>${stationTime(r.start)}<small>结束于 ${stationTime(r.at)}</small></strong>
        ${badge(r.error||'完成',r.error?'warn':'good')}</li>`).join('')||'<li>暂无盘点记录</li>'}</ul>`);
 }
@@ -174,12 +281,14 @@ function renderTemporary(force=false){
   else if(!d.enabled)body='<p class="empty">当前主机未启用原生工作站采集</p>';
   else if(view==='coverage')body=tempCoverage(d.coverage);
   else if(view==='leases')body=tempLeases(d.leases);
-  else if(view==='policy')body=tempPolicies();
+  else if(view==='versions')body=tempVersions(d.leases?.lifecycle);
+  else if(view==='reviews')body=tempCases(d.reviews);
+  else if(view==='policy')body=tempPolicies(d.reviews?.policy);
   else if(view==='records')body=tempHistory(status);
   else if(!report.at)body='<p class="empty">等待首次盘点。请确认原生控制台已启用 --collect。</p>';
   else body=view==='overview'?tempSummary(rows):tempRows(rows,view);
   $('content').innerHTML=`<div class="station tmp">
-    <div class="intro"><div>最近盘点 · ${stationTime(report.at)}<small>北京时间 · 仅预览，不删除 · ${running?'已请求或正在执行':d?.enabled?'每 6 小时自动盘点':'等待读取'}</small></div>
+    <div class="intro"><div>最近盘点 · ${stationTime(report.at)}<small>北京时间 · 自动回收${d?.reviews?.policy?(d.reviews.policy.automatic?'仅限新托管目录':'已关闭'):'状态未知'} · ${running?'已请求或正在执行':d?.enabled?'每 6 小时自动盘点':'等待读取'}</small></div>
       <div class="tmp-actions"><button data-tmp="reload" ${ui.busy?'disabled':''}>刷新记录</button>
         ${d?.enabled?(d.writable?`<button data-tmp="scan" ${running||ui.busy?'disabled':''}>重新盘点</button>`:'<span>只读权限</span>'):''}</div></div>
     ${alerts.length?`<p class="station-alert" role="alert">${alerts.map(esc).join(' · ')}</p>`:''}
@@ -219,7 +328,8 @@ function tempDialog(title,html){
   const node=$('tmp-dialog');
   if(!node)return;
   node.innerHTML=`<header><h3 id="tmp-title">${esc(title)}</h3><form method="dialog"><button autofocus>关闭</button></form></header>${html}`;
-  node.showModal();
+  if(!node.open)node.showModal();
+  node.scrollTop=0;node.querySelector('button')?.focus({preventScroll:true});
 }
 function tempDetails(r){
   const git=r.git,job=r.job;
@@ -227,6 +337,10 @@ function tempDetails(r){
     ['占用',stationSize(r.size)+(r.parent?' · 已包含在外层目录':'')],['最近修改',stationTime(r.modified)],
     ['调度任务',job?job.id+' · '+(stationStates[job.status]||job.status):'未匹配'],['最早复核',stationTime(r.reviewAt)]];
   if(r.lease)pairs.push(['资源编号',r.lease.resource],['登记引用',r.lease.active+' 个任务使用中 · '+r.lease.uncertain+' 个待核实']);
+  if(r.category)pairs.push(['托管用途',tempCategories[r.category]||r.category]);
+  if(r.case)pairs.push(['复核记录',caseLabels[r.case.status]],['复查时间',stationTime(r.case.due)]);
+  if(r.partialAt)pairs.push(['未完成文件复查',stationTime(r.partialAt)]);
+  if(r.archive)pairs.push(['备份归档',r.archive]);
   if(git)pairs.push(['源码盘点',stationTime(tempUI.data.report.sourceAt)],['分支 / 提交',(git.branch||'—')+' · '+(git.head||'—')],
     ['修改 / 本机待推送',(git.changed??'未知')+' / '+(git.ahead??'未知')+' · 未在线核对']);
   tempDialog('资源详情',`<dl>${pairs.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
@@ -244,8 +358,10 @@ async function tempPreview(){
     if(ui!==tempUI||current!=='temporary'||!tempSections[tempView()]||before!==[...ui.selection].join(','))return;
     const held=result.items.filter(r=>r.status==='hold').length;
     const records=new Map(report.rows.map(r=>[r.id,r]));
+    ui.proposal={ids:[...ui.selection],token:result.token,revision:report.revision};
     tempDialog('回收预览',`<p>已选 ${result.items.length} 项 · 保留 ${held} 项 · 待复核 ${result.items.length-held} 项</p>
       <p><strong>去重后占用 ${stationSize(result.size)}</strong> · 包含保留项，实际释放 0 B。</p>
+      ${tempReviewForm(result)}
       <ul>${result.items.map(r=>`<li>${tempStatus(r)} ${esc(records.get(r.id).path)}
         <small>${r.overlap?'已计入选中的上层目录 · ':''}${r.risks.map(esc).join(' · ')}</small></li>`).join('')}</ul>`);
   }catch(e){ui.error=e.message;}
@@ -256,7 +372,92 @@ async function tempPreview(){
     else if(ui===tempUI&&(ui.data.status.started||ui.data.status.requested))renderTemporaryTimer(ui);
   }
 }
+function tempReviewForm(result){
+  const canSubmit=tempUI.data.writable&&result.token;
+  if(!canSubmit)return '<p>当前只允许预览。</p>';
+  if(result.items.some(r=>r.overlap||r.changed))return '<p role="alert">父子目录请分开选择。目录发生变化时，请重新盘点。</p>';
+  const allow=result.items.every(r=>r.eligible);
+  return `<form id="tmp-decision" class="tmp-decision">
+    ${stationSelect('decision','处理方式',{retain:'保留并安排复查',project:'登记项目复核',...(allow?{isolate:'申请隔离托管目录'}:{})},'retain')}
+    <label>负责人<input name="owner" maxlength="64" pattern="[a-zA-Z0-9_一-龥.@+\\-]+" required placeholder="维护者或团队标识"></label>
+    <label id="tmp-due">几天后复查<input name="days" type="number" min="1" max="365" value="7" required></label>
+    <label class="tmp-wide">处理原因<input name="reason" required minlength="2" maxlength="180" placeholder="请勿填写凭据或私密信息"></label>
+    <small id="tmp-effect" class="tmp-wide">只登记负责人和复查期限。到期后提醒核实，文件保持原位。</small>
+    ${allow?'':'<small class="tmp-wide">只允许整批符合条件的托管目录申请隔离。其他目录由项目负责人核实处理。</small>'}
+    <button class="primary" type="submit">确认登记</button>
+  </form>`;
+}
+function tempConfirm(title,detail,action,payload){
+  tempUI.pending=payload;
+  tempDialog(title,detail+`<form id="tmp-confirm" class="tmp-actions"><button class="primary" type="submit">${esc(action)}</button>
+    <button type="button" data-tmp="dismiss">取消</button></form>`);
+}
+async function tempSubmit(ui,body){
+  if(ui.busy||!ui.data.writable)return;
+  const dialog=$('tmp-dialog');
+  ui.busy=true;
+  const lock=e=>e.preventDefault();
+  dialog.addEventListener('cancel',lock);
+  const controls=[...dialog.querySelectorAll('button,input,select')].filter(b=>!b.disabled);
+  controls.forEach(b=>b.disabled=true);
+  dialog.querySelector('[role="alert"]')?.remove();
+  try{
+    const saved=await api('resources/temporary',body);
+    if(ui!==tempUI)return;
+    dialog.close();
+    if(body.action==='decide'){ui.selection.clear();ui.proposal=null;}
+    if(body.action==='policy')ui.policyDraft=null;
+    ui.pending=null;ui.busy=false;
+    await tempRead();
+    if(ui!==tempUI)return;
+    ui.message=body.action==='policy'?'期限已保存，自动开关未变化。':saved.queued?'已排队。可在处理记录中查看核验结果。':
+      body.action==='decide'?'已登记 '+saved.count+' 项，文件保持原位。':'已更新处理记录。';
+    if(!ui.error&&body.action==='decide')selectViewModule('temporary','reviews');
+    renderTemporary(true);
+  }catch(e){
+    if(ui!==tempUI)return;
+    ui.error=e.message;
+    if(dialog.open){
+      const msg=document.createElement('p');
+      msg.role='alert';msg.className='station-alert';msg.textContent=e.message;
+      dialog.appendChild(msg);msg.scrollIntoView({block:'nearest'});
+    }else renderTemporary(true);
+  }finally{
+    ui.busy=false;controls.forEach(b=>b.disabled=false);
+    dialog.removeEventListener('cancel',lock);
+  }
+}
+document.addEventListener('reset',e=>{
+  if(e.target.id==='tmp-policy'){e.preventDefault();tempUI.policyDraft=null;renderTemporary(true);}
+});
+document.addEventListener('submit',e=>{
+  const form=e.target,ui=tempUI;
+  if(!['tmp-decision','tmp-confirm','tmp-policy'].includes(form.id))return;
+  e.preventDefault();
+  if(ui.busy||!ui.data?.writable)return;
+  const data=Object.fromEntries(new FormData(form));
+  if(form.id==='tmp-decision'){
+    if(!ui.proposal)return;
+    const body={action:'decide',...ui.proposal,...data,days:Number(data.days||1)};
+    if(data.decision==='isolate')return tempConfirm('确认申请隔离',`<p>本次将请求移动 ${body.ids.length} 个托管目录。核验通过后，原路径不再可用，隔离期间可恢复。不会立即删除。</p>
+      ${tempDL([['负责人',data.owner],['原因',data.reason]])}`,'确认申请隔离',body);
+    return tempSubmit(ui,body);
+  }
+  if(form.id==='tmp-confirm'&&ui.pending)return tempSubmit(ui,ui.pending);
+  if(form.id==='tmp-policy'){
+    const config=ui.data.reviews.policy,values=Object.fromEntries(Object.entries(data).map(([k,v])=>[k,Number(v)]));
+    const changed=Object.entries(values).filter(([k,v])=>config[k]!==v);
+    if(!changed.length)return tempDialog('回收策略','<p>当前值与已保存的策略一致。</p>');
+    tempConfirm('核对策略修改',tempDL(changed.map(([k,v])=>[policyFields[k][0],config[k]+' → '+v]))+
+      '<p>仅调整后续保留和复核期限，自动开关保持原状。</p>','确认保存',{action:'policy',previous:ui.policyDraft?.revision??config.revision,values});
+  }
+});
+
 document.addEventListener('input',e=>{
+  if(e.target.form?.id==='tmp-policy'){
+    const saved=tempUI.data.reviews.policy;
+    tempUI.policyDraft={revision:tempUI.policyDraft?.revision??saved.revision,...Object.fromEntries(new FormData(e.target.form))};
+  }
   if(e.target.form?.id==='tmp-filter')tempForm().draft=Object.fromEntries(new FormData(e.target.form));
 });
 document.addEventListener('submit',e=>{
@@ -266,6 +467,14 @@ document.addEventListener('submit',e=>{
 document.addEventListener('change',e=>{
   const el=e.target;
   if(!el.closest('.tmp'))return;
+  if(el.form?.id==='tmp-decision'&&el.name==='decision'){
+    const move=el.value==='isolate';
+    $('tmp-due').hidden=move;el.form.elements.days.disabled=move;
+    el.form.querySelector('.primary').textContent=move?'核对隔离申请':'确认登记';
+    $('tmp-effect').textContent=move?'进入队列后重新核验，满足条件才移动目录。':el.value==='project'?
+      '登记待核实事项，由负责人跟进。不发送通知，不删除文件。':'只登记负责人和复查期限。到期后提醒核实，文件保持原位。';
+    return;
+  }
   if(el.id==='tmp-size'){Object.assign(tempForm(),{page:1,size:Number(el.value)});renderTemporary(true);$('tmp-size').focus();return;}
   if(!el.matches('.tmp-check'))return;
   const ids=el.id==='tmp-all'?[...document.querySelectorAll('[data-tmp-item]')].map(x=>x.dataset.tmpItem):[el.dataset.tmpItem];
@@ -282,6 +491,18 @@ document.addEventListener('click',e=>{
   const d=btn.dataset,ui=tempUI;
   if(d.tmp==='reload'||d.tmp==='scan')return tempRead(d.tmp==='scan');
   if(d.tmp==='preview')return tempPreview();
+  if(d.tmp==='events')return tempEvents();
+  if(d.tmp==='log')return tempLog();
+  if(d.tmp==='dismiss')return $('tmp-dialog').close();
+  if(d.tmpVersion)return tempVersionDetails(ui.versions[Number(d.tmpVersion)]);
+  if(d.tmpReview)return tempCaseDialog(ui.data.reviews.cases.find(r=>r.id===d.tmpReview));
+  if(d.caseOp){
+    const c=ui.data.reviews.cases.find(r=>r.id===d.id),op=d.caseOp;
+    const effect={restore:'核验通过后恢复到原路径。存在同名目录时拒绝覆盖。',purge:'重新核验通过后将永久移除这份托管内容，无法撤销。',
+      close:'仅核实原路径是否已消失。不会改写制品登记或释放量。',cancel:'请求尚未执行时才可取消。'};
+    return tempConfirm(opLabels[op],tempDL([['原路径',c.path],['负责人',c.owner],['影响',effect[op]]]),'确认'+opLabels[op],
+      {action:'case',id:c.id,version:c.version,operation:op});
+  }
   if(d.tmpJob){
     ui.forms.leases={...tempDefaults(),q:d.tmpJob};
     return selectViewModule('temporary','leases');
