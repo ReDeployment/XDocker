@@ -237,3 +237,73 @@ class ArtifactTests(unittest.TestCase):
             self.assertEqual(result['removed'],now)
             self.assertEqual(result['path'],str(self.dest))
             self.assertTrue(self.call(update,1)['replayed'])
+
+    def test_framework_trace_is_separate_from_removed_job_and_keeps_old_refs_on_drift(self):
+        project = 'com.powerx.plugins.example'
+        base = self.state/'plugins'
+        home = base/project
+        home.mkdir(mode=0o700,parents=True)
+        root = home/'backend/code/versions'
+        root.mkdir(mode=0o700,parents=True)
+        (home/'executions').mkdir(mode=0o700)
+        version = '5'*64
+        (root/version).mkdir(mode=0o700)
+        (root.parent/'current').symlink_to('versions/'+version)
+        config = home/'registration.json'
+        slot = dict(current=dict(sha256=version,source_sha256='6'*64),container='7'*64)
+        config.write_text(json.dumps(dict(plugin_id=project, schema=1, token='secret',components=dict(backend=slot))))
+        config.chmod(0o600)
+        src = self.base/('job.'+'8'*64)
+        src.mkdir(mode=0o700)
+        tool = 'f37a89a7-e55a-4a1e-874f-96d06b228c3c'
+        job = dict(id='9'*32,project=project,source='px-plugin')
+        st = src.stat()
+        trace = dict(xdocker_job_id=job['id'],project=project,path=str(src),uid=os.getuid(),execution_id=tool,
+                     task_id='8'*64,source_sha256='6'*64,purpose='home-backend',identity=f'{st.st_dev}:{st.st_ino}')
+        marker = src/'.home-task.json'
+        marker.write_text(json.dumps(trace))
+        marker.chmod(0o600)
+        with patch.object(lease,'current_job',return_value=job):
+            job_rid = lease.register(self.state,self.base,'job',src)
+            shutil.rmtree(src)
+            lease.confirm_absent(self.state,self.base,job['id'],src,job_rid)
+        self.finish()
+        trace.update(status='succeeded',finished_at='2026-12-21',artifact_sha256=version,cleanup_pending=False)
+        record = home/'executions'/(tool+'.json')
+        record.write_text(json.dumps(trace))
+        record.chmod(0o600)
+        key = self.state/'plugin'
+        with patch.object(core, 'PLUGIN', base):
+            self.grant(project=project,instance='home',root=root,adapter='framework',client=key)
+            self.assertFalse(core.collect_registered(self.state,self.base))
+            view = lease.ledger_view(self.state,[],int(time.time()))
+            item = view['lifecycle']['deliveries'][0]
+            self.assertNotEqual(item['resource'], job_rid)
+            self.assertEqual(item['derived_from'], job_rid)
+            self.assertEqual(item['roles'], ['current'])
+            self.assertNotIn('secret',str(view))
+            self.assertEqual(self.call(dict(action='sync'),1,key)['evidence']['linked'],[])
+            (root.parent/'current').unlink()
+            self.assertTrue(core.collect_registered(self.state,self.base))
+            self.assertEqual(self.call(dict(action='status'),key=key)['references']['current'],version)
+            with self.assertRaises(ValueError):
+                self.call(self.refs,2,key)
+            self.assertTrue((root/version).is_dir())
+
+    def test_automatic_core_links_existing_id_without_inferring_a_delete(self):
+        self.src.rename(self.dest)
+        (self.root/'.switch.lock').touch(mode=0o600)
+        (self.releases.parent/'current').symlink_to('releases/'+self.name)
+        info = dict(name=self.name,provenance='matched',job_id=self.owner['id'],tool_id=self.receipt['tool_id'],
+                    source_sha256='1'*64,upload_sha256='1'*64,receipt_sha256=api.digest(json.dumps(self.receipt).encode()))
+        p = self.root/'versions.json'
+        p.write_text(json.dumps(dict(backend=dict(current=info))))
+        p.chmod(0o600)
+        with lease.registry(self.state,write=True) as db:
+            db.execute("UPDATE artifact_clients SET adapter='core'")
+        with patch.object(core,'ROOT',self.root):
+            self.assertEqual(self.call(dict(action='sync'))['evidence']['linked'],[self.source['resource_id']])
+            self.assertEqual(self.call(dict(action='status'))['references']['current'],self.name)
+            shutil.rmtree(self.dest)
+            self.assertTrue(core.collect_registered(self.state,self.base))
+            self.assertIsNone(self.call(dict(action='status', resource_id=self.source['resource_id']))['removed'])

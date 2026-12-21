@@ -23,6 +23,7 @@ def main():
         commands.add_parser(action).add_argument('resource_id')
     admin = commands.add_parser('grant', help='节点维护者为项目、实例和组件绑定已有 releases 目录')
     admin.add_argument('--client', type=Path, required=True, help='新凭据路径，私有目录，禁止覆盖')
+    admin.add_argument('--observe', choices=['core', 'framework'], default='', help='只读核验已存在的项目交付记录')
     admin.add_argument('--rotate', action='store_true')
     for key in ('project', 'instance', 'component'):
         admin.add_argument('--'+key, required=True)
@@ -36,7 +37,7 @@ def main():
         check(not os.environ.get('XDOCKER_JOB_ID') and '/xdockerwork.slice/xdjob-' not in
               Path('/proc/self/cgroup').read_text(), '不能在调度任务内授权')
         result = artifacts.grant(state, base, args.client, args.project, args.instance, args.component,
-                                 args.root, args.rotate)
+                                 args.root, args.rotate, args.observe)
         print(artifacts.encode(result))
         return
     if args.action == 'artifact':

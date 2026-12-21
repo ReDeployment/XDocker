@@ -33,10 +33,11 @@ CREATE TABLE IF NOT EXISTS artifact_sources(
 CREATE TABLE IF NOT EXISTS artifact_clients(
  id TEXT PRIMARY KEY, project TEXT NOT NULL, instance TEXT NOT NULL, component TEXT NOT NULL,
  root TEXT UNIQUE NOT NULL, dev INTEGER, ino INTEGER, credential TEXT UNIQUE NOT NULL,
+ adapter TEXT NOT NULL DEFAULT '', checked INTEGER, issue TEXT,
  generation INTEGER NOT NULL DEFAULT 0, reported INTEGER, report_generation INTEGER, UNIQUE(project,instance,component));
 CREATE TABLE IF NOT EXISTS deliveries(
  resource TEXT PRIMARY KEY, client TEXT NOT NULL, origin TEXT NOT NULL, version TEXT NOT NULL,
- transferred INTEGER, generation INTEGER, evidence TEXT, UNIQUE(client,version));
+ transferred INTEGER, generation INTEGER, evidence TEXT, derived_from TEXT, UNIQUE(client,version));
 CREATE TABLE IF NOT EXISTS release_refs(
  client TEXT, role TEXT, version TEXT, PRIMARY KEY(client,role,version));
 CREATE TABLE IF NOT EXISTS artifact_events(

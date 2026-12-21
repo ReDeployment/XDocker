@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sqlite3
 import subprocess
 import sys
 import time
@@ -393,6 +394,11 @@ class Inventory:
 
 def collect(root, data, docker):
     warnings = set()
+    from powerx_evidence import collect_registered
+    try:
+        warnings.update(collect_registered(root, data/'runtime'/('home-build-'+str(os.getuid()))))
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        warnings.add('制品版本核对未完成')
     try:
         source = read_json(root.parent/'source-protection/report.json', 32*1024*1024)
         projects = {p['dir']: p for p in source['projects']}

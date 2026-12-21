@@ -66,15 +66,19 @@ def absent(path):
     return False
 
 
-def grant(state, base, client, project, instance, component, root, rotate=False):
+def grant(state, base, client, project, instance, component, root, rotate=False, adapter=''):
     """Trusted local administrator only. Refuse to reassign an existing scope or overwrite a key."""
     project_name(project)
     check(valid(instance) and valid(component), '实例或组件标识无效')
     private(client.parent)
     private(base)
-    check(root.is_relative_to(base.parent) and not root.is_relative_to(base)
-          and len(root.relative_to(base.parent).parts) >= 2 and root.name == 'releases'
-          and not root.relative_to(base.parent).parts[0].startswith('home-build-'), '仅允许项目运行目录的 releases')
+    from powerx_evidence import allowed
+    if adapter:
+        check(allowed(adapter, root, project, instance, component), '项目运行目录与只读适配器不匹配')
+    else:
+        check(root.is_relative_to(base.parent) and not root.is_relative_to(base)
+              and len(root.relative_to(base.parent).parts) >= 2 and root.name == 'releases'
+              and not root.relative_to(base.parent).parts[0].startswith('home-build-'), '仅允许项目运行目录的 releases')
     private(root)
     st = root.stat()
     check(not client.is_relative_to(root) and not client.is_relative_to(base), '凭据不能放在制品或构建目录中')
@@ -85,7 +89,7 @@ def grant(state, base, client, project, instance, component, root, rotate=False)
         scope = db.execute('SELECT * FROM artifact_clients WHERE project=? AND instance=? AND component=?',
                            identity).fetchone()
         if rotate:
-            check(scope and (scope['root'], scope['dev'], scope['ino']) == (str(root), st.st_dev, st.st_ino),
+            check(scope and adapter == scope['adapter'] and (scope['root'], scope['dev'], scope['ino']) == (str(root), st.st_dev, st.st_ino),
                   '轮换对象与原登记不一致')
             cid = scope['id']
             db.execute('UPDATE artifact_clients SET credential=? WHERE id=?', (digest(token.encode()), cid))
@@ -95,9 +99,9 @@ def grant(state, base, client, project, instance, component, root, rotate=False)
                 other = Path(row['root'])
                 check(not (other.is_relative_to(root) or root.is_relative_to(other)
                            or (row['dev'], row['ino']) == (st.st_dev, st.st_ino)), '运行目录已有归属')
-            db.execute("""INSERT INTO artifact_clients(id,project,instance,component,root,dev,ino,credential)
-                       VALUES(?,?,?,?,?,?,?,?)""", (cid, *identity, str(root), st.st_dev, st.st_ino,
-                                                   digest(token.encode())))
+            db.execute("""INSERT INTO artifact_clients(id,project,instance,component,root,dev,ino,credential,adapter)
+                       VALUES(?,?,?,?,?,?,?,?,?)""", (cid, *identity, str(root), st.st_dev, st.st_ino,
+                                                   digest(token.encode()), adapter))
         fd = os.open(client, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, 'w') as out:
             out.write(encode(dict(id=cid, token=token))+'\n')
@@ -112,6 +116,10 @@ def authenticate(db, client):
     check(valid(key.get('id'), KEY) and valid(key.get('token'), SHA), '项目凭据无效')
     row = db.execute('SELECT * FROM artifact_clients WHERE id=?', (key['id'],)).fetchone()
     check(row and hmac.compare_digest(row['credential'], digest(key['token'].encode())), '项目凭据无效或已轮换')
+    return validate_root(row)
+
+
+def validate_root(row):
     root = Path(row['root'])
     private(root)
     st = root.stat()
@@ -122,7 +130,7 @@ def authenticate(db, client):
 def owned(db, client, rid):
     check(valid(rid, KEY), '资源编号无效')
     row = db.execute("""SELECT r.*, l.project,l.released,l.outcome,d.client,d.origin,d.version,d.transferred,
-                         d.generation AS handed,s.receipt,s.parent_dev,s.parent_ino
+                         d.generation AS handed,d.derived_from,s.receipt,s.parent_dev,s.parent_ino
                          FROM resources r JOIN leases l ON l.resource=r.id AND l.job=r.owner
                          LEFT JOIN deliveries d ON d.resource=r.id LEFT JOIN artifact_sources s ON s.resource=r.id
                          WHERE r.id=? AND r.kind='artifact'""", (rid,)).fetchone()
@@ -139,6 +147,9 @@ def check_source(db, client, base, data):
           '仍有任务引用制品')
     check(row['tool'] and row['revision'] and data['job_id'] == row['owner'] and data['tool_id'] == row['tool']
           and data['revision'] == row['revision'], '原始任务、工具或源码摘要不匹配')
+    if row['derived_from']:
+        check(row['version'] and client['adapter'] == 'framework', '派生制品登记不一致')
+        return row
     origin = Path(row['origin'] or row['path'])
     private(base)
     st = base.stat()
@@ -190,7 +201,11 @@ def set_references(db, client, data, now):
         if item:
             row = owned(db, client, item[0])
             check(not row['removed'] and row['path'] == str(path), '不能引用已回收或已更换的版本')
-            verify_target(row, path)
+            if row['derived_from']:
+                st = path.stat()
+                ensure_identity(row, (st.st_dev, st.st_ino, st.st_uid))
+            else:
+                verify_target(row, path)
     # Replace the complete snapshot in one transaction. Keep legacy names even without a resource id.
     db.execute('DELETE FROM release_refs WHERE client=?', (cid,))
     db.executemany('INSERT INTO release_refs VALUES(?,?,?)', [(cid, r, n) for r,n in pairs if n])
@@ -199,7 +214,7 @@ def set_references(db, client, data, now):
 
 def describe(row):
     return dict(resource_id=row['id'], job_id=row['owner'], tool_id=row['tool'], revision=row['revision'],
-                origin=row['origin'] or row['path'], path=row['path'], release=row['version'],
+                origin=row['origin'] or row['path'], path=row['path'], release=row['version'], derived_from=row['derived_from'],
                 transferred=row['transferred'], removed=row['removed'], released=row['released'])
 
 
@@ -208,7 +223,7 @@ def deliver(db, client, row, version, at, evidence):
     target = Path(client['root'])/version
     check(not db.execute('SELECT 1 FROM deliveries WHERE client=? AND version=?', (client['id'], version)).fetchone(),
           '版本名称不可复用')
-    db.execute('INSERT INTO deliveries VALUES(?,?,?,?,?,?,?)',
+    db.execute('INSERT INTO deliveries VALUES(?,?,?,?,?,?,?,NULL)',
                (row['id'], client['id'], row['path'], version, at, client['generation']+1, evidence))
     db.execute('UPDATE resources SET path=? WHERE id=?', (str(target), row['id']))
 
@@ -232,6 +247,7 @@ FIELDS = {
     'removed': SOURCE | {'release'},
     'core-reconcile': SOURCE | {'update', 'cleanup'},
     'core-references': set(),
+    'sync': set(),
 }
 
 
@@ -248,10 +264,14 @@ def mutate(db, client, base, data, now):
         return dict(json.loads(prior['result']), replayed=True)
     check(data['generation'] == client['generation'], '登记已变化，请查询后重新核对')
     evidence = None
-    if action in ('core-reconcile', 'core-references'):
+    if action == 'sync':
+        from powerx_evidence import sync
+        evidence = sync(db, client, base, now)
+    elif action in ('core-reconcile', 'core-references'):
         from powerx_evidence import reconcile_core
         evidence = reconcile_core(db, client, base, data, now)
     elif action == 'references':
+        check(not client['adapter'], '已绑定原生版本文件，请改用 sync')
         set_references(db, client, data, now)
     else:
         row = check_source(db, client, base, data)
@@ -263,7 +283,12 @@ def mutate(db, client, base, data, now):
             deliver(db, client, row, name, now, proof)
         elif action == 'removed':
             check(row['version'] and row['version'] == name, '须先移交并核对版本名称')
+            if client['adapter']:
+                from powerx_evidence import verify_retired
+                verify_retired(client, name)
             mark_removed(db, client, row, now)
+    if action == 'sync':
+        db.execute("UPDATE artifact_clients SET checked=?, issue=NULL WHERE id=?", (now, cid))
     db.execute('UPDATE artifact_clients SET generation=generation+1 WHERE id=?', (cid,))
     result = dict(version=1, action=action, request_id=key, at=now, project=client['project'],
                   instance=client['instance'], component=client['component'], generation=client['generation']+1,
@@ -307,14 +332,14 @@ def overlay(db, rows, entries):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifact_clients'").fetchone():
         return dict(clients=[], deliveries=[], events=[])
     clients, paths, delivered = {}, {}, {}
-    for c in db.execute('SELECT id,project,instance,component,root,generation,reported FROM artifact_clients'):
+    for c in db.execute('SELECT id,project,instance,component,root,generation,reported,adapter,checked,issue FROM artifact_clients'):
         refs = references(db, c['id'])
         clients[c['id']] = dict(c, references=refs)
         for role, value in refs.items():
             for name in (value if role == 'protected' else [value]):
                 if name:
                     paths.setdefault(Path(c['root'])/name, []).append(role)
-    records = db.execute("""SELECT d.resource,d.origin,d.client,d.version,d.transferred,r.path,r.removed,
+    records = db.execute("""SELECT d.resource,d.origin,d.derived_from,d.client,d.version,d.transferred,r.path,r.removed,
                      r.revision,r.owner,r.tool,l.project FROM deliveries d JOIN resources r ON d.resource=r.id
                      JOIN leases l ON r.id=l.resource AND l.job=r.owner
                      WHERE r.removed IS NULL OR d.rowid IN

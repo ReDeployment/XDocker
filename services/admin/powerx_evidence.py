@@ -1,12 +1,17 @@
 """Read-only adapter for archived PowerX Home dev transactions predating artifact handoff."""
+from contextlib import contextmanager
 import fcntl
+import sqlite3
+import time
+import uuid
 import os
 from pathlib import Path
 import stat
 
 from artifact_registry import (KEY, SHA, absent, check_source, decode, deliver, digest, encode, mark_removed,
-                               owned, read_file, set_references, valid)
-from resource_leases import check
+                               owned, read_file, set_references, valid, validate_root, verify_target, mutate)
+from resource_leases import check, registry, STORE
+from build_config import private
 from temporary_scan import directory
 
 ARCHIVE = Path('/data/backups/migrations/PowerX')
@@ -79,3 +84,167 @@ def reconcile_core(db, client, base, data, now):
             deliver(db, client, row, name, int(up['recorded']), digest(encode(evidence).encode()))
             mark_removed(db, client, owned(db, client, row['id']), int(end['recorded']), historical=True)
             return evidence
+
+
+PLUGIN = Path.home()/'.local/state/px-plugin/home'
+SHARED = Path('/data/runtime/powerx-plugin/home')
+
+
+def allowed(adapter, root, project, instance, component):
+    if adapter == 'core':
+        return (project == 'PowerX' and instance == 'dev' and component in ('backend', 'web-admin')
+                and root == ROOT/'dev'/component/'releases')
+    return (adapter == 'framework' and instance == 'home' and component in ('backend','web-admin')
+            and any(root == p/project/component/'code/versions' for p in (PLUGIN, SHARED)))
+
+
+def plugin_state(base, client):
+    doc = decode(read_file(base/'registration.json'))
+    component = client['component']
+    check(doc.get('schema') == 1 and doc.get('plugin_id') == client['project']
+          and not doc.get('proposed_profile_sha256'), '插件登记不匹配或配置切换未完成')
+    slot = doc['components'][component]
+    check(not slot.get('pending') and not slot.get('retired'), '插件切换或回收未完成')
+    refs = {}
+    sources = {}
+    for role in ('current', 'previous'):
+        item = slot.get(role)
+        if item is None:
+            refs[role] = None
+            continue
+        sha = item['sha256']
+        check(valid(sha, SHA) and valid(item['source_sha256'], SHA), '插件版本记录异常')
+        refs[role] = sha
+        sources[sha] = item['source_sha256']
+    check(refs['current'] and slot.get('container'), '无已确认的运行版本')
+    with directory(base/component/'code') as fd:
+        check(os.readlink('current', dir_fd=fd) == 'versions/'+refs['current'], '插件运行链接与登记不匹配')
+    with directory(base/component) as fd:
+        pins = sorted(name[5:] for name in os.listdir(fd) if name.startswith('keep-'))
+    check(all(valid(p, SHA) for p in pins), '插件保护标识无效')
+    return dict(refs, protected=pins), sources
+
+
+@contextmanager
+def live_snapshot(client):
+    root = Path(client['root'])
+    adapter = client['adapter']
+    check(allowed(adapter, root, client['project'], client['instance'], client['component']), '未启用只读适配器')
+    if adapter == 'framework':
+        home = root.parents[2]
+        private(home)
+        with directory(home) as fd:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            yield plugin_state(home, client)
+    else:
+        with directory(ROOT) as parent:
+            lock = os.open('.switch.lock', os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK, dir_fd=parent)
+            with os.fdopen(lock, 'rb'):
+                st = os.fstat(lock)
+                check(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid(), '切换锁异常')
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                refs = snapshot(client['component'])
+                slots = decode(read_file(ROOT/'versions.json'))[client['component']]
+                yield refs, {s['name']:s for s in [slots.get('current'),slots.get('previous')] if s}
+
+
+def verify_retired(client, name):
+    with live_snapshot(client) as (refs, _):
+        check(name not in (refs['current'], refs['previous'], *refs['protected']), '项目仍保留此版本')
+
+
+def attach_core(db, client, base, version, entry, now):
+    # Older runtime versions without the original build receipt remain protected by name.
+    if not entry.get('job_id') or entry.get('provenance') != 'matched':
+        return None
+    tool = entry['tool_id']
+    check(valid(tool, r'job\.[0-9a-f]{8}'), 'Core 工具号不合法')
+    origin = base/('artifacts-'+tool[4:])
+    item = db.execute("""SELECT id FROM resources WHERE owner=? AND tool=? AND path=?
+                         AND kind='artifact' AND removed IS NULL""", (entry['job_id'],tool,str(origin))).fetchone()
+    if not item:
+        return None
+    row = check_source(db, client, base, dict(resource_id=item[0], job_id=entry['job_id'],
+                                            tool_id=tool, revision=entry['upload_sha256']))
+    proof = verify_target(row, Path(client['root'])/version)
+    check(proof == entry['receipt_sha256'] and entry['source_sha256'] == row['revision'], 'Core 回执摘要不符')
+    deliver(db, client, row, version, now, proof)
+    return row['id']
+
+
+def attach_plugin(db, client, base, version, source, now):
+    # Framework copies files into a separate staging area. Never reuse the build job as an artifact.
+    root = Path(client['root'])
+    candidates = db.execute("""SELECT r.*,l.project,l.source,l.started,l.heartbeat,l.released,l.outcome
+        FROM resources r JOIN leases l ON r.id=l.resource AND r.owner=l.job
+        WHERE r.kind='job' AND r.uid=? AND l.project=? AND r.revision=? AND l.released IS NOT NULL
+        AND l.outcome='done' ORDER BY l.released DESC LIMIT 100""", (os.getuid(),client['project'],source))
+    matches = []
+    for row in candidates:
+        tool = row['tool']
+        if not valid(tool, r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'):
+            continue
+        path = root.parents[2]/'executions'/(tool+'.json')
+        if absent(path):
+            continue
+        raw = read_file(path)
+        trace = decode(raw)
+        if trace.get('artifact_sha256') != version or trace.get('purpose') != 'home-'+client['component']:
+            continue
+        check(trace['status'] == 'succeeded' and trace.get('finished_at') and trace['cleanup_pending'] is False
+              and trace['project'] == row['project'] and trace['xdocker_job_id'] == row['owner']
+              and trace['uid'] == row['uid'] and trace['source_sha256'] == source and trace['execution_id'] == tool
+              and trace['identity'] == f"{row['dev']}:{row['ino']}" and valid(trace['task_id'], SHA)
+              and trace['path'] == row['path'] == str(base/('job.'+trace['task_id'])), '插件回执与登记不符')
+        matches.append((row,digest(raw)))
+    if len(matches) != 1:
+        return None  # Never guess which execution built a reused digest.
+    row, proof = matches[0]
+    path = root/version
+    private(path)
+    st = path.stat()
+    rid = uuid.uuid4().hex
+    db.execute('INSERT INTO resources VALUES(?,?,?,?,?,?,?,?,?,?,NULL)',
+               (rid,str(path),st.st_dev,st.st_ino,st.st_uid,'artifact',row['owner'],now,source,row['tool']))
+    db.execute('INSERT INTO leases VALUES(?,?,?,?,?,?,?,?)', (rid,row['owner'],row['project'],row['source'],
+               row['started'],row['heartbeat'],row['released'],row['outcome']))
+    db.execute('INSERT INTO deliveries VALUES(?,?,?,?,?,?,?,?)', (rid,client['id'],row['path'],version,
+               now,client['generation']+1,proof,row['id']))
+    return rid
+
+
+def sync(db, client, base, now):
+    attach = attach_core if client['adapter'] == 'core' else attach_plugin
+    with live_snapshot(client) as (refs, sources):
+        linked = []
+        for name, evidence in sources.items():
+            if not db.execute('SELECT 1 FROM deliveries WHERE client=? AND version=?', (client['id'],name)).fetchone():
+                rid = attach(db, client, base, name, evidence, now)
+                if rid:
+                    linked.append(rid)
+        set_references(db, client, refs, now)
+        return dict(linked=linked)
+
+
+def collect_registered(state, base):
+    """Only enrolled scopes. The queued inventory refreshes references, never infers removal."""
+    if not (state/STORE).exists():
+        return []
+    with registry(state) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='artifact_clients'").fetchone():
+            return []
+        clients = [r[0] for r in db.execute("SELECT id FROM artifact_clients WHERE adapter!=''")]
+    warnings = []
+    for cid in clients:
+        now = int(time.time())
+        try:
+            with registry(state, write=True) as db:
+                c = validate_root(db.execute('SELECT * FROM artifact_clients WHERE id=?', (cid,)).fetchone())
+                mutate(db, c, base, dict(action='sync', request_id='inventory-'+uuid.uuid4().hex,
+                                         generation=c['generation']), now)
+        except (OSError, ValueError, KeyError, AttributeError, TypeError, sqlite3.Error, RuntimeError):
+            issue = '未核实最新版本，请检查项目锁、回执和目录，沿用上次保护记录'
+            with registry(state, write=True) as db:
+                db.execute('UPDATE artifact_clients SET issue=?,checked=? WHERE id=?', (issue,now,cid))
+            warnings.append(issue)
+    return warnings
