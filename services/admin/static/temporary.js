@@ -16,7 +16,6 @@ const tempCount=rows=>rows.reduce((total,row)=>total+row.size,0);
 const tempStatus=row=>row.eligible?badge('可申请隔离','good'):row.status==='hold'?badge('保留','warn'):badge('待复核','blue');
 function tempSummary(rows){
   const roots=rows.filter(r=>!r.parent);
-  const review=rows.filter(r=>tempPhase(r)==='review').length;
   const groups=new Map();
   for(const r of roots){
     const group=groups.get(r.group)||{name:r.workspace,size:0,count:0,hold:0};
@@ -28,7 +27,7 @@ function tempSummary(rows){
     <div class="station-stats">
       <div>已测占用<strong>${stationSize(tempCount(roots))}</strong><small>${roots.length} 个最外层目录</small></div>
       <div>已识别资源<strong>${rows.length} 项</strong><small>其中 ${rows.length-roots.length} 个嵌套子项</small></div>
-      <div>待复核<strong>${review} 项</strong><small>其余 ${rows.length-review} 项保留</small></div>
+      <div>有使用引用<strong>${rows.filter(r=>tempPhase(r)==='active').length} 项</strong><small>详见清理中心的使用者记录</small></div>
     </div>`)+panel('按 Workspace 查看','按外层目录归组，含未登记的资源。选择分组后可切换列表。',`
       <ul class="station-slots">${list.map(([id,g])=>`<li>
         <strong>${esc(g.name)}<small>${g.count} 个目录 · 保留 ${g.hold} 个</small></strong>
@@ -543,12 +542,13 @@ document.addEventListener('click',e=>{
   if(d.tmp==='guide')return tempGuide();
   if(d.tmp==='range')return tempJournalHelp();
   if(d.tmp==='file-preview')return tempFilePreview();
-  if(d.tmp==='retry-history'){ui.journal=null;return renderTemporary(true);}
+  if(d.tmp==='retry-history'){ui.journal=null;return tempRead();}
   if(d.tmp==='unselect-files'){ui.files.clear();return renderTemporary(true);}
   if(d.traceDetail!==undefined)return tempTraceDetails(ui.journal.result.items[Number(d.traceDetail)]);
-  if(d.tmpNav||d.tmpPhase||d.tmpFiles||d.tmpScope||d.tmpReg){
+  if(d.tmpNav||d.tmpPeriod||d.tmpPhase||d.tmpFiles||d.tmpScope||d.tmpReg){
     $('tmp-dialog')?.close();
     const view=d.tmpNav||(d.tmpPhase?'cleanup':'tracking');
+    if(d.tmpPeriod)ui.forms.tracking={...tempDefaults(),period:d.tmpPeriod};
     if(d.tmpPhase)ui.forms.cleanup={...tempDefaults(),risk:d.tmpPhase};
     if(d.tmpFiles||d.tmpScope||d.tmpReg)ui.forms.tracking={...tempDefaults(),scope:d.tmpFiles?'files':'registry',
       parent:d.tmpFiles||'',q:d.tmpReg||''};
@@ -580,7 +580,7 @@ document.addEventListener('click',e=>{
       ui.forms[key]={...tempDefaults(),group:d.tmpGroup};
       if(!first&&ui.data.report.rows.some(r=>kinds.includes(r.kind)&&r.group===d.tmpGroup))first=key;
     }
-    return selectViewModule('temporary',first||'jobs');
+    return selectViewModule('temporary',first?'cleanup':'jobs');
   }
   if(d.tmp==='unselect')ui.selection.clear();
   else if(d.tmp==='clear')ui.forms[tempView()]=tempDefaults();

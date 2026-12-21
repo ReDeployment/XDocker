@@ -176,7 +176,7 @@ def summary(state):
         row = db.execute("""SELECT count(*) AS total, count(ended) AS gone, count(*) FILTER(WHERE file=1) AS files,
                  count(*) FILTER(WHERE origin='baseline') AS baselineCount,
                  count(*) FILTER(WHERE origin!='baseline') AS arrivals,
-                 count(*) FILTER(WHERE ended IS NULL AND scanned=0) AS pending FROM seen""").fetchone()
+                 count(*) FILTER(WHERE ended IS NULL AND scanned!=last) AS pending FROM seen""").fetchone()
         return dict(ready=True,watch=watch,**times,**dict(row))
 
 
@@ -213,12 +213,12 @@ def history(state, args):
     else:
         table = 'seen'
         cols = """n,path,kind,parent,file,origin,first/1000000000 AS first,last/1000000000 AS last,modified/1000000000 AS modified,
-                  size,job,project,ended/1000000000 AS ended,result,scanned/1000000000 AS scanned"""
+                  size,job,project,ended/1000000000 AS ended,result,scanned/1000000000 AS scanned,scanned!=last AS changed"""
         order = 'seen.first DESC,n DESC'
         search = "path || ' ' || job || ' ' || project"
         if scope!='all':
             where.append(dict(directories='file=0',files='file=1',gone='ended IS NOT NULL',
-                              present='ended IS NULL',pending='scanned=0 AND ended IS NULL')[scope])
+                              present='ended IS NULL',pending='scanned!=last AND ended IS NULL')[scope])
         if parent:
             where.append('parent=? AND file=1')
             params.append(parent)

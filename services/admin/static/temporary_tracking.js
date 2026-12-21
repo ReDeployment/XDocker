@@ -16,7 +16,7 @@ function tempActions(rows){
     <div class="tmp-metrics">
       <button data-tmp-phase="ready"><span>可申请隔离</span><strong>${ready}</strong><small>先隔离，保留恢复期</small></button>
       <button data-tmp-phase="review"><span>项目复核</span><strong>${count('review')}</strong><small>确认归属后由项目处理</small></button>
-      <button data-tmp-nav="tracking"><span>后续发现</span><strong>${tracked?.arrivals??'—'}</strong><small>含短任务和已消失路径</small></button>
+      <button data-tmp-period="arrivals"><span>后续发现</span><strong>${tracked?.arrivals??'—'}</strong><small>含短任务和已消失路径</small></button>
       <button data-tmp-nav="trash"><span>回收站</span><strong>${n}</strong><small>${cases.filter(c=>c.overdue).length} 项已到复查时间</small></button>
     </div>
     <div class="tmp-strip"><span>${!ready?tempEligibility(tempUI.data.report):'勾选后预览，提交后由队列重新核验。'}</span>
@@ -72,11 +72,12 @@ function tempJournalHelp(){
 function tempTraceStatus(r){
   if(r.origin==='registry')return r.removed?badge('已确认回收','good'):badge(r.released?'已归还引用':'登记未归还','blue');
   if(r.ended)return badge(({moved:'已移出原路径',replaced:'原路径已替换',parent:'上层目录已移出',job:'任务已收尾'})[r.result]||'原路径已消失','warn');
-  if(!r.scanned||r.last>r.scanned)return badge('待盘点','blue');
+  if(!r.scanned||r.last>r.scanned||r.changed)return badge('待盘点','blue');
+  if(r.scanned!==tempUI.data.tracking?.scan)return badge('本轮未见','warn');
   return badge('盘点发现','blue');
 }
 function tempFileSelectable(r){
-  if(!r.file||r.ended||!r.scanned||r.scanned!==tempUI.data.tracking?.scan||r.last>r.scanned)return false;
+  if(!r.file||r.ended||!r.scanned||r.scanned!==tempUI.data.tracking?.scan||r.last>r.scanned||r.changed)return false;
   const folder=tempUI.journalParents?.get(r.parent);
   return !r.parent||folder&&!folder.managed&&!folder.reserved;
 }
@@ -136,7 +137,8 @@ function tempTraceDetails(r){
 async function tempFilePreview(){
   const ui=tempUI,ids=[...ui.files],revision=ui.data.report.revision;
   if(ui.busy||!ids.length)return;
-  ui.busy=true;ui.error='';renderTemporary(true);
+  const button=document.querySelector('[data-tmp="file-preview"]');
+  ui.busy=true;ui.error='';clearTimeout(ui.timer);button.disabled=true;button.textContent='正在核对…';
   try{
     const result=await api('resources/temporary',{action:'file-preview',revision,ids});
     if(ui!==tempUI||current!=='temporary'||tempView()!=='tracking'||String([...ui.files])!==String(ids))return;
@@ -146,7 +148,8 @@ async function tempFilePreview(){
   }catch(e){ui.error=e.message;}
   finally{
     ui.busy=false;
-    if(ui===tempUI&&$('tmp-dialog')?.open){const b=document.querySelector('[data-tmp="file-preview"]');if(b)b.disabled=false;}
-    else if(ui===tempUI)renderTemporary(true);
+    button.disabled=false;button.textContent='复核所选文件';
+    if(ui===tempUI&&!$('tmp-dialog')?.open)renderTemporary(true);
+    else if(ui===tempUI&&(ui.data.status.started||ui.data.status.requested))renderTemporaryTimer(ui);
   }
 }
