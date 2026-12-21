@@ -537,6 +537,8 @@ class Inventory:
                         total += s.st_blocks*512
                 except OSError:
                     risks.add('扫描不完整')
+                    if self.track and not concealed and name in STAGING:
+                        self.gap(p/name,'输出目录不可读或已变化')
         if fingerprint(os.fstat(fd)) != fingerprint(st):
             risks.add('扫描不完整')
         if kind:

@@ -62,27 +62,34 @@ class Observer:
         self.lost = int(time.time())
         self.gaps.add(reason)
 
-    def attach(self,p,roles,parent='',depth=0,catch=False):
+    def attach(self,p,roles,parent='',depth=0,catch=False,verified=None):
         if (extra_mount(self.data,p,self.mounts)
                 or not p.is_relative_to(self.data) or '..' in p.parts or depth>4):
             return
-        if len(self.handles)>=LIMIT:
-            self.gap('监听目录达到上限',p)
-            return
         try:
             with directory(p) as fd:
+                if len(self.handles)>=LIMIT and p not in self.roots:
+                    self.gap('监听目录达到上限',p)
+                    return
                 wd = self.lib.inotify_add_watch(self.fd,os.fsencode('/proc/self/fd/'+str(fd)),EVENTS)
                 if wd<0:
                     self.gap('部分目录无法注册监听',p)
                     return
+                # An existing parent watch says nothing about permission changes, new mounts or
+                # previously unreadable children. Rewalk its bounded output area once per refresh.
+                old = self.handles.get(wd)
+                if old and old[0]!=p:
+                    self.detach(wd)
+                elif old and (verified is None or wd in verified):
+                    roles = old[1] | roles
+                    if old[2] and (not parent or old[3]<depth):
+                        parent,depth = old[2:]
+                    if old[1:]==(roles,parent,depth):
+                        return
+                if verified is not None:
+                    verified.add(wd)
                 if parent and depth==0:
                     self.identities[parent] = (str(p),'-'.join(map(str,fingerprint(os.fstat(fd))[:3])))
-                old = self.handles.get(wd)
-                if old:
-                    if old[0]==p:
-                        old[1].update(roles)
-                        return
-                    self.roots.pop(old[0],None)
                 self.handles[wd] = (p,set(roles),parent,depth)
                 self.roots[p] = wd
                 if not roles.intersection({'root','output'}) or summary_parent(str(p)):
@@ -99,9 +106,9 @@ class Observer:
                             if summary_group(child.name):
                                 continue
                             if child.name=='logs' and depth==0:
-                                self.attach(p/child.name,{'logs'},parent,depth+1,catch)
+                                self.attach(p/child.name,{'logs'},parent,depth+1,catch,verified)
                             elif child.name in OUTPUT or 'output' in roles:
-                                self.attach(p/child.name,{'output'},parent,depth+1,catch)
+                                self.attach(p/child.name,{'output'},parent,depth+1,catch,verified)
                         elif catch and child.is_file(follow_symlinks=False):
                             kind = file_type(child.name,'output' in roles)
                             if kind:
@@ -132,22 +139,21 @@ class Observer:
         plan = {}
         found = discover(self.data,projects,warnings,plan,extra,self.mounts)
         self.gaps.update(warnings)
+        verified = set()
         for p,roles in plan.items():
-            self.attach(p,roles)
+            self.attach(p,roles,verified=verified)
         for p,kind in found.items():
             if kind not in WATCHED:
                 continue
-            self.attach(p,{'output' if p.name in OUTPUT else 'root'},tracking.path_id(p))
-        # Removing a scope must stop any further observation of its contents.
-        for wd,(p,roles,parent,depth) in list(self.handles.items()):
-            if p in plan or p in found or any(q in found for q in p.parents):
-                continue
+            self.attach(p,{'output' if p.name in OUTPUT else 'root'},tracking.path_id(p),verified=verified)
+        # A descendant can become unreadable while its root is still authorized.
+        for wd in set(self.handles)-verified:
             self.lib.inotify_rm_watch(self.fd,wd)
             self.detach(wd)
 
     def detach(self,wd):
         entry = self.handles.pop(wd,None)
-        if entry:
+        if entry and self.roots.get(entry[0])==wd:
             self.roots.pop(entry[0],None)
             if not entry[3]:
                 self.identities.pop(entry[2],None)
@@ -183,9 +189,20 @@ class Observer:
         if wd not in self.handles:
             return
         if mask & (UNMOUNT|IGNORED|MOVE_SELF|DELETE_SELF):
+            p,roles,parent,depth = self.handles[wd]
             if mask & (UNMOUNT|MOVE_SELF):
                 self.rebuild = True
+            if mask & MOVE_SELF:
+                # inotify follows an inode across a move. Drop the unbound kernel watch too.
+                self.lib.inotify_rm_watch(self.fd,wd)
             self.detach(wd)
+            if mask & MOVE_SELF:
+                for child,(folder,*_) in list(self.handles.items()):
+                    if p in folder.parents:
+                        self.lib.inotify_rm_watch(self.fd,child)
+                        self.detach(child)
+                # A preceding MOVED_TO may already have associated the new, in-scope path.
+                self.attach(p,roles,parent,depth,catch=True)
             return
         p,roles,parent,depth = self.handles[wd]
         # Even an excluded filename can invalidate a directory preview. Store no name for this signal.
@@ -197,6 +214,11 @@ class Observer:
             return
         path = p/name
         if mask & ISDIR:
+            if mask & (FROM|DELETE) and path in self.roots:
+                # Nested output folders have no inventory row of their own. Close the records
+                # under the old prefix when their parent moves, before observing the new one.
+                self.queue(path,'',parent,False,mask)
+                return
             if roles & ARCHIVE_LEVELS:
                 if mask & (CREATE|TO) and 'recovery' not in roles:
                     self.rebuild = True

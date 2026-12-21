@@ -264,7 +264,6 @@ class TemporaryTests(unittest.TestCase):
             self.assertFalse(db.execute("SELECT 1 FROM seen WHERE path LIKE '%report-hidden%'").fetchone())
 
     def test_old_protected_detail_stays_private_even_on_search_or_id_replay(self):
-        from unittest.mock import patch
         import temporary_tracking as tr
         self.prepare()
         path = self.job/'tmp/attachments'
@@ -551,6 +550,87 @@ class TemporaryTests(unittest.TestCase):
         self.assertFalse(row['eligible'])
         self.assertEqual(tr.history(self.station,dict(q='job.alone'))['total'],1)
         self.assertEqual(tr.history(self.station,dict(q='test-secret'))['total'],0)
+
+    @unittest.skipUnless(sys.platform=='linux','native Linux observer')
+    def test_observer_rechecks_unreadable_nested_output_on_every_refresh(self):
+        import temporary_tracking as tr
+        import temporary_watch as changes
+        self.prepare()
+        out = self.job/'artifacts'
+        out.mkdir()
+        tr.start(self.station)
+        ob = changes.Observer(self.station,self.data)
+        self.addCleanup(ob.close)
+        original = changes.directory
+        def restrict(p):
+            if p==out:
+                raise PermissionError()
+            return original(p)
+        # Simulate denied access even when the test process is privileged.
+        with patch.object(changes,'directory',side_effect=restrict):
+            for _ in range(3):
+                ob.refresh()
+                self.assertIn(str(out),ob.omitted)
+                self.assertNotIn(out,ob.roots)
+        ob.refresh()
+        self.assertNotIn(str(out),ob.omitted)
+        self.assertIn(out,ob.roots)
+        count = len(ob.handles)
+        with patch.object(changes,'LIMIT',count):
+            ob.refresh()
+            self.assertNotIn('监听目录达到上限',ob.gaps)
+        self.assertEqual(len(ob.handles),count)
+        (out/'case.png').write_bytes(b'new')
+        ob.poll(.2)
+        self.assertEqual(tr.history(self.station,dict(q='case.png'))['total'],1)
+        with patch.object(changes,'directory',side_effect=restrict):
+            ob.refresh()
+            self.assertNotIn(out,ob.roots)
+            self.assertIn(str(out),ob.omitted)
+            (out/'hidden.png').write_bytes(b'unreadable')
+            ob.poll(.2)
+            self.assertEqual(tr.history(self.station,dict(q='hidden.png'))['total'],0)
+
+    @unittest.skipUnless(sys.platform=='linux','native Linux observer')
+    def test_observer_follows_in_scope_move_and_detaches_when_output_leaves(self):
+        import temporary_tracking as tr
+        from temporary_watch import Observer
+        self.prepare()
+        old = self.job/'output'/'screens'
+        old.mkdir(parents=True)
+        tr.start(self.station)
+        ob = Observer(self.station,self.data)
+        self.addCleanup(ob.close)
+        ob.refresh()
+        new = old.with_name('revised')
+        old.rename(new)
+        ob.poll(.2)
+        (new/'preview.png').write_bytes(b'ok')
+        ob.poll(.2)
+        self.assertEqual(tr.history(self.station,dict(q='preview.png'))['items'][0]['path'],str(new/'preview.png'))
+        other = self.root/'elsewhere'
+        new.rename(other)
+        ob.poll(.2)
+        self.assertNotIn(new,ob.roots)
+        self.assertEqual(tr.history(self.station,dict(q='preview.png',scope='gone'))['items'][0]['result'],'parent')
+        (other/'outside.png').write_bytes(b'elsewhere')
+        ob.poll(.2)
+        self.assertFalse(tr.history(self.station,dict(q='outside.png'))['total'])
+
+    def test_scan_reports_nested_output_gap_without_naming_private_files(self):
+        self.prepare()
+        (self.job/'artifacts').mkdir()
+        (self.job/'artifacts'/'secret-log.tmp').write_bytes(b'private')
+        original = os.open
+        def restrict(p,*args,**kwargs):
+            if p=='artifacts' and 'dir_fd' in kwargs:
+                raise PermissionError()
+            return original(p,*args,**kwargs)
+        with patch.object(scan.os,'open',side_effect=restrict):
+            report = self.scan_files()
+        self.assertIn(str(self.job/'artifacts'),report['tracking']['omitted'])
+        self.assertNotIn('secret-log',str(report))
+        self.assertNotIn(str(self.job/'artifacts'),self.scan_files()['tracking']['omitted'])
 
     def test_tracking_does_not_follow_replaced_parent_or_equate_gaps_with_absence(self):
         self.prepare()
