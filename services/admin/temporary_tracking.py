@@ -158,7 +158,8 @@ def reconcile(state, scanner, report, started):
                 row.update(firstSeen=record['first']//NS,origin=record['origin'],historyId=record['n'])
         db.execute("INSERT OR IGNORE INTO settings VALUES('baseline',?)",(started,))
         db.execute("INSERT OR REPLACE INTO settings VALUES('scan',?)",(started,))
-    report['tracking'] = dict(files=len(scanner.files),gaps=sorted(scanner.file_gaps),roots=len(scanner.boundaries),
+    holders = file_references(scanner)
+    report['tracking'] = dict(holders=holders,files=len(scanner.files),gaps=sorted(scanner.file_gaps),roots=len(scanner.boundaries),
                               paths=sorted(scanner.boundaries)[:512],omitted=scanner.omitted,
                               first=first,at=started//NS)
 
@@ -287,6 +288,63 @@ def finish_job(state,path,job):
                      AND (path=? OR parent=?)""",(time.time_ns(),job,str(path),path_id(path)))
 
 
+
+def protect_changes(state, report):
+    """A post-scan observation may invalidate a suggestion. It cannot make a row eligible."""
+    if not report.get('tracking'):
+        return
+    rows = {row.get('historyId'):row for row in report['rows'] if row.get('historyId')}
+    if not rows:
+        return
+    with index(state) as db:
+        when = db.execute("SELECT value FROM settings WHERE key='scan'").fetchone()
+        if not when or when[0]//NS!=report['tracking']['at']:
+            raise ValueError('盘点索引正在更新')
+        recent = set()
+        # Limit to paths below known inventory IDs. A large batch cannot turn an unknown into an approval.
+        for rec in db.execute("""SELECT DISTINCT parent FROM seen WHERE file=1 AND parent!=''
+                                 AND (last>? OR ended>?)""",(when[0],when[0])):
+            recent.add(rec[0])
+        closed = set()
+        ids = list(rows)
+        for pos in range(0,len(ids),400):
+            block = ids[pos:pos+400]
+            for rec in db.execute('SELECT n FROM seen WHERE ended IS NOT NULL AND n IN ('+
+                                  ','.join('?'*len(block))+')',block):
+                closed.add(rec['n'])
+        for key,row in rows.items():
+            if key in closed or row['id'] in recent:
+                reason = '原路径已消失或替换，请重新盘点' if key in closed else '盘点后文件有变动，请重新盘点'
+                row['risks'] = [reason]+row['risks']
+                row.update(status='hold',eligible=False,changedSinceScan=True)
+
+
+def file_references(scanner):
+    """Store only positive reference evidence for the small minority of paths held open."""
+    matches = {}
+    for name,_,_,_,_ in scanner.files:
+        path = Path(name)
+        refs = scanner.refs.get(path,())
+        if refs:
+            matches[path_id(path)] = sorted(refs)[:12]
+            if len(matches)>=256:
+                scanner.file_gaps.add('使用中文件明细达到上限')
+                break
+    return matches
+
+
+def explain_files(data,report,config):
+    info = report.get('tracking',{})
+    details = info.get('holders',{})
+    for item in data['items']:
+        if item.get('file') and not item['ended']:
+            item['holders'] = details.get(path_id(item['path']),[])
+            if item['kind']=='partial':
+                if item.get('modified'):
+                    item['reviewAt'] = item['modified'] + config['partialHours']*3600
+                item['protected'] = True
+
+
 def advise(report, now, complete=True):
     """Presentation only. Isolation eligibility still comes exclusively from retention and reclaim."""
     active = {'运行中','进程引用','服务引用','容器挂载','上级容器挂载','挂载点','仍有任务引用'}
@@ -308,7 +366,7 @@ def advise(report, now, complete=True):
                     'release':'保留运行、回退和保护版本，由项目工具核对并回报'}.get(
                         row['kind'],'核对独有文件、链接和嵌套目录，由项目负责人处理')
             decision = 'protected'
-        elif not complete or lease.get('uncertain') or risks & doubtful:
+        elif not complete or row.get('changedSinceScan') or lease.get('uncertain') or risks & doubtful:
             decision,step = 'unknown','补查占用、回执或扫描缺口，重新盘点'
         elif row.get('eligible'):
             decision,step = 'ready','勾选后预览并申请隔离，可在回收站恢复'

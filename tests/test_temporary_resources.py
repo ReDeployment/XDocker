@@ -313,6 +313,52 @@ class TemporaryTests(unittest.TestCase):
         f.unlink()
         self.assertEqual(self.post(api.ROUTE,close).status_code,200)
 
+    def test_migration_partial_evidence_does_not_enroll_archive_or_copy_private_names(self):
+        self.prepare()
+        folder = self.data/'backups/migrations/Example/20260101-000001-upgrade/rollback'
+        folder.mkdir(parents=True)
+        part = folder/'home-files.tar.zst.part'
+        part.write_bytes(b'unfinished')
+        (folder/'complete.log').write_bytes(b'x')
+        (folder/'report.json').write_bytes(b'x')
+        (folder/'token.part').write_bytes(b'x')
+        self.refs[part].update(('进程引用','进程 PID 456'))
+        report = self.scan_files()
+        self.assertFalse(any('/migrations/' in r['path'] for r in report['rows']))
+        files = self.client.get(api.ROUTE+'/history?scope=files').json
+        self.assertEqual(files['total'],1)
+        data = files['items'][0]
+        self.assertEqual(data['path'],str(part))
+        self.assertTrue(data['protected'])
+        self.assertEqual(data['reviewAt'],int(part.stat().st_mtime)+24*3600)
+        self.assertIn('进程 PID 456',data['holders'])
+        self.assertEqual(part.read_bytes(),b'unfinished')
+
+    def test_new_observation_only_withdraws_old_advice_and_does_not_rewrite_scan(self):
+        import temporary_tracking as tr
+        self.prepare()
+        folder = self.build/'job.previous'
+        folder.mkdir()
+        p = folder/'trace.log'
+        p.write_text('log')
+        report = self.scan_files()
+        row = next(r for r in report['rows'] if r['path']==str(folder))
+        self.assertEqual(row['status'],'review')
+        with tr.index(self.station,write=True) as db:
+            tr.ended(db,str(p),time.time_ns())
+        updated = self.client.get(api.ROUTE).json
+        new = next(r for r in updated['report']['rows'] if r['id']==row['id'])
+        self.assertEqual(new['decision'],'unknown')
+        self.assertIn('盘点后文件有变动',new['risks'][0])
+        self.assertFalse(new['eligible'])
+        preview = self.post(api.ROUTE,dict(action='preview',revision=report['revision'],ids=[row['id']]))
+        self.assertEqual(preview.json['items'][0]['status'],'hold')
+        self.assertEqual(read_json(self.station/'temporary.json'),report)
+        with tr.index(self.station,write=True) as db:
+            tr.ended(db,str(folder),time.time_ns())
+        tr.protect_changes(self.station,report)
+        self.assertIn('消失或替换',row['risks'][0])
+
     def test_extra_scopes_confined_to_private_node_configuration(self):
         from temporary_scope import configured
         self.prepare()

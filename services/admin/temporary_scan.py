@@ -16,7 +16,8 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from host_metrics import atomic_json, read_json
 from workstation import database
-from temporary_scope import DEPENDENCIES, GROUPS, STAGING, AVOID, file_type, safe_name
+from temporary_scope import (DEPENDENCIES, GROUPS, STAGING, AVOID, file_type, safe_name,
+                             RECOVERY_DIRS, boundary_type)
 
 MAX_ROWS = 2400
 MAX_ENTRIES = 6000000
@@ -127,7 +128,9 @@ def discover(data, projects, warnings, plan=None, extra=None, mounts=()):
             parents.add(p.parent)
             for folder in (p,p/'backend',p/'web-admin'):
                 for q in listing(folder,'project'):
-                    if q.name in ('tmp','temp','test-results','playwright-report','test-reports',
+                    if q.name=='.runtime':
+                        group(q,'sandbox')
+                    elif q.name in ('tmp','temp','test-results','playwright-report','test-reports',
                                   'screenshots','verification','preview-artifacts'):
                         enroll(q,'artifact')
                     else:
@@ -147,6 +150,17 @@ def discover(data, projects, warnings, plan=None, extra=None, mounts=()):
                 enroll(p,'artifact')
             else:
                 enroll(p,candidate(p.name,'sibling'))
+    # Recovery material remains outside the directory inventory and all cleanup authority.
+    # Only unfinished file metadata under the documented project / run / rollback layout is observed.
+    for project in listing(data/'backups/migrations','migrations'):
+        if not safe_name(project.name):
+            continue
+        for run in listing(project,'archive-project'):
+            if not safe_name(run.name) or not re.match(r'^[0-9]{8}-[0-9]{6}[-_]',run.name):
+                continue
+            for p in listing(run,'archive-run'):
+                if p.name in RECOVERY_DIRS:
+                    listing(p,'recovery')
     for p, mode in (extra or {}).items():
         group(p,mode)
     return found
@@ -359,12 +373,12 @@ class Inventory:
         for p,modes in list(self.plan.items()):
             if any(parent in self.found for parent in (p,*p.parents)):
                 continue
-            dedicated = bool(modes.intersection({'build','scratch','artifact'}))
             try:
                 with directory(p) as fd, os.scandir(fd) as entries:
-                    self.boundaries.add(str(p))
+                    if not p.is_relative_to(self.data/'backups'):
+                        self.boundaries.add(str(p))
                     for f in entries:
-                        k = file_type(f.name,dedicated)
+                        k = boundary_type(f.name,modes)
                         if k and f.is_file(follow_symlinks=False):
                             self.remember(p/f.name,f.stat(follow_symlinks=False),k)
             except (FileNotFoundError,NotADirectoryError):

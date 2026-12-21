@@ -11,7 +11,8 @@ import time
 from host_metrics import atomic_json, read_json
 import temporary_tracking as tracking
 from temporary_scan import directory, discover, extra_mount, fingerprint, mountpoints
-from temporary_scope import candidate, configured, file_type, safe_name, safe_directory, STAGING, AVOID
+from temporary_scope import (candidate, configured, file_type, safe_name, safe_directory, STAGING, AVOID,
+                             ARCHIVE_LEVELS, boundary_type)
 from workstation import enabled
 
 CLOSE_WRITE, FROM, TO, CREATE, DELETE = 8, 64, 128, 256, 512
@@ -21,7 +22,6 @@ FORMAT = struct.Struct('iIII')
 LIMIT = 4096
 OUTPUT = (STAGING-{'logs'}) | {'video','report','media','results'}
 OPAQUE = (AVOID - STAGING) | {'order','orders','payments','paid','billing','customer','customers','tenants','accounts'}
-DIRECT = {'build','scratch','artifact','output'}
 WATCHED = {'copy','job','artifact','tree'}
 EVENTS = CREATE | DELETE | CLOSE_WRITE | FROM | TO | MOVE_SELF | DELETE_SELF | ONLYDIR
 
@@ -184,6 +184,10 @@ class Observer:
             return
         path = p/name
         if mask & ISDIR:
+            if roles & ARCHIVE_LEVELS:
+                if mask & (CREATE|TO) and 'recovery' not in roles:
+                    self.rebuild = True
+                return
             if mask & (CREATE|TO) and name=='logs' and depth==0 and 'root' in roles:
                 self.attach(path,{'logs'},parent,depth+1,True)
             if mask & (CREATE|TO) and name.lower() not in OPAQUE and (
@@ -199,7 +203,7 @@ class Observer:
             if mask & (CREATE|TO) and kind in WATCHED:
                 self.attach(path,{'output' if name in OUTPUT else 'root'},tracking.path_id(path),catch=True)
         else:
-            kind = file_type(name, bool(roles & DIRECT))
+            kind = boundary_type(name,roles)
             if kind:
                 self.queue(path,kind,parent,True,mask)
 

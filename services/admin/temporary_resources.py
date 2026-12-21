@@ -174,7 +174,15 @@ def register_temporary(app, state, audit):
         if not app.config.get('NATIVE_MODE') or not enabled(root):
             return jsonify(enabled=False)
         try:
-            return jsonify(tracking.history(root,request.args))
+            data = tracking.history(root,request.args)
+            if any(item.get('file') for item in data['items']):
+                if (root/tracking.STORE).exists():
+                    with tracking.registry(root) as db:
+                        config = retention.policy(db)
+                else:
+                    config = retention.DEFAULT
+                tracking.explain_files(data,read(root/'temporary.json'),config)
+            return jsonify(data)
         except ValueError:
             return jsonify(error='请检查追踪范围、筛选条件和页码'),400
         except (OSError,sqlite3.Error,TypeError):
@@ -230,6 +238,7 @@ def register_temporary(app, state, audit):
                 return jsonify(error='盘点已更新或过期，请刷新或重新盘点后再选'), 409
             try:
                 leases = ledger_view(root, items, now)
+                tracking.protect_changes(root,report)
                 reviews = retention.history(root,report,now)
             except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
                 if request.method == 'POST':

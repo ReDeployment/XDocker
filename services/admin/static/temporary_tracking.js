@@ -70,12 +70,14 @@ function tempJournalHelp(){
     ${Object.keys(gaps).length?`<details open><summary>部分未核实目录</summary><ul>${Object.entries(gaps).map(([p,v])=>`<li>${esc(p)}<small>${esc(v)}</small></li>`).join('')}</ul></details>`:''}
     ${s.paths?.length?`<details><summary>已核对散落文件的目录（${s.paths.length} / ${s.roots}）</summary><ul>${s.paths.map(p=>`<li>${esc(p)}</li>`).join('')}</ul></details>`:''}
     <p>历史存量来自上一份盘点和首次补查。后续发现可能是新文件，也可能是后来补查到的旧文件。首次发现时间不能代表创建时间。</p>
-    <p>未接入工具的目录、超出监听范围或停机期间产生又消失的文件可能遗漏。实时事件只留线索，等待盘点核对。工具登记可查过往任务及回收回执。</p>
+    <p>迁移归档只核对未完成文件，正式备份不在清理范围。未接入工具的目录、超出监听范围或停机期间产生又消失的文件可能遗漏。实时事件只留线索，等待盘点核对。工具登记可查过往任务及回收回执。</p>
     <div class="tmp-actions"><button data-tmp-scope="registry">查工具登记</button><button data-tmp-nav="coverage">核对项目接入</button></div>`);
 }
 function tempTraceStatus(r){
   if(r.origin==='registry')return r.removed?badge('已确认回收','good'):badge(r.released?'已归还引用':'登记未归还','blue');
   if(r.ended)return badge(({moved:'已移出原路径',replaced:'原路径已替换',parent:'上层目录已移出',job:'任务已收尾'})[r.result]||'原路径已消失','warn');
+  if(r.holders?.length)return badge('有使用引用','warn');
+  if(r.protected)return badge('未完成 · 受保护','warn');
   if(!r.scanned||r.last>r.scanned||r.changed)return badge('待盘点','blue');
   if(r.scanned!==tempUI.data.tracking?.scan)return badge('本轮未见','warn');
   return badge('盘点发现','blue');
@@ -131,6 +133,8 @@ function tempTraceDetails(r){
   if(r.resource)info.push(['资源编号',r.resource],['工具号',r.tool],['归还引用',stationTime(r.released)],['确认回收',stationTime(r.removed)]);
   else info.push(['最近观察',stationTime(r.last)],['最近盘点见到',stationTime(r.scanned)],['最近修改',stationTime(r.modified)],
     ['占用估算',stationSize(r.size)],['离开原路径',stationTime(r.ended)]);
+  if(r.protected)info.push(['未完成文件','先确认写入状态和恢复需要，只允许人工复核'],['最早复查',stationTime(r.reviewAt)]);
+  if(r.holders?.length)info.push(['文件引用',r.holders.join('、')]);
   if(parent&&!r.ended&&!r.removed)info.push(['当前目录建议',tempDecisions[tempPhase(parent)]],['下一步',parent.step],['使用者',(parent.holders||[]).join('、')||'见目录核验结果']);
   const msg=r.resource?'归还引用和确认回收分别记录。':r.ended?'只记录原路径状态，不据此推算释放量。':
     tempFileSelectable(r)?'可勾选此文件登记复核。项目负责人确认归属和保留要求后，由原工具处理。':'未盘点、已变化或托管文件不能单独申请处理。';

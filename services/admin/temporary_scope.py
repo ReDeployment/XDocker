@@ -58,6 +58,17 @@ def file_type(name, dedicated=False):
     return None
 
 
+ARCHIVE_LEVELS = {'migrations','archive-project','archive-run','recovery'}
+RECOVERY_DIRS = {'rollback','backups','backup','restore','recovery','archives','files','database','databases'}
+
+
+def boundary_type(name,modes):
+    """A migration boundary exposes only incomplete archive names, never the rest of its contents."""
+    if modes & ARCHIVE_LEVELS:
+        return 'partial' if file_type(name)=='partial' else None
+    return file_type(name,bool(modes & {'build','scratch','artifact','output'}))
+
+
 def candidate(name, mode):
     """Return a directory kind or None for a child of a *known* root."""
     if not safe_directory(name):
