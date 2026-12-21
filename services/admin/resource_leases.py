@@ -10,7 +10,7 @@ import time
 import uuid
 
 from build_config import private
-from temporary_scan import directory
+from temporary_scan import directory, scheduler_key
 from workstation import database, occupied
 
 STORE = 'resources.sqlite3'
@@ -55,8 +55,9 @@ def registry(state, *, create=False, write=False):
             yield db
 
 
-def current_job(state):
-    key = os.getenv('XDOCKER_JOB_ID', '')
+def current_job(state, runner_key=None):
+    # The scheduler itself has not inherited the child environment. It must pass the same scope check.
+    key = runner_key if runner_key is not None else os.getenv('XDOCKER_JOB_ID', '')
     group = Path('/proc/self/cgroup').read_text().strip().split('::')[-1]
     check(re.fullmatch('[0-9a-f]{32}', key) and group.endswith('/xdockerwork.slice/xdjob-'+key+'.scope'),
           '必须在调度任务内登记')
@@ -92,9 +93,11 @@ def inspect_resource(base, kind, path, owner, project):
                   and info.st_size <= 1024**2, '资源回执无效')
             data = json.loads(stream.read(1024**2+1))
     check(isinstance(data, dict) and data.get('uid') == st.st_uid and data.get('project') == project
-          and (data.get('scheduler_job_id') or data.get('job_id')) == owner, '资源回执与任务不匹配')
+          and scheduler_key(data, path, st, info) == owner, '资源回执与任务不匹配')
     target = data.get('destination') if kind == 'artifact' else data.get('path') or data.get('workspace')
     check(target == str(path), '资源回执路径不符')
+    if 'xdocker_job_id' in data:
+        return identity, data.get('source_sha256', ''), data['execution_id']
     revision = data.get('sha256') or data.get('revision') or data.get('commit')
     return identity, safe_label(revision), safe_label(data.get('tool_id'))
 
@@ -111,10 +114,10 @@ def take(db, rid, job, now):
     return rid
 
 
-def register(state, base, kind, path):
+def register(state, base, kind, path, *, runner_key=None):
     """One reference per scheduler job. A cache has no exclusive project owner."""
     with registry(state, create=True) as db:
-        job = current_job(state)
+        job = current_job(state, runner_key)
         identity, revision, tool = inspect_resource(base, kind, path, job['id'], job['project'])
         existing = db.execute('SELECT * FROM resources WHERE path=? AND removed IS NULL', (str(path),)).fetchone()
         now = int(time.time())
@@ -123,6 +126,10 @@ def register(state, base, kind, path):
             check(existing['kind'] == kind and (kind == 'cache' or existing['owner'] == job['id']),
                   '另一个任务已登记该目录')
             rid = existing['id']
+            check(existing['tool'] == tool and (not existing['revision'] or existing['revision'] == revision),
+                  '资源回执已变化')
+            if revision and not existing['revision']:
+                db.execute('UPDATE resources SET revision=? WHERE id=?', (revision, rid))
         else:
             rid = uuid.uuid4().hex
             db.execute('INSERT INTO resources VALUES(?,?,?,?,?,?,?,?,?,?,NULL)',
@@ -179,6 +186,21 @@ def retiring(state, base, rid, path):
         db.execute('UPDATE resources SET removed=? WHERE id=?', (int(time.time()), rid))
 
 
+def confirm_absent(state, base, key, path, rid):
+    """Record a project tool's completed cleanup. Never remove or follow a path here."""
+    check(path.parent == base, '任务根不匹配')
+    private(base)
+    with registry(state, write=True) as db, directory(base) as fd:
+        job = current_job(state, key)
+        try:
+            os.stat(path.name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return bool(db.execute("""UPDATE resources SET removed=? WHERE id=? AND kind='job'
+                       AND path=? AND owner=? AND removed IS NULL""",
+                       (int(time.time()), rid, str(path), job['id'])).rowcount)
+        return False
+
+
 def reconcile(state):
     """Heartbeat from actual scope occupancy, never from a deadline alone."""
     if not (state/STORE).exists():
@@ -198,6 +220,26 @@ def reconcile(state):
             elif job['status'] == 'running' and busy:
                 db.execute('UPDATE leases SET heartbeat=? WHERE job=? AND released IS NULL AND heartbeat<=?',
                            (now, key, now-RENEW))
+
+
+def task_coverage(state, now):
+    """Compare admission to actual evidence. Zero entries is not a claim of zero resources."""
+    if not (state/'usage.sqlite3').is_file():
+        return None
+    with database(state) as db:
+        tasks = [dict(r, kinds=[]) for r in db.execute("""SELECT id,project,source,kind,status,started
+            FROM jobs WHERE started BETWEEN ? AND ? ORDER BY started DESC,rowid DESC LIMIT 2001""",
+            (now-86400, now))]
+    lookup = {t['id']: t for t in tasks[:2000]}
+    if lookup and (state/STORE).is_file():
+        with registry(state) as db:
+            keys = list(lookup)
+            for i in range(0, len(keys), 400):
+                block = keys[i:i+400]
+                for job, kind in db.execute("""SELECT DISTINCT l.job,r.kind FROM leases l
+                      JOIN resources r ON l.resource=r.id WHERE l.job IN ("""+','.join('?'*len(block))+')', block):
+                    lookup[job]['kinds'].append(kind)
+    return dict(tasks=list(lookup.values()), limited=len(tasks)>2000, at=now)
 
 
 def ledger_view(state, rows, now):

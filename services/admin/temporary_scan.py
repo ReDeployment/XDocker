@@ -121,7 +121,29 @@ def discover(data, projects, warnings):
     return found
 
 
-def receipt(fd, path, jobs):
+def scheduler_key(data, path, directory_stat, receipt_stat):
+    """Normalize the project receipt. Never equate a reusable Framework slot with a job."""
+    key = data.get('scheduler_job_id') or data.get('job_id') or data.get('scheduler')
+    if 'xdocker_job_id' not in data:
+        return key
+    scheduled = data['xdocker_job_id']
+    slot = data.get('task_id')
+    execution = data.get('execution_id')
+    digest = data.get('source_sha256', '')
+    if (not isinstance(scheduled, str) or not re.fullmatch('[a-f0-9]{32}', scheduled)
+            or (key and key != scheduled) or data.get('path') != str(path)
+            or not isinstance(slot, str) or not re.fullmatch('[a-f0-9]{64}', slot)
+            or path.name != 'job.'+slot or data.get('uid') != os.getuid()
+            or not isinstance(execution, str) or str(uuid.UUID(execution)) != execution
+            or not isinstance(digest, str) or not re.fullmatch('(?:[a-f0-9]{64})?', digest)
+            or directory_stat.st_uid != os.getuid() or directory_stat.st_mode & 0o077
+            or receipt_stat.st_nlink != 1 or receipt_stat.st_mode & 0o077 or receipt_stat.st_size > 4096
+            or data.get('identity') != f'{directory_stat.st_dev}:{directory_stat.st_ino}'):
+        raise ValueError('Framework 回执与目录身份不匹配')
+    return scheduled
+
+
+def receipt_metadata(fd, path):
     for name in ('.xdocker-receipt.json', '.home-task.json'):
         try:
             file = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
@@ -141,14 +163,22 @@ def receipt(fd, path, jobs):
                 value.get('path') or value.get('workspace') or value.get('root'))
             if location != str(path) or value.get('uid', os.getuid()) != os.getuid():
                 return None, '回执路径或属主不符'
-            key = value.get('scheduler_job_id') or value.get('job_id') or value.get('scheduler')
-            job = jobs.get(key) if isinstance(key, str) else None
-            if not job or job['project'] != value.get('project'):
-                return None, '缺少匹配的调度记录'
-            return job, ''
+            key = scheduler_key(value, path, os.fstat(fd), st)
+            return dict(key=key, project=value.get('project'), framework='xdocker_job_id' in value,
+                        purpose=value.get('purpose')), ''
         except (ValueError, OSError, RecursionError):
             return None, '回执格式无效'
     return None, ''
+
+
+def receipt(fd, path, jobs):
+    meta, error = receipt_metadata(fd, path)
+    if not meta:
+        return None, error
+    job = jobs.get(meta['key']) if isinstance(meta['key'], str) else None
+    if not job or job['project'] != meta['project']:
+        return None, '缺少匹配的调度记录'
+    return job, ''
 
 
 def references(docker, warnings):

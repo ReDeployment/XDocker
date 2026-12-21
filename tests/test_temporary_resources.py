@@ -13,6 +13,7 @@ import test_admin
 from host_metrics import atomic_json, read_json
 import temporary_resources as api
 import temporary_scan as scan
+from workstation import database
 
 
 class TemporaryTests(unittest.TestCase):
@@ -108,6 +109,18 @@ class TemporaryTests(unittest.TestCase):
             self.assertEqual(self.post(api.ROUTE,{**payload, **change}).status_code,400)
         self.collect()
         self.assertEqual(self.post(api.ROUTE,payload).status_code,409)
+
+    def test_coverage_is_read_only_and_distinguishes_missing_history(self):
+        self.prepare()
+        self.app.config.update(NATIVE_OPERATIONS_ENABLED=False)
+        self.assertIsNone(self.client.get(api.ROUTE).json['coverage'])
+        with database(self.station, init=True) as db:
+            db.execute("""INSERT INTO jobs(id,project,source,kind,started,status)
+                       VALUES('task','example','cli','build',?,'running')""",(int(time.time()),))
+        data = self.client.get(api.ROUTE).json
+        self.assertEqual(data['coverage']['tasks'][0]['kinds'],[])
+        self.assertNotIn('scope',data['coverage']['tasks'][0])
+        self.assertFalse((self.station/'resources.sqlite3').exists())
 
     def test_bad_registry_blocks_preview(self):
         self.prepare()

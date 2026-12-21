@@ -12,7 +12,7 @@ from flask import jsonify, request
 from host_metrics import atomic_json, read_json
 from project_identity import identities
 from workstation import enabled
-from resource_leases import ledger_view
+from resource_leases import ledger_view, task_coverage
 
 INTERVAL = 6 * 3600
 RETRY = 900
@@ -219,7 +219,11 @@ def register_temporary(app, state, audit):
             if (status.get('requested') and now-status['requested'] > 90) or (
                     status.get('started') and now-status['started'] > 900):
                 warnings.append('采集进程未响应，请检查原生控制台的 --collect 设置')
-            return jsonify(enabled=True, writable=writable, report=report, status=status,
+            try:
+                coverage = None if leases.get('error') else task_coverage(root, now)
+            except (OSError, sqlite3.Error, ValueError, RuntimeError):
+                coverage = None
+            return jsonify(enabled=True, writable=writable, report=report, status=status, coverage=coverage,
                            warnings=warnings, interval=INTERVAL, leases=leases)
         except (OSError, ValueError, KeyError, TypeError):
             return jsonify(error='无法读取盘点记录，请检查状态目录和权限'), 503

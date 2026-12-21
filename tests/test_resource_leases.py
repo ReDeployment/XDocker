@@ -1,6 +1,9 @@
 """No services or external paths. The scheduler and scopes are local fixtures."""
 import json
 import os
+import subprocess
+import sys
+import uuid
 from pathlib import Path
 import tempfile
 import time
@@ -10,6 +13,8 @@ from unittest.mock import patch
 import xdocker_build_node as node
 
 import resource_leases as leases
+import workstation_resources as bridge
+import temporary_scan as scan
 from temporary_resources import preview
 from temporary_scan import fingerprint
 from workstation import database
@@ -79,6 +84,138 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(set(resources),{'job','cache'})
         self.assertFalse(resources['job']['removed'])
         self.assertTrue((Path(resources['job']['path'])/'output/result.txt').exists())
+
+    def framework_job(self):
+        slot = 'c'*64
+        path = self.base/('job.'+slot)
+        path.mkdir(mode=0o700)
+        st = path.stat()
+        data = dict(path=str(path), uid=os.getuid(), xdocker_job_id=self.owner['id'],
+                    project=self.owner['project'], task_id=slot, execution_id=str(uuid.uuid4()),
+                    purpose='publisher-native',identity=f'{st.st_dev}:{st.st_ino}')
+        marker = path/'.home-task.json'
+        marker.write_text(json.dumps(data))
+        marker.chmod(0o600)
+        return path, marker, data
+
+    def observer(self, snapshot=False):
+        return bridge.Observer(self.state,self.base,'/test',self.owner['id'],self.owner['project'],snapshot)
+
+    def test_verified_framework_receipt_and_source_update(self):
+        observer = self.observer()
+        path, marker, data = self.framework_job()
+        with patch.object(bridge,'locked_files',return_value=[(path,path.stat())]):
+            observer.collect()
+            data['source_sha256'] = '1'*64
+            marker.write_text(json.dumps(data))
+            observer.collect()
+            observer.collect()
+        rows = self.view()
+        self.assertEqual(sorted(r['kind'] for r in rows),['cache','job'])
+        row = next(r for r in rows if r['kind']=='job')
+        self.assertEqual(row['revision'],data['source_sha256'])
+        self.assertEqual(row['tool'],data['execution_id'])
+        with scan.directory(path) as fd:
+            self.assertEqual(scan.receipt(fd,path,{self.owner['id']:self.owner})[0],self.owner)
+        # The external tool, never XDocker, owns removal.
+        marker.unlink()
+        path.rmdir()
+        observer.collect(final=True)
+        self.assertTrue(next(r for r in self.view() if r['kind']=='job')['removed'])
+        # Same deterministic path in a new execution, different resource identity.
+        _, _, new = self.framework_job()
+        observer.collect(final=True)
+        self.assertEqual(len({r['resource'] for r in self.view() if r['kind']=='job'}),2)
+        self.assertNotEqual(new['execution_id'],data['execution_id'])
+
+    def test_old_slots_conflicts_and_malformed_receipts_not_claimed(self):
+        watcher = self.observer()
+        path, marker, data = self.framework_job()
+        self.observer().collect(final=True)
+        for change in [dict(identity='0:1'),dict(project='Other'),dict(task_id='f'*64),
+                       dict(xdocker_job_id='f'*32),dict(job_id='f'*32),dict(source_sha256='bad'),
+                       dict(execution_id='not-an-id'),dict(uid=os.getuid()+1)]:
+            marker.write_text(json.dumps({**data,**change}))
+            watcher.collect(final=True)
+            with self.assertRaises(ValueError):
+                leases.register(self.state,self.base,'job',path)
+        marker.write_text(json.dumps(data))
+        marker.chmod(0o644)
+        watcher.collect(final=True)
+        self.assertFalse(self.view())
+        self.assertTrue(marker.exists())
+
+    def test_framework_inside_snapshot_keeps_one_budget_and_one_reference(self):
+        observer = self.observer(True)
+        self.make()
+        path, _, _ = self.framework_job()
+        rid = leases.register(self.state,self.base,'job',path)
+        observer.collect(final=True)
+        self.assertEqual([(r['resource'],r['job']) for r in self.view()],[(rid,self.owner['id'])])
+
+    def test_container_build_does_not_claim_host_cache(self):
+        observer = self.observer()
+        path, marker, data = self.framework_job()
+        marker.write_text(json.dumps(dict(data,purpose='publisher-container')))
+        with patch.object(bridge,'locked_files',return_value=[(path,path.stat())]):
+            observer.collect()
+        self.assertEqual([r['kind'] for r in self.view()],['job'])
+
+    def test_non_framework_receipt_and_snapshot_boundary(self):
+        observer, snapshot = self.observer(), self.observer(True)
+        path = self.make()
+        self.make('artifact')
+        snapshot.collect(final=True)
+        self.assertFalse(self.view())
+        observer.collect(final=True)
+        self.assertEqual(sorted(r['kind'] for r in self.view()),['artifact','job'])
+        path.rename(self.base/'other')
+        path.symlink_to(self.base/'other')
+        observer.collect(final=True)
+        self.assertTrue(all(not r['removed'] for r in self.view()))
+
+    @unittest.skipUnless(sys.platform=='linux','Linux lock evidence')
+    def test_real_lock_same_group_only(self):
+        core = self.base/'powerx-core'
+        core.mkdir(mode=0o700)
+        (core/'go-cache').mkdir(mode=0o700)
+        lock = core/'build.lock'
+        lock.touch(mode=0o600)
+        group = Path('/proc/self/cgroup').read_text().strip().split('::')[-1]
+        observer = self.observer(True)
+        observer.scope = group
+        mock = self.state/'groups'
+        folder = mock/group.lstrip('/')
+        folder.mkdir(parents=True)
+        with patch.object(bridge,'CGROOT',mock), subprocess.Popen(
+                ['bash','-ec','exec 9<"$1"; flock -s 9; echo ready; read -r line','guard',str(lock)],
+                stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as child:
+            try:
+                self.assertEqual(child.stdout.readline().strip(),'ready')
+                (folder/'cgroup.procs').write_text(str(child.pid))
+                observer.collect()
+                other = mock/'foreign'
+                other.mkdir()
+                (other/'cgroup.procs').write_text(str(child.pid))
+                self.assertFalse(list(bridge.locked_files('/foreign')))
+            finally:
+                child.communicate('\n',timeout=3)
+        self.assertEqual([r['path'] for r in self.view()],[str(core/'go-cache')])
+
+    def test_coverage_from_all_leases_not_ui_window(self):
+        with database(self.state,write=True) as db:
+            db.execute("UPDATE jobs SET started=?, kind='test'",(self.now,))
+            db.execute("INSERT INTO jobs(id,started) VALUES('old',?)",(self.now-90000,))
+        leases.register(self.state,self.base,'cache',self.cache)
+        leases.register(self.state,self.base,'job',self.make())
+        with leases.registry(self.state,write=True) as db:
+            db.execute('UPDATE leases SET released=?',(self.now,))
+            db.executemany("INSERT INTO leases VALUES('fixture',?,'app','cli',?,?,?,NULL)",
+                           ((str(i),self.now+1,self.now+1,self.now+1) for i in range(501)))
+        data = leases.task_coverage(self.state,self.now)
+        self.assertEqual({r['id']:sorted(r['kinds']) for r in data['tasks']},
+                         {self.owner['id']:['cache','job'],self.user['id']:[]})
+        self.assertFalse(data['limited'])
 
     def test_no_job_spoofing(self):
         self.mock.stop()
