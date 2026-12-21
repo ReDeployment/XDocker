@@ -293,7 +293,7 @@ GitHub 通知的历史补采集、问题处理与证据诊断见 [GitHub 通知�
 
 在「开发工作站 → 构建管理」查看当前节点，配置节点、项目的接收策略和排队时限，生成客户端与项目配置文件。已有本机调度入口可按项目选择[快照和本机调度共用策略](xdocker-build.md#已有项目工具怎样接入)。开发任务使用 [xdocker-build](xdocker-build.md) 提交到已配置的构建节点，在[工作站资源调度](workstation.md)查看并发和历史读写。
 
-在[临时资源管理](temporary-resources.md)按 Workspace 复核任务目录、工作树和产物，跨页选择并预览去重后的占用。在[资源登记](resource-lifecycle.md)核对使用者、共享引用、中断记录和项目工具的接入方法。
+在[临时资源管理](temporary-resources.md)按 Workspace 复核任务目录、工作树和产物，跨页选择并预览去重后的占用。在[资源登记](resource-lifecycle.md)核对使用者、共享引用、中断记录和项目工具的接入方法。项目工具按[制品移交与确认协议](artifact-handoff.md)上报运行、回退和保护版本。历史目录在「处理记录」跟进，自动回收开关默认关闭。
 
 应用发现、资源登记、整机与进程指标及有界历史，见 [应用资源监控](application-resources.md)。该功能不增加被观察应用的运行操作权限。
 
