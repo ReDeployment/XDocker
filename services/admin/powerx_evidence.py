@@ -37,11 +37,12 @@ def snapshot(component):
     return dict(current=current, previous=previous, protected=sorted(set(internal+protected)))
 
 
-def transaction(name, component):
+def transaction(name, component, candidate=False):
     check(valid(name, TX), '切换归档标识无效')
     raw = read_file(ARCHIVE/name/'switch.json')
     tx = decode(raw)
-    check(tx['archive'] == name and tx['component'] == component and tx['result'] == 'committed',
+    results = ('unchanged','restored') if candidate else ('committed',)
+    check(tx['archive'] == name and tx['component'] == component and tx['result'] in results,
           '归档组件或完成状态不符')
     return tx, digest(raw)
 
@@ -61,13 +62,15 @@ def reconcile_core(db, client, base, data, now):
                 set_references(db, client, refs, now)
                 return None
             row = check_source(db, client, base, data)
-            up, first = transaction(data['update'], component)
-            end, last = transaction(data['cleanup'], component)
+            candidate = data['update'] == data['cleanup']
+            up, first = transaction(data['update'], component, candidate)
+            end, last = (up, first) if candidate else transaction(data['cleanup'], component)
             version = up['candidate']
             check(not row['client'] and up['action'] == 'update' and up['job_id'] == row['owner']
-                  and up['source_directory'] == row['path'] and end['action'] == 'restore'
-                  and isinstance(end['updates'], list) and up['archive'] in end['updates']
-                  and end['cleanup'] == 'removed' and end['cleanup_target'] == version == end['retire'],
+                  and up['source_directory'] == row['path']
+                  and (candidate or (end['action'] == 'restore' and isinstance(end['updates'], list)
+                       and up['archive'] in end['updates'] and version == end['retire']))
+                  and end['cleanup'] == 'removed' and end['cleanup_target'] == version,
                   '移交与回收归档未形成同一条记录')
             check(row['tool'].startswith('job.') and valid(row['owner'], KEY) and valid(row['revision'], SHA)
                   and version['name'] == 'dev-'+row['revision'][:12]+'-'+row['tool'][4:]
@@ -76,7 +79,8 @@ def reconcile_core(db, client, base, data, now):
                   and version['job_id'] == row['owner'] and version['tool_id'] == row['tool']
                   and all(valid(version[k], SHA) for k in ('receipt_sha256','digest','id'))
                   and (not row['receipt'] or row['receipt'] == version['receipt_sha256']), '历史制品身份不符')
-            check(row['created'] <= up['started'] <= up['recorded'] <= end['started'] <= end['recorded'] <= now+1
+            check(row['created'] <= up['started'] <= up['recorded'] <= end['recorded'] <= now+1
+                  and (candidate or up['recorded'] <= end['started'] <= end['recorded'])
                   and row['released'] <= end['recorded'], '归档时间顺序异常')
             name = version['name']
             check(name not in (refs['current'], refs['previous'], *refs['protected']), 'Core 仍保留此版本')

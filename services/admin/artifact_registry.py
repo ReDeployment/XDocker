@@ -310,13 +310,17 @@ def dispatch(state, base, key, data):
         client = authenticate(db, key)
         if data['action'] != 'status':
             return mutate(db, client, base, data, int(time.time()))
-        check(data.keys() <= {'action','resource_id','job_id'}, '查询字段无效')
+        check(data.keys() <= {'action','resource_id','job_id','release'} and len(data) <= 2, '查询只能指定一个标识')
         result = dict(version=1, action='status', project=client['project'], instance=client['instance'],
                       component=client['component'], root=client['root'], generation=client['generation'],
                       reported=client['reported'], references=references(db, client['id']))
         if 'resource_id' in data:
-            check('job_id' not in data, '查询只能指定一个标识')
             result.update(describe(owned(db, client, data['resource_id'])))
+        elif 'release' in data:
+            check(valid(data['release']), '版本标识无效')
+            rows = db.execute('SELECT resource FROM deliveries WHERE client=? AND version=?',
+                              (client['id'],data['release']))
+            result['artifacts'] = [describe(owned(db,client,r[0])) for r in rows]
         elif 'job_id' in data:
             check(valid(data['job_id'], KEY), '调度编号无效')
             rows = db.execute("""SELECT r.id FROM resources r JOIN leases l ON l.resource=r.id AND l.job=r.owner

@@ -44,6 +44,18 @@ CREATE TABLE IF NOT EXISTS artifact_events(
  client TEXT, request_id TEXT, digest TEXT, resource TEXT, action TEXT, at INTEGER,
  result TEXT, PRIMARY KEY(client,request_id));
 CREATE INDEX IF NOT EXISTS by_resource ON artifact_events(resource,at);
+CREATE TABLE IF NOT EXISTS managed_scratch(
+ resource TEXT PRIMARY KEY, category TEXT, receipt TEXT, base_dev INTEGER, base_ino INTEGER);
+CREATE TABLE IF NOT EXISTS retention_policy(id INTEGER PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS review_previews(
+ token TEXT PRIMARY KEY, fingerprint TEXT, revision TEXT, expires INTEGER);
+CREATE TABLE IF NOT EXISTS review_cases(
+ id TEXT PRIMARY KEY, path TEXT, resource TEXT, identity TEXT, seal TEXT, category TEXT, project TEXT,
+ size INTEGER, owner TEXT, reason TEXT, status TEXT, due INTEGER, changed INTEGER, queued TEXT,
+ isolated TEXT, isolated_at INTEGER, mode TEXT, detail TEXT, version INTEGER);
+CREATE INDEX IF NOT EXISTS review_action ON review_cases(status,queued);
+CREATE TABLE IF NOT EXISTS review_log(
+ id INTEGER PRIMARY KEY, at INTEGER, case_id TEXT, status TEXT, detail TEXT, owner TEXT, mode TEXT);
 """
 
 

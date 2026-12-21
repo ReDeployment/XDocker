@@ -65,6 +65,8 @@ class ArtifactTests(unittest.TestCase):
         before = self.call(dict(action='status',job_id=self.owner['id']))
         self.assertEqual(before['artifacts'][0]['resource_id'], self.source['resource_id'])
         first = self.call(self.transfer)
+        self.assertEqual(self.call(dict(action='status',release=self.name))['artifacts'][0]['resource_id'],
+                         first['resource_id'])
         self.assertEqual(first['origin'], str(self.src))
         self.assertEqual(first['path'], str(self.dest))
         self.assertTrue(self.call(self.transfer)['replayed'])
@@ -232,6 +234,9 @@ class ArtifactTests(unittest.TestCase):
                 store(archive/end/'switch.json',dict(proof,**bad))
                 with self.assertRaises(ValueError):
                     self.call(update,1)
+            candidate = dict(update,cleanup=start)
+            with self.assertRaises(ValueError):
+                self.call(candidate,1)
             store(archive/end/'switch.json',proof)
             result = self.call(update,1)
             self.assertEqual(result['removed'],now)

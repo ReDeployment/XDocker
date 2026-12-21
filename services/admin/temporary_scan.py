@@ -392,11 +392,12 @@ class Inventory:
         return total, newest
 
 
-def collect(root, data, docker):
+def collect(root, data, docker, operations=False):
     warnings = set()
     from powerx_evidence import collect_registered
     try:
-        warnings.update(collect_registered(root, data/'runtime'/('home-build-'+str(os.getuid()))))
+        if operations:
+            warnings.update(collect_registered(root, data/'runtime'/('home-build-'+str(os.getuid()))))
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         warnings.add('制品版本核对未完成')
     try:
@@ -411,9 +412,15 @@ def collect(root, data, docker):
     refs, mounts = references(docker, warnings)
     result = Inventory(data, projects, jobs, refs, mounts, warnings).run()
     result['sourceAt'] = source.get('scanned')
+    if operations:
+        from reclaim import process
+        try:
+            process(root, data/'runtime'/('home-build-'+str(os.getuid())), result, docker)
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
+            result['warnings'].append('回收核验未完成，请检查处理记录')
     atomic_json(root/'temporary.json', result)
 
 
 if __name__ == '__main__':
     os.nice(15)
-    collect(Path(sys.argv[1]), Path('/data'), sys.argv[2] == 'docker')
+    collect(Path(sys.argv[1]), Path('/data'), sys.argv[2] == 'docker', sys.argv[3:] == ['--operations'])

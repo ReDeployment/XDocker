@@ -31,11 +31,33 @@ def main():
     api = commands.add_parser('artifact', help='从标准输入读取一条 JSON，返回一条 JSON',
                               description='action: status, '+', '.join(artifacts.FIELDS))
     api.add_argument('--client', type=Path, required=True, help='凭据文件路径，不接受明文令牌')
+    temp = commands.add_parser('allocate', help='在调度任务内分配托管的可丢弃临时目录')
+    temp.add_argument('category', choices=['scratch', 'media', 'report'])
+    temp.add_argument('--tool-id', required=True)
+    temp.add_argument('--revision', required=True)
+    policy = commands.add_parser('retention', help='查询或由节点维护者显式变更自动回收开关')
+    policy.add_argument('operation', choices=['status','enable','disable'])
+    policy.add_argument('--generation', type=int)
+    policy.add_argument('--confirm')
     args = parser.parse_args()
     state, base = locations(NODE_CONFIG)
-    if args.action == 'grant':
+    if args.action == 'allocate':
+        from reclaim import allocate
+        print(artifacts.encode(allocate(state,base,args.category,args.tool_id,args.revision)))
+        return
+    if args.action == 'retention' and args.operation == 'status':
+        from retention import history
+        import time
+        print(artifacts.encode(history(state,{},int(time.time()))['policy']))
+        return
+    if args.action in ('grant','retention'):
         check(not os.environ.get('XDOCKER_JOB_ID') and '/xdockerwork.slice/xdjob-' not in
               Path('/proc/self/cgroup').read_text(), '不能在调度任务内授权')
+        if args.action == 'retention':
+            from retention import change_policy
+            check(args.confirm == 'new-disposable-only' or args.operation=='disable', '需要明确确认仅限新托管目录')
+            print(artifacts.encode(change_policy(state,args.generation,automatic=args.operation=='enable')))
+            return
         result = artifacts.grant(state, base, args.client, args.project, args.instance, args.component,
                                  args.root, args.rotate, args.observe)
         print(artifacts.encode(result))

@@ -13,6 +13,7 @@ from host_metrics import atomic_json, read_json
 from project_identity import identities
 from workstation import enabled
 from resource_leases import ledger_view, task_coverage
+import retention
 
 INTERVAL = 6 * 3600
 RETRY = 900
@@ -39,7 +40,7 @@ def control(root):
         os.close(fd)
 
 
-def schedule(root, docker, stopping):
+def schedule(root, docker, stopping, operations=False):
     """Use the same host admission control as builds and backups. Never run in a web request."""
     with control(root) as info:
         now = int(time.time())
@@ -54,6 +55,8 @@ def schedule(root, docker, stopping):
            '--project', 'XDocker', '--kind', 'build', '--source', 'inventory', '--wait', '120',
            '--', 'ionice', '-c', '3', sys.executable, '-IB', str(REPO/'services/admin/temporary_scan.py'),
            str(root), 'docker' if docker else 'native']
+    if operations:
+        cmd.append('--operations')
     code = 125
     try:
         with subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL) as child:
@@ -70,13 +73,13 @@ def schedule(root, docker, stopping):
             info.update(started=0, error=message, records=records[:30], next=at+(RETRY if code else INTERVAL))
 
 
-def watch(root, stopping, docker):
+def watch(root, stopping, docker, operations=False):
     while not stopping.is_set():
         try:
             if enabled(root) and (root/'usage.sqlite3').is_file():
                 info = read(root/'temporary-state.json')
                 if info.get('requested') or time.time() >= info.get('next', 0):
-                    schedule(root, docker, stopping)
+                    schedule(root, docker, stopping, operations)
         except Exception as exc:
             print('XD_TEMPORARY_SCAN_FAILED', type(exc).__name__, file=sys.stderr, flush=True)
         stopping.wait(10)
@@ -148,9 +151,18 @@ def preview(data, selected):
         risks = ['目录已变化或无法访问，请重新盘点'] if changed else row['risks']
         if not overlap:
             total += row['size']
-        result.append(dict(id=key, overlap=overlap, risks=risks,
+        result.append(dict(id=key, overlap=overlap, risks=risks, changed=changed,
+                           eligible=bool(not changed and row.get('eligible')), next=row.get('next','verify'),
                            status='hold' if changed else row['status']))
     return dict(items=result, size=total, revision=data['revision'])
+
+
+def after_action(result, action, root, audit):
+    if result.get('queued'):
+        with control(root) as info:
+            info.update(requested=int(time.time()))
+    audit('temporary.'+action,'workstation','处理 '+str(result.get('count',1))+' 项')
+    return jsonify(result), 202 if result.get('queued') else 200
 
 
 def register_temporary(app, state, audit):
@@ -181,26 +193,51 @@ def register_temporary(app, state, audit):
                         info.update(requested=now)
                     audit('temporary.scan', 'workstation', '请求盘点')
                     return jsonify(queued=True), 202
-                if set(body) != {'action','revision','ids'} or body['action'] != 'preview':
-                    return jsonify(error='仅支持请求盘点和回收预览'), 400
+                action = body.get('action')
+                fields = {'preview': {'action','revision','ids'},
+                          'decide': {'action','revision','ids','token','decision','owner','reason','days'},
+                          'policy': {'action','previous','values'}, 'case': {'action','operation','id','version'}}
+                if not isinstance(action,str) or set(body) != fields.get(action):
+                    return jsonify(error='不支持的处理方式或字段'), 400
+                if action!='preview' and not writable:
+                    return jsonify(error='当前实例是只读模式'), 403
+                try:
+                    if action=='policy':
+                        policy = retention.change_policy(root,body['previous'],body['values'])
+                        return after_action(dict(policy=policy),action,root,audit)
+                    if action=='case':
+                        return after_action(retention.case_action(root,body,now),action,root,audit)
+                except ValueError as exc:
+                    return jsonify(error=str(exc)),409
             report = read(root/'temporary.json')
             items = report.get('rows', [])
             if request.method == 'POST' and (
-                    not report or body['revision'] != report['revision'] or now-report['at'] > INTERVAL+RETRY):
+                    not report or body['revision'] != report['revision'] or not 0 <= now-report['at'] <= INTERVAL+RETRY):
                 return jsonify(error='盘点已更新或过期，请刷新或重新盘点后再选'), 409
             try:
                 leases = ledger_view(root, items, now)
+                reviews = retention.history(root,report,now)
             except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
                 if request.method == 'POST':
                     return jsonify(error='无法核实资源登记，暂不提供预览'), 503
+                reviews = None
                 leases = dict(at=now, entries=[], error='资源登记暂不可用，所有目录暂时保留')
                 for item in items:
                     item.update(status='hold', risks=['资源登记不可读']+item['risks'])
             if request.method == 'POST':
                 try:
-                    return jsonify(preview(report, body['ids']))
+                    result = preview(report,body['ids'])
+                    if action=='preview':
+                        if writable:
+                            retention.proposal(root,report,result,reviews['policy'],now)
+                        return jsonify(result)
+                    with control(root):
+                        if read(root/'temporary.json').get('revision') != report['revision']:
+                            return jsonify(error='已重新盘点，请重新预览'),409
+                        done = retention.decide(root,report,result,reviews['policy'],body,now)
+                    return after_action(done,body['decision'],root,audit)
                 except ValueError as exc:
-                    return jsonify(error=str(exc)), 400
+                    return jsonify(error=str(exc)), 400 if action=='preview' else 409
             index = identities(app)
             grouped(items, index)
             warnings = report.get('warnings', [])
@@ -210,6 +247,10 @@ def register_temporary(app, state, audit):
                 warnings.append('部分资源续租中断，请在「资源登记」核实使用者')
             if any('扫描不完整' in row['risks'] for row in items):
                 warnings.append('部分目录扫描不完整，占用仅供参考')
+            if reviews and any(c['status']=='uncertain' for c in reviews['cases']):
+                warnings.append('回收中断或结果不明，请检查处理记录')
+            if any(c.get('issue') for c in leases.get('lifecycle',{}).get('clients',[])):
+                warnings.append('部分版本核验失败，保留原记录')
             if index.get('unavailable'):
                 warnings.append('项目登记暂不可用')
             if report and now-report['at'] > INTERVAL+RETRY:
@@ -224,6 +265,6 @@ def register_temporary(app, state, audit):
             except (OSError, sqlite3.Error, ValueError, RuntimeError):
                 coverage = None
             return jsonify(enabled=True, writable=writable, report=report, status=status, coverage=coverage,
-                           warnings=warnings, interval=INTERVAL, leases=leases)
-        except (OSError, ValueError, KeyError, TypeError):
+                           warnings=warnings, interval=INTERVAL, leases=leases, reviews=reviews)
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
             return jsonify(error='无法读取盘点记录，请检查状态目录和权限'), 503

@@ -36,7 +36,7 @@ report <<'JSON'
 JSON
 ```
 
-`status` 不带编号时返回组件、根、修订号 `generation`、最后报告时间和完整 `references`。有资源编号时还返回 `origin` 原目录、`path` 当前或末次目录、`release`、`derived_from`、`released` 任务引用归还时间、`transferred` 移交登记时间和 `removed` 回收确认时间。时间为 UTC Unix 秒，空值表示没有确认。`revision` 取资源登记的源码摘要或版本，不等同于制品摘要。
+`status` 也可传 `release` 版本目录名查询本组件的 `artifacts` 数组。三种查询条件互斥。`status` 不带编号时返回组件、根、修订号 `generation`、最后报告时间和完整 `references`。有资源编号时还返回 `origin` 原目录、`path` 当前或末次目录、`release`、`derived_from`、`released` 任务引用归还时间、`transferred` 移交登记时间和 `removed` 回收确认时间。时间为 UTC Unix 秒，空值表示没有确认。`revision` 取资源登记的源码摘要或版本，不等同于制品摘要。
 
 下面是一条分步骤的示例。不要整段照抄执行。`generation` 取上一次查询或成功响应的值。`request_id` 在组件内唯一，使用 1 至 128 位字母、数字或 `.+_@-`，以字母或数字开头。版本目录名采用同一格式。`origin` 与目标根由系统确定，调用者不能指定任意路径。
 
@@ -83,7 +83,7 @@ JSON
 
 `evidence.linked` 仅包含本次新关联的制品编号。已关联、早期无回执或存在歧义的版本可能返回空数组。此时检查 `references` 和登记详情。核对失败沿用原记录，不能凭路径消失自行填充回收时间。客户端收到拒绝时保存待重试事件并保留现场。周期采集与主动调用可能同时发生，使用修订号处理冲突。
 
-- **Core** 在 `powerx-build` 和 `home_dev.py` 的更新、回退、保护清单变更完成且释放切换锁后调用 `sync`。`retire` 返回 `removed` 后提交同一资源号的 `removed`。早于本接口且已移交又被回收的开发版，可用 `core-reconcile`，字段为 `generation,request_id,resource_id,job_id,tool_id,revision,update,cleanup`。后两项只接收 `YYYYMMDD-HHMMSS-dev-<32位小写十六进制>` 归档名。严格核对两份已提交的 `switch.json`、恢复链、任务与版本摘要、两个目录确实消失、无保护或活跃引用。使用归档中的实际记录时间，事件另记补录时间。仅有 `absent`、缺失记录或结果不符时拒绝。
+- **Core** 在 `powerx-build` 和 `home_dev.py` 的更新、回退、保护清单变更完成且释放切换锁后调用 `sync`。`retire` 返回 `removed` 后提交同一资源号的 `removed`。早于本接口且已移交又被回收的开发版，可用 `core-reconcile`，字段为 `generation,request_id,resource_id,job_id,tool_id,revision,update,cleanup`。后两项只接收 `YYYYMMDD-HHMMSS-dev-<32位小写十六进制>` 归档名。严格核对两份已提交的 `switch.json`、恢复链、任务与版本摘要、两个目录确实消失、无保护或活跃引用。使用归档中的实际记录时间，事件另记补录时间。同一更新内即被回收的候选允许两项指向同一归档，要求 `action=update`、`result=unchanged` 或 `restored`、`cleanup=removed` 且候选与清理目标完全一致。仅有 `absent`、缺失记录或结果不符时拒绝。
 - **Framework** 在 `buildjob.Create / RecordSource` 主动登记原工作目录和所用缓存。`px-plugin home` 在 `Trace.Finish`、工作目录收尾、调度归还和运行切换完成后调用 `sync`。`cleanup` 确认删除后再调用 `removed`。项目应保留待处理事件。独立 Publisher、未登记插件及其他布局不能凭工具名称自动纳入。
 
 ## 重试与异常
