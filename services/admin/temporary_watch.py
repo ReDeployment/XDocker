@@ -23,7 +23,8 @@ LIMIT = 4096
 OUTPUT = (STAGING-{'logs'}) | {'video','report','media','results'}
 OPAQUE = (AVOID - STAGING) | {'order','orders','payments','paid','billing','customer','customers','tenants','accounts'}
 WATCHED = {'copy','job','artifact','tree'}
-EVENTS = CREATE | DELETE | CLOSE_WRITE | FROM | TO | MOVE_SELF | DELETE_SELF | ONLYDIR
+ATTRIB = 4
+EVENTS = ATTRIB | CREATE | DELETE | CLOSE_WRITE | FROM | TO | MOVE_SELF | DELETE_SELF | ONLYDIR
 
 
 class Observer:
@@ -35,7 +36,7 @@ class Observer:
             raise OSError(ctypes.get_errno(),'inotify_init1')
         self.roots, self.handles, self.gaps, self.pending = {}, {}, set(), []
         self.mounts, self.projects = set(), set()
-        self.identities = {}
+        self.identities, self.touched = {}, {}
         self.omitted = {}
         self.start = int(time.time())
         self.rebuild, self.count, self.lost = False,0,0
@@ -183,6 +184,9 @@ class Observer:
             self.detach(wd)
             return
         p,roles,parent,depth = self.handles[wd]
+        # Even an excluded filename can invalidate a directory preview. Store no name for this signal.
+        if parent in self.identities:
+            self.touched[self.identities[parent]] = time.time_ns()
         if not (safe_directory(name) if mask & ISDIR else safe_name(name)):
             if name=='.runtime' and mask & ISDIR:
                 self.rebuild = True
@@ -198,9 +202,12 @@ class Observer:
             if mask & (CREATE|TO) and name.lower() not in OPAQUE and (
                     'output' in roles or 'root' in roles and name in OUTPUT):
                 self.attach(path,{'output'},parent,depth+1,True)
-            choices = sorted(k for mode in roles if (k:=candidate(name,mode)))
+            boundaries = roles-{'output','root','logs'}
+            if not boundaries or not mask & (CREATE|TO|FROM|DELETE):
+                return
+            choices = sorted(k for mode in boundaries if (k:=candidate(name,mode)))
             if not choices or path in self.projects:
-                if mask & (CREATE|TO) and roles-{'output','root'} and name.lower() not in OPAQUE:
+                if mask & (CREATE|TO) and name.lower() not in OPAQUE:
                     self.rebuild = True
                 return
             kind = choices[0]
@@ -213,7 +220,7 @@ class Observer:
                 self.queue(path,kind,parent,True,mask)
 
     def flush(self):
-        if not self.pending:
+        if not self.pending and not self.touched:
             return
         with tracking.index(self.state,write=True) as db:
             for path,kind,parent,file,mask,ident,size,at,anchor in self.pending:
@@ -230,16 +237,25 @@ class Observer:
                     tracking.observe(db,path,kind,ident,size,at,'event',parent=parent,
                                      job=owner['job'] if owner else '',project=owner['project'] if owner else '',
                                      file=file,birth=bool(mask & (CREATE|TO)))
+            for (path,token),at in self.touched.items():
+                db.execute("""UPDATE seen SET last=? WHERE path=? AND identity=? AND file=0 AND ended IS NULL
+                              AND last<?""",(at,path,token,at))
         self.count += len(self.pending)
         self.pending.clear()
+        self.touched.clear()
 
     def poll(self,timeout):
         if not select.select([self.fd],[],[],timeout)[0]:
             return
-        for _ in range(4):
+        # Combine bursts into one SQLite transaction without sleeping before the first watch is attached.
+        until = time.monotonic()+min(timeout,.20)
+        for _ in range(16):
             try:
                 raw = os.read(self.fd,65536)
             except BlockingIOError:
+                remain = until-time.monotonic()
+                if remain>0 and select.select([self.fd],[],[],remain)[0]:
+                    continue
                 break
             offset = 0
             while offset<len(raw):

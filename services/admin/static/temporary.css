@@ -56,6 +56,7 @@
 .tmp button.tmp-link{color:var(--blue);background:transparent;border:none;padding:0;text-decoration:underline;text-underline-offset:3px}
 .tmp .tmp-list small{display:block;overflow-wrap:anywhere}
 .tmp dialog h4{margin-block:20px 6px}
+.tmp .tmp-checklist{display:block;box-sizing:border-box;width:100%;min-width:0;font:inherit;padding:10px;margin:8px 0;line-height:1.55;resize:vertical;overflow-wrap:anywhere}
 .tmp dialog p{line-height:1.65}
 .tmp .vertical-tab-list{max-height:calc(100vh - 40px);overflow:auto}
 @media(max-width:1180px){

@@ -27,6 +27,23 @@ function tempActions(rows){
       <button data-tmp-nav="reviews" class="tmp-link">到期复查 ${cases.filter(c=>c.overdue).length} 项</button> ·
       <button data-tmp-nav="tracking" class="tmp-link">查看文件追踪</button></div>`);
 }
+function tempHandoff(c){
+  const specific={
+    tree:'核实分支合并、未推送提交、暂存、未跟踪及忽略项。只由仓库维护者按工作树规范处理。',
+    copy:'检查有无独有修改、未提交的代码、未跟踪文件和仍被使用的副本。',
+    release:'核对当前运行、上一回退、保护版本及保留数量。由项目版本工具处理。',
+    artifact:'核实交付去向、验收记录和回退需要。由项目制品工具处理。',
+    dependency:'确认没有共用者，再按项目缓存规则核对。不能直接删除共享缓存。',
+    'file-partial':'核对写入进程、中断记录、备份验收和唯一恢复副本。到期只复查。'
+  };
+  return [`XDocker 复核单 ${c.id}`,`处理方式  ${caseLabels[c.status]}`,
+    `项目  ${c.project||'待确认'}    负责人  ${c.owner}`,`复查时间  ${stationTime(c.due)}（北京时间）`,
+    `原路径  ${c.path}`,`原因  ${c.reason}`,c.resource?`资源编号  ${c.resource}`:'',
+    '核实原任务、属主、目录身份、进程、锁、服务和挂载。使用中或证据不全时保留。',
+    specific[c.category]||'检查是否含独有代码、业务数据、备份或必要证据。只处理已确认归属的对象。',
+    '本单仅请求复核，不授权删除。按项目要求另行取得回收授权。处理后附上结果和工具回执，保留项注明下次复查时间。'
+  ].filter(Boolean).join('\n');
+}
 function tempGuide(){
   const p=tempUI.data.reviews?.policy;
   tempDialog('如何清理临时资源',`<p>${tempEligibility(tempUI.data.report)}</p>

@@ -322,15 +322,18 @@ def protect_changes(state, report):
         for rec in db.execute("""SELECT DISTINCT parent FROM seen WHERE file=1 AND parent!=''
                                  AND (last>? OR ended>?)""",(when[0],when[0])):
             recent.add(rec[0])
-        closed = set()
+        closed, modified = set(), set()
         ids = list(rows)
         for pos in range(0,len(ids),400):
             block = ids[pos:pos+400]
-            for rec in db.execute('SELECT n FROM seen WHERE ended IS NOT NULL AND n IN ('+
+            for rec in db.execute('SELECT n,last,ended FROM seen WHERE n IN ('+
                                   ','.join('?'*len(block))+')',block):
-                closed.add(rec['n'])
+                if rec['ended']:
+                    closed.add(rec['n'])
+                elif rec['last']>when[0]:
+                    modified.add(rec['n'])
         for key,row in rows.items():
-            if key in closed or row['id'] in recent:
+            if key in closed or key in modified or row['id'] in recent:
                 reason = '原路径已消失或替换，请重新盘点' if key in closed else '盘点后文件有变动，请重新盘点'
                 row['risks'] = [reason]+row['risks']
                 row.update(status='hold',eligible=False,changedSinceScan=True)

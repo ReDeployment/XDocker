@@ -449,6 +449,29 @@ class TemporaryTests(unittest.TestCase):
         self.assertEqual(other['job'],'')
         self.assertEqual(other['project'],'')
 
+    @unittest.skipUnless(sys.platform=='linux','native Linux observer')
+    def test_private_change_only_marks_the_parent_and_tmp_is_not_a_separate_job(self):
+        import temporary_tracking as tr
+        from temporary_watch import Observer
+        self.prepare()
+        folder = self.build/'job.alone'
+        folder.mkdir()
+        original = self.scan_files()
+        ob = Observer(self.station,self.data)
+        self.addCleanup(ob.close)
+        ob.refresh()
+        (folder/'tmp').mkdir()
+        ob.poll(.2)
+        original = self.scan_files()
+        (folder/'tmp'/'test-secret.json').write_text('never-read')
+        ob.poll(.2)
+        tr.protect_changes(self.station,original)
+        row = next(r for r in original['rows'] if r['path']==str(folder))
+        self.assertTrue(row['changedSinceScan'])
+        self.assertFalse(row['eligible'])
+        self.assertEqual(tr.history(self.station,dict(q='job.alone'))['total'],1)
+        self.assertEqual(tr.history(self.station,dict(q='test-secret'))['total'],0)
+
     def test_tracking_does_not_follow_replaced_parent_or_equate_gaps_with_absence(self):
         self.prepare()
         child = self.job/'tmp'

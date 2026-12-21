@@ -250,7 +250,11 @@ function tempCaseDialog(c){
   const ops=c.status==='isolated'?['restore',...(c.due&&c.due<=Date.now()/1000?['purge']:[])]:c.status==='queued'?['cancel']:
     ['project','retain','blocked'].includes(c.status)?['close']:[];
   const foot=tempUI.data.writable?`<div class="tmp-actions">${ops.map(k=>`<button data-case-op="${k}" data-id="${esc(c.id)}">${opLabels[k]}</button>`).join('')}</div>`:'';
-  tempDialog('处理详情',tempDL(fields)+foot);
+  const record=['project','retain','blocked'].includes(c.status)?`<details class="tmp-help"><summary>项目复核清单</summary>
+    <p>把下面的内容交给项目负责人核对。此处不会发送通知，也不会移动文件。</p>
+    <textarea class="tmp-checklist" aria-label="项目复核清单" readonly rows="9">${esc(tempHandoff(c))}</textarea>
+    <button data-tmp="select-checklist">全选清单</button></details>`:'';
+  tempDialog('处理详情',tempDL(fields)+record+foot);
 }
 const policyFields={failedHours:['失败任务保留小时',24],mediaDays:['截图录像保留天数',3],reportDays:['报告保留天数',7],
   artifactDays:['构建产物复查天数',7],releases:['近期发布保留数',5],backupDays:['验收后归档天数',14],
@@ -545,6 +549,9 @@ document.addEventListener('click',e=>{
   if(!btn||btn.disabled)return;
   const d=btn.dataset,ui=tempUI;
   if(d.tmp==='reload'||d.tmp==='scan')return tempRead(d.tmp==='scan');
+  if(d.tmp==='select-checklist'){
+    const text=$('tmp-dialog').querySelector('.tmp-checklist');text.focus();text.select();return;
+  }
   if(d.tmp==='guide')return tempGuide();
   if(d.tmp==='range')return tempJournalHelp();
   if(d.tmp==='file-preview')return tempFilePreview();

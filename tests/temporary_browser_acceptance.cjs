@@ -187,6 +187,9 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await page.keyboard.press('Escape');await click('[data-tmp=preview]');await review();
   await $('[data-tmp-review]').waitFor();await layout();await click('[data-tmp-review]');
   assert.match(await $('#tmp-dialog').innerText(),/待核对切换结果/);
+  await click('#tmp-dialog details summary');await click('[data-tmp=select-checklist]');
+  assert.ok((await $('.tmp-checklist').inputValue()).includes(rows[0].path));
+  assert.match(await $('.tmp-checklist').inputValue(),/不授权删除/);await layout();
   await click('[data-case-op=close]');await click('#tmp-confirm .primary');
   await $('[data-tmp-pending][aria-busy=true]').waitFor();
   assert.equal(await $('[data-tmp-review]').count(),0);await layout();
