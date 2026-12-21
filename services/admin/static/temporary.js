@@ -375,6 +375,7 @@ function tempDetails(r){
     const types={...tempFileKinds,other:'其他普通文件',protected:'仅统计的受保护内容'};
     pairs.push(['文件构成',Object.entries(r.files).map(([k,[n,size]])=>types[k]+' '+n+' 项（'+stationSize(size)+'）').join('、')]);
   }
+  if(r.protectedGroups)pairs.push(['其中仅统计的分类',tempProtectedSummary(r)]);
   if(r.lease)pairs.push(['资源编号',r.lease.resource],['登记引用',r.lease.active+' 个任务使用中 · '+r.lease.uncertain+' 个待核实']);
   if(r.category)pairs.push(['托管用途',tempCategories[r.category]||r.category]);
   if(r.case)pairs.push(['复核记录',caseLabels[r.case.status]],['复查时间',stationTime(r.case.due)]);

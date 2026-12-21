@@ -12,10 +12,13 @@ from build_config import private
 from host_metrics import read_json
 from resource_leases import registry, STORE
 from temporary_scan import directory, extra_mount, fingerprint
-from temporary_scope import file_type, safe_name
+from temporary_scope import file_type, safe_name, summary_group, visible_file
 
 STORE_NAME = 'temporary-history.sqlite3'
 NS = 10**9
+# Filter before sorting, pagination and search. Older private indexes can contain names
+# which current discovery only counts. Never expose them by requesting an old number.
+VISIBLE = "(file=0 OR visible_file(path))"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS seen(
@@ -50,6 +53,7 @@ def index(state, *, write=False, timeout=4):
     with closing(sqlite3.connect(path.as_uri()+('?mode=rw' if write else '?mode=ro'),
                                uri=True, timeout=timeout)) as db:
         db.row_factory = sqlite3.Row
+        db.create_function('visible_file',1,visible_file,deterministic=True)
         if write and not db.execute("SELECT 1 FROM sqlite_master WHERE name='seen'").fetchone():
             db.executescript(SCHEMA)
         if write:
@@ -72,6 +76,8 @@ def ended(db, path, at, reason='missing'):
 def observe(db, path, kind, ident, size, at, origin, *, parent='', file=False, job='', project='',
             scanned=False, birth=False):
     """One entry per lifetime, not per write. Stale scans cannot reopen a more recent exit."""
+    if file and not visible_file(path):
+        return None
     token = '-'.join(map(str,ident[:3])) if ident else ''
     modified = ident[3] if ident else None
     before = current(db,path)
@@ -141,7 +147,7 @@ def reconcile(state, scanner, report, started):
     with index(state) as db:
         first = not db.execute("SELECT 1 FROM settings WHERE key='baseline'").fetchone()
         pending = [(r['path'],r['identity']) for r in db.execute(
-            'SELECT path,identity FROM seen WHERE ended IS NULL AND last<=?',(started,)) if r['path'] not in present]
+            'SELECT path,identity FROM seen WHERE ended IS NULL AND last<=? AND '+VISIBLE,(started,)) if r['path'] not in present]
     missing = []
     for name, identity in pending:
         path = Path(name)
@@ -195,7 +201,7 @@ def summary(state):
         row = db.execute("""SELECT count(*) AS total, count(ended) AS gone, count(*) FILTER(WHERE file=1) AS files,
                  count(*) FILTER(WHERE origin='baseline') AS baselineCount,
                  count(*) FILTER(WHERE origin!='baseline') AS arrivals,
-                 count(*) FILTER(WHERE ended IS NULL AND scanned!=last) AS pending FROM seen""").fetchone()
+                 count(*) FILTER(WHERE ended IS NULL AND scanned!=last) AS pending FROM seen WHERE """+VISIBLE).fetchone()
         return dict(ready=True,watch=watch,**times,**dict(row))
 
 
@@ -231,6 +237,7 @@ def history(state, args):
         search = "r.path || ' ' || coalesce(r.owner,'') || ' ' || r.id || ' ' || coalesce(l.project,'') || ' ' || coalesce(r.tool,'')"
     else:
         table = 'seen'
+        where.append(VISIBLE)
         cols = """n,path,kind,parent,file,origin,first/1000000000 AS first,last/1000000000 AS last,modified/1000000000 AS modified,
                   size,job,project,ended/1000000000 AS ended,result,scanned/1000000000 AS scanned,scanned!=last AS changed"""
         order = 'seen.first DESC,n DESC'
@@ -277,7 +284,7 @@ def capture_job(state,path,job,project,*,kind='job'):
                 st = entry.stat(follow_symlinks=False)
                 if st.st_dev != identity[0]:
                     continue
-                if stat.S_ISDIR(st.st_mode) and depth<4:
+                if stat.S_ISDIR(st.st_mode) and depth<4 and not summary_group(entry.name):
                     walk(folder/entry.name,depth+1)
                 elif stat.S_ISREG(st.st_mode):
                     category = file_type(entry.name,True)
@@ -372,6 +379,7 @@ def advise(report, now, complete=True):
                 '任务中断，需核实现场','回执无效','回执不可读','回执格式无效','回执路径或属主不符',
                 '续租中断，需核实使用者','托管内容、锁或回执不符合要求','进程、挂载或目录核对不完整'}
     protected = {'含数据、配置或回退线索','含 Git 元数据','含硬链接','含特殊文件','含源码线索',
+                 '含业务数据或附件暂存区','含源码、文档或样例资源','含依赖缓存或浏览器环境',
                  '外部软链','存在未确认推送的提交','包含独立资源','有本地修改或未跟踪文件'}
     for row in report.get('rows',[]):
         lease,risks = row.get('lease') or {}, set(row.get('risks',[]))
@@ -412,7 +420,7 @@ def file_preview(state,report,records,ids):
     with index(state) as db:
         last = db.execute("SELECT value FROM settings WHERE key='scan'").fetchone()
         check(last and last[0]//NS==report.get('tracking',{}).get('at'),'请等待重新盘点完成')
-        files = [db.execute('SELECT * FROM seen WHERE n=? AND file=1',(key,)).fetchone() for key in ids]
+        files = [db.execute('SELECT * FROM seen WHERE n=? AND file=1 AND '+VISIBLE,(key,)).fetchone() for key in ids]
     for f in files:
         check(f and not f['ended'] and f['last']==f['scanned']==last[0],'文件已变化、消失或未盘点，请重新盘点')
         parent = owners.get(f['parent'])

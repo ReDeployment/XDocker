@@ -6,7 +6,8 @@ const rows=Array.from({length:47},(_,i)=>({
   id:'item-'+i, path:'/data/runtime/example/job.'+i+'-a-long-name-for-a-very-narrow-screen',
   project:'app',name:'示例项目',group:'a',workspace:'DemoWorkspace',size:100000-i,
   modified:1720000000,firstSeen:1720000001,origin:i?'event':'baseline',decision:i?'review':'active',
-  holders:i?[]:['容器 demo（运行中）'],step:i?'核实归属':'等待使用者归还',files:{media:[1,4096]},risks:['核实任务'],status:'review',kind:i===46?'tree':'job'
+  holders:i?[]:['容器 demo（运行中）'],step:i?'核实归属':'等待使用者归还',files:{media:[1,4096],protected:[6,24576]},
+  protectedGroups:{business:[1,4096],source:[2,8192],environment:[3,12288]},risks:['核实任务'],status:'review',kind:i===46?'tree':'job'
 }));
 const leases={at:1720000000,entries:rows.map((_,i)=>({resource:'cache',path:'/runtime/go-cache',
   kind:'cache',job:'task-'+i,project:'demo',source:i?'terminal':'agy',active:1,uncertain:1,
@@ -110,9 +111,11 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   assert.equal(await $('[data-tmp-item]').count(),1);
   await click('[data-tmp-detail]');await layout();
   assert.match(await $('#tmp-dialog').innerText(),/容器 demo/);
+  assert.match(await $('#tmp-dialog').innerText(),/业务或附件暂存 1 项.*源码、文档与样例 2 项.*依赖缓存与浏览器环境 3 项/);
   await click('[data-tmp-files]');await $('[data-tmp=retry-history]').waitFor();await click('[data-tmp=retry-history]');
   await $('[data-file-check="1"]').waitFor();await layout();
   assert.equal(await $('[data-file-check]').count(),19);
+  assert.match(await $('.tmp').first().innerText(),/仅统计，不列明细/);
   await click('[data-tmp=range]');await layout();await page.keyboard.press('Escape');
   await click('[data-file-check="1"]');await click('[data-tmp-page="2"]');
   await click('[data-file-check="21"]');await click('[data-tmp=file-preview]');

@@ -2,6 +2,7 @@
 
 Names select things to examine. They never confer project ownership or removal rights.
 """
+from functools import lru_cache
 from pathlib import Path
 import os
 import re
@@ -32,6 +33,41 @@ KINDS = {'scratch': {'.tmp','.log','.out','.trace','.temp'},
          'partial': {'.part','.partial','.crdownload'}}
 TEMP_OUTPUT = re.compile(r'(?i)(?:^|[-_.])(?:test|screenshot|snapshot|e2e|trace|playwright|'
                          r'coverage|report|result|junit|benchmark|recording|temp|tmp|verify)(?:[-_.]|$)')
+
+
+# These folders often live *inside* a scratch directory. A report-looking filename there
+# does not establish that it is a generated report. Preserve counts without listing names.
+SUMMARY_GROUPS = {
+    'source': frozenset({'testdata','test-data','test_data','fixtures','__fixtures__','__snapshots__',
+                         'docs','examples','samples','mockdata','assets','static','public'}),
+    'environment': frozenset({'gomodcache','gomod','go-mod','gopath','go-cache','go-build','gocache',
+                              'node_modules','.pnpm-store','site-packages','dist-packages','venv','.venv',
+                              '.cache','__pycache__','shared_proto_db','vendor','browser-profile'}),
+    'business': frozenset({'attachments','mail-attachments','attachments-staging','mail-attachments-staging',
+                           'uploads','user-uploads','customer','customers','tenants','accounts','orders',
+                           'order','payments','paid','billing','payment','userdata','user-data'})
+}
+SUMMARY_NAMES = {name:category for category,names in SUMMARY_GROUPS.items() for name in names}
+
+
+def summary_group(name):
+    lower = name.lower()
+    if lower.startswith(('playwright_chromiumdev_profile-','playwright_firefoxdev_profile-',
+                         'playwright_webkitdev_profile-')) or lower.endswith(('.dist-info','.egg-info')):
+        return 'environment'
+    if lower.startswith(('tenant-','tenant_','mail-attachments-')):
+        return 'business'
+    return SUMMARY_NAMES.get(lower)
+
+
+@lru_cache(maxsize=4096)
+def summary_parent(folder):
+    return any(summary_group(part) for part in folder.split('/') if part)
+
+
+def visible_file(path):
+    """Applies to retained observations from earlier builds too. No rewrite of the old evidence."""
+    return not summary_parent(os.fspath(path).rpartition('/')[0])
 
 
 def safe_name(name):
