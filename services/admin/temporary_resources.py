@@ -206,7 +206,8 @@ def register_temporary(app, state, audit):
                         policy = retention.change_policy(root,body['previous'],body['values'])
                         return after_action(dict(policy=policy),action,root,audit)
                     if action=='case':
-                        return after_action(retention.case_action(root,body,now),action,root,audit)
+                        snapshot = read(root/'temporary.json') if body['operation']=='purge' else None
+                        return after_action(retention.case_action(root,body,now,snapshot),action,root,audit)
                 except ValueError as exc:
                     return jsonify(error=str(exc)),409
             report = read(root/'temporary.json')

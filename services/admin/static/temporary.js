@@ -241,7 +241,7 @@ function tempCaseDialog(c){
     ['负责人',c.owner],['处理原因',c.reason],['处理方式',c.mode==='auto'?'自动':'人工'],['最近状态',caseLabels[c.status]+' · '+c.detail],
     ['更新时间',stationTime(c.changed)],['复查或到期',stationTime(c.due)]];
   if(c.isolated)fields.push(['隔离路径',c.isolated]);
-  const ops=c.status==='isolated'?['restore',...(c.due<=Date.now()/1000?['purge']:[])]:c.status==='queued'?['cancel']:
+  const ops=c.status==='isolated'?['restore',...(c.due&&c.due<=Date.now()/1000?['purge']:[])]:c.status==='queued'?['cancel']:
     ['project','retain','blocked'].includes(c.status)?['close']:[];
   const foot=tempUI.data.writable?`<div class="tmp-actions">${ops.map(k=>`<button data-case-op="${k}" data-id="${esc(c.id)}">${opLabels[k]}</button>`).join('')}</div>`:'';
   tempDialog('处理详情',tempDL(fields)+foot);
@@ -267,8 +267,9 @@ function tempPolicies(config){
       ${Object.entries(policyFields).map(([name,[title,min]])=>`<label>${title}
         <input type="number" name="${name}" value="${esc(draft[name])}" min="${min}" max="${name.endsWith('Hours')?8760:365}" step="1" required ${tempUI.data.writable?'':'disabled'}></label>`).join('')}
       ${tempUI.data.writable?'<div class="tmp-actions"><button class="primary">核对修改</button><button type="reset">恢复已保存值</button></div>':'<span>只读权限</span>'}
-    </form><div class="station-note">成功的临时文件可立即复核。失败任务从结束和最近修改中较晚的时间起算。续租中断、扫描不全或归属不明时保留。</div>
+    </form><div class="station-note">从任务结束和文件最近修改中较晚的时间起算。多条保留规则同时适用时，按最晚到期时间执行。恢复原位置无需等到期，仍须核实归属和占用。</div>
     <details class="tmp-help"><summary>项目和备份的保留边界</summary>
+    <p>成功任务的普通临时文件可立即复核。失败任务的截图、录像和报告还要满足各自的保留期限。续租中断、扫描不全或归属不明时保留。</p>
     <p>项目制品由项目工具回收。最近发布数量是保留建议，当前、上一和额外保护版本始终保留。备份必须先确认验收、恢复副本和归档去向，未完成文件到期仅提醒复核。</p>
     <p>只有 XDocker 专门分配的可丢弃目录能申请隔离，移除前再复核。已有项目、工作树、未推送代码、数据库、共享缓存和运行目录不会自动加入。</p></details>`);
 }
