@@ -434,7 +434,8 @@ def file_preview(state,report,records,ids):
               and st.st_mtime_ns==f['modified'] and st.st_blocks*512==f['size'],
               '文件身份或内容已变化，请重新盘点')
         row = dict(id=f['n'],path=str(path),identity=ident,kind='file',category='file-'+f['kind'],
-                   size=f['size'],eligible=False,project=f['project'],job=(parent or {}).get('job'))
+                   size=f['size'],eligible=False,project=f['project'],job=(parent or {}).get('job'),
+                   modified=st.st_mtime_ns//NS,parent=f['parent'])
         case = cases.get(retention.case_id(row))
         if case:
             row['case'] = dict(id=case['id'],version=case['version'],status=case['status'])

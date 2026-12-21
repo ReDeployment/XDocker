@@ -28,6 +28,7 @@ function tempActions(rows){
       <button data-tmp="guide">如何清理</button></div>
     <div class="tmp-summary-note">自动回收${policy?policy.automatic?'仅对开启后新托管的目录生效':'已关闭':'状态未知'} ·
       ${tracked?.watch?.running?'实时追踪中':'实时追踪待核实'} · 历史存量 ${tracked?.baselineCount??'—'} 项 ·
+      <button data-tmp-nav="project-review" class="tmp-link">项目待办 ${reviewPending()} 张</button> ·
       <button data-tmp-nav="reviews" class="tmp-link">到期复查 ${cases.filter(c=>c.overdue).length} 项</button> ·
       <button data-tmp-nav="tracking" class="tmp-link">查看文件追踪</button></div>`);
 }
@@ -52,9 +53,9 @@ function tempGuide(){
   const p=tempUI.data.reviews?.policy;
   tempDialog('如何清理临时资源',`<p>${tempEligibility(tempUI.data.report)}</p>
     <h4>手动清理托管目录</h4><p>清理中心 → 可申请隔离 → 勾选 → 回收预览 → 申请隔离托管目录。核验通过后可在回收站恢复。隔离至少 ${p?.isolationHours??24} 小时且满足保留期后，才可再次确认永久移除。</p>
-    <h4>处理历史目录和散落文件</h4><p>先看详情里的使用者、保护原因和文件构成。只想处理单个日志或截图时，进入文件追踪勾选文件，点「复核所选文件」。登记负责人、原因和复查期限，由项目工具完成核实和回收，再到处理记录核实原路径。登记不会删文件或通知他人。</p>
+    <h4>处理历史目录和散落文件</h4><p>查看详情里的使用者、保护原因和文件构成。勾选目录或到文件追踪勾选单个文件，点「发起项目复核」。确认责任项目后到「项目复核」查看领取人、回复、清理权限和回执。无人领取时可复制复核单。人工转录不能授权清理。</p>
     <h4>后续自动回收${p?p.automatic?'已开启':'已关闭':'状态未知'}</h4><p>任务用 xdocker-resource allocate 单独分配可丢弃目录。节点维护者另行启用后，仅对启用后新增、到期、无引用且核验完整的托管目录自动隔离和复查移除。历史目录和手工隔离项不会追加入自动移除。项目工具自己的收尾独立执行。</p>
-    <div class="tmp-actions"><button data-tmp-nav="cleanup">清理中心</button><button data-tmp-nav="tracking">文件追踪</button><button data-tmp-nav="policy">回收策略</button></div>`);
+    <div class="tmp-actions"><button data-tmp-nav="cleanup">清理中心</button><button data-tmp-nav="project-review">项目复核</button><button data-tmp-nav="tracking">文件追踪</button><button data-tmp-nav="policy">回收策略</button></div>`);
 }
 function tempJournalQuery(f){
   const scope=f.scope||'all';
@@ -132,6 +133,7 @@ function tempTracking(){
     <label><input type="checkbox" id="tmp-files-all" class="tmp-check" ${checkAll?'checked':''} ${!choices.length?'disabled':''}> 本页可复核文件</label>
     <span>已选 ${sel.size} 个文件 · 仅登记，不移动</span>
     <button data-tmp="unselect-files" ${sel.size?'':'disabled'}>清空</button>
+    ${ui.data.writable&&!reviewStopped()?`<button data-project-start="files" ${sel.size&&!ui.busy?'':'disabled'}>发起项目复核</button>`:''}
     <button class="primary" data-tmp="file-preview" ${sel.size&&!ui.busy?'':'disabled'}>复核所选文件</button></div>`:'';
   const empty=cached?.error?`<p role="alert" class="empty">${esc(cached.error)} <button data-tmp="retry-history">重试</button></p>`:
     !result?'<p class="empty" role="status">正在读取追踪记录…</p>':
@@ -139,7 +141,7 @@ function tempTracking(){
   const body=items.map((r,i)=>`<li>
     ${tempFileSelectable(r)?`<input class="tmp-check" type="checkbox" data-file-check="${r.n}" aria-label="复核 ${esc(r.path)}" ${sel.has(r.n)?'checked':''}>`:'<span></span>'}
     <div><strong>${esc(r.path.split('/').pop())}</strong><small>${esc(r.path)}</small>
-      <small>${esc(tempFileKinds[r.kind]||tempKinds[r.kind]||leaseKinds[r.kind]||r.kind)} · ${esc(r.project||'项目待核实')}</small></div>
+      <small>${esc(tempFileKinds[r.kind]||tempKinds[r.kind]||leaseKinds[r.kind]||r.kind)} · ${esc(r.project||'项目待核实')}</small>${r.file&&!r.ended?reviewFile(r):''}</div>
     <div>${esc(tempPeriods[r.origin])}<small>${stationTime(r.first)}</small></div>
     <div>${tempTraceStatus(r)}<small>${r.ended?stationTime(r.ended):r.removed?stationTime(r.removed):stationSize(r.size)}</small></div>
     <button data-trace-detail="${i}">详情</button></li>`).join('');

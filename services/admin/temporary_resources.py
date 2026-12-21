@@ -14,6 +14,7 @@ from project_identity import identities
 from workstation import enabled
 from resource_leases import ledger_view, task_coverage
 import retention
+import project_review
 import temporary_tracking as tracking
 
 INTERVAL = 6 * 3600
@@ -217,6 +218,9 @@ def register_temporary(app, state, audit):
                 fields = {'preview': {'action','revision','ids'},
                           'decide': {'action','revision','ids','token','decision','owner','reason','days'},
                           'policy': {'action','previous','values'}, 'case': {'action','operation','id','version'}}
+                fields['review-action'] = {'action','id','version','operation','data'}
+                fields['review-open'] = fields['file-review-open'] = {
+                    'action','revision','ids','token','project','confirmed','owner','reason','days'}
                 fields.update({'file-preview':fields['preview'],'file-decide':fields['decide']})
                 if not isinstance(action,str) or set(body) != fields.get(action):
                     return jsonify(error='不支持的处理方式或字段'), 400
@@ -226,6 +230,9 @@ def register_temporary(app, state, audit):
                     if action=='policy':
                         policy = retention.change_policy(root,body['previous'],body['values'])
                         return after_action(dict(policy=policy),action,root,audit)
+                    if action=='review-action':
+                        result = project_review.admin(root,body,now)
+                        return after_action(result,action,root,audit)
                     if action=='case':
                         snapshot = read(root/'temporary.json') if body['operation']=='purge' else None
                         return after_action(retention.case_action(root,body,now,snapshot),action,root,audit)
@@ -249,7 +256,8 @@ def register_temporary(app, state, audit):
                     item.update(status='hold', risks=['资源登记不可读']+item['risks'])
             if request.method == 'POST':
                 try:
-                    files = action in ('file-preview','file-decide')
+                    snapshot = report
+                    files = action in ('file-preview','file-decide','file-review-open')
                     if files:
                         report,result = tracking.file_preview(root,report,reviews,body['ids'])
                         if action=='file-decide' and body['decision'] not in ('retain','project'):
@@ -265,8 +273,11 @@ def register_temporary(app, state, audit):
                             return jsonify(error='已重新盘点，请重新预览'),409
                         if not files:
                             grouped(items,identities(app))
-                        done = retention.decide(root,report,result,reviews['policy'],body,now)
-                    return after_action(done,body['decision'],root,audit)
+                        if action in ('review-open','file-review-open'):
+                            done = project_review.assign(root,snapshot,report,result,reviews,body,now)
+                        else:
+                            done = retention.decide(root,report,result,reviews['policy'],body,now)
+                    return after_action(done,body.get('decision',action),root,audit)
                 except ValueError as exc:
                     return jsonify(error=str(exc)), 400 if action in ('preview','file-preview') else 409
                 except OSError:
@@ -274,6 +285,12 @@ def register_temporary(app, state, audit):
             index = identities(app)
             grouped(items, index)
             warnings = list(report.get('warnings', []))
+            if reviews is not None:
+                try:
+                    project_review.display(root,report,reviews,now)
+                except project_review.ERRORS:
+                    reviews['projects'] = None
+                    warnings.append('项目复核信息暂不可用，请刷新后核对项目登记和复核凭据')
             fresh = bool(report and 0<=now-report.get('at',0)<=INTERVAL+RETRY)
             if not fresh:
                 for item in items:
