@@ -395,6 +395,33 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(self.view(now=late+864000)[0]['outcome'],'interrupted')
         self.assertTrue(job.exists())
 
+    def test_report_settlement_is_project_scoped_and_never_renews(self):
+        leases.register(self.state,self.base,'cache',self.cache)
+        self.current.return_value = self.user
+        leases.register(self.state,self.base,'cache',self.cache)
+        def settle():
+            with leases.registry(self.state,write=True) as db:
+                leases.reconcile_open(self.state,db,project=self.owner['project'])
+                return {row['job']:(row['released'],row['heartbeat']) for row in db.execute('SELECT * FROM leases')}
+        with patch.object(leases.time,'time',return_value=self.now+120), patch.object(leases,'occupied',return_value=True):
+            untouched = settle()
+        self.assertTrue(all(end is None and beat < self.now+120 for end,beat in untouched.values()))
+        with database(self.state,write=True) as db:
+            db.execute("UPDATE jobs SET status='done',ended=?",(self.now,))
+            db.execute("UPDATE jobs SET project='Other' WHERE id=?",(self.owner['id'],))
+        with patch.object(leases,'occupied',return_value=False):
+            self.assertEqual(settle(),untouched)
+            with database(self.state,write=True) as db:
+                db.execute("UPDATE jobs SET project=?,scope='/wrong.scope' WHERE id=?",
+                           (self.owner['project'],self.owner['id']))
+            self.assertEqual(settle(),untouched)
+            with database(self.state,write=True) as db:
+                db.execute("UPDATE jobs SET scope='/xdockerwork.slice/xdjob-'||id||'.scope' WHERE id=?",
+                           (self.owner['id'],))
+            after = settle()
+        self.assertEqual(after[self.owner['id']][0],self.now)
+        self.assertEqual(after[self.user['id']],untouched[self.user['id']])
+
     def test_pending_references_remain_when_job_missing(self):
         leases.register(self.state,self.base,'cache',self.cache)
         with database(self.state,write=True) as db:

@@ -55,6 +55,15 @@ class ArtifactTests(unittest.TestCase):
         with lease.registry(self.state, write=True) as db:
             db.execute("UPDATE leases SET released=?,outcome='done'", (when or int(time.time()),))
 
+    def end_before_monitor(self, job):
+        ended = int(time.time())
+        with lease.database(self.state, init=True) as db:
+            db.execute("INSERT INTO jobs(id,project,status,ended,scope) VALUES(?,?,'done',?,?)",
+                       (job['id'],job['project'],ended,'/user/xdockerwork.slice/xdjob-'+job['id']+'.scope'))
+        with lease.registry(self.state,write=True) as db:
+            db.execute('UPDATE leases SET released=NULL,outcome=NULL WHERE job=?', (job['id'],))
+        return ended
+
     def call(self, data, generation=0, key=None, request=None):
         if data['action'] != 'status':
             data = dict(data, generation=generation, request_id=request or 'test-'+str(generation))
@@ -137,6 +146,8 @@ class ArtifactTests(unittest.TestCase):
     def test_transfer_fails_closed(self):
         with self.assertRaises(ValueError):
             self.call(self.transfer)
+        with lease.database(self.state, init=True):
+            pass  # No corresponding scheduler record.
         with lease.registry(self.state, write=True) as db:
             db.execute('UPDATE leases SET released=NULL')
         self.src.rename(self.dest)
@@ -160,6 +171,27 @@ class ArtifactTests(unittest.TestCase):
         (self.dest/'.xdocker-receipt.json').write_text(json.dumps(dict(self.receipt,extra=True)))
         with self.assertRaises(ValueError):
             self.call(self.transfer)
+
+    def test_first_transfer_settles_only_after_scope_exit_and_rolls_back_on_conflict(self):
+        ended = self.end_before_monitor(self.owner)
+        self.src.rename(self.dest)
+        status = dict(action='status',resource_id=self.source['resource_id'])
+        with patch.object(lease,'occupied',return_value=True):
+            with self.assertRaisesRegex(ValueError, '未确认构建结束'):
+                self.call(self.transfer)
+        with patch.object(lease,'occupied',return_value=False):
+            self.assertIsNone(self.call(status)['released'])
+            with self.assertRaisesRegex(ValueError, '不匹配'):
+                self.call(dict(self.transfer,tool_id='wrong'))
+            self.assertIsNone(self.call(status)['released'])
+            result = self.call(self.transfer)
+        self.assertEqual(result['released'],ended)
+        self.assertEqual(result['resource_id'],self.source['resource_id'])
+        with patch.object(api,'reconcile_open',side_effect=AssertionError('must not settle twice')):
+            self.assertTrue(self.call(self.transfer)['replayed'])
+            self.assertEqual(self.call(status)['released'],ended)
+            with self.assertRaisesRegex(ValueError, '登记已变化'):
+                self.call(self.transfer,request='late')
 
     def test_reference_snapshot_atomic_and_optimistic(self):
         self.src.rename(self.dest)
@@ -272,7 +304,7 @@ class ArtifactTests(unittest.TestCase):
             job_rid = lease.register(self.state,self.base,'job',src)
             shutil.rmtree(src)
             lease.confirm_absent(self.state,self.base,job['id'],src,job_rid)
-        self.finish()
+        self.end_before_monitor(job)
         trace.update(status='succeeded',finished_at='2026-12-21',artifact_sha256=version,cleanup_pending=False)
         record = home/'executions'/(tool+'.json')
         record.write_text(json.dumps(trace))
@@ -280,22 +312,34 @@ class ArtifactTests(unittest.TestCase):
         key = self.state/'plugin'
         with patch.object(core, 'PLUGIN', base):
             self.grant(project=project,instance='home',root=root,adapter='framework',client=key)
-            self.assertFalse(core.collect_registered(self.state,self.base))
+            with patch.object(lease,'occupied',return_value=False):
+                for change in (dict(xdocker_resource_id='0'*32),dict(xdocker_completion_pending=True),
+                               dict(registration_pending='source')):
+                    with self.subTest(change=change):
+                        record.write_text(json.dumps(dict(trace,**change)))
+                        with self.assertRaisesRegex(ValueError, '插件回执与登记不符'):
+                            self.call(dict(action='sync'),0,key)
+                        self.assertEqual(self.call(dict(action='status'),key=key)['generation'],0)
+                record.write_text(json.dumps(dict(trace,xdocker_resource_id=job_rid)))
+                linked = self.call(dict(action='sync'),0,key)['evidence']['linked']
             view = lease.ledger_view(self.state,[],int(time.time()))
             item = view['lifecycle']['deliveries'][0]
+            self.assertEqual(linked,[item['resource']])
             self.assertNotEqual(item['resource'], job_rid)
             self.assertEqual(item['derived_from'], job_rid)
             self.assertEqual(item['roles'], ['current'])
             self.assertNotIn('secret',str(view))
             self.assertEqual(self.call(dict(action='sync'),1,key)['evidence']['linked'],[])
+            self.assertFalse(core.collect_registered(self.state,self.base))
             (root.parent/'current').unlink()
             self.assertTrue(core.collect_registered(self.state,self.base))
             self.assertEqual(self.call(dict(action='status'),key=key)['references']['current'],version)
             with self.assertRaises(ValueError):
-                self.call(self.refs,2,key)
+                self.call(self.refs,3,key)
             self.assertTrue((root/version).is_dir())
 
     def test_automatic_core_links_existing_id_without_inferring_a_delete(self):
+        self.end_before_monitor(self.owner)
         self.src.rename(self.dest)
         (self.root/'.switch.lock').touch(mode=0o600)
         (self.releases.parent/'current').symlink_to('releases/'+self.name)
@@ -306,7 +350,7 @@ class ArtifactTests(unittest.TestCase):
         p.chmod(0o600)
         with lease.registry(self.state,write=True) as db:
             db.execute("UPDATE artifact_clients SET adapter='core'")
-        with patch.object(core,'ROOT',self.root):
+        with patch.object(core,'ROOT',self.root), patch.object(lease,'occupied',return_value=False):
             self.assertEqual(self.call(dict(action='sync'))['evidence']['linked'],[self.source['resource_id']])
             self.assertEqual(self.call(dict(action='status'))['references']['current'],self.name)
             shutil.rmtree(self.dest)

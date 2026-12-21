@@ -83,6 +83,12 @@ JSON
 
 `evidence.linked` 仅包含本次新关联的制品编号。已关联、早期无回执或存在歧义的版本可能返回空数组。此时检查 `references` 和登记详情。核对失败沿用原记录，不能凭路径消失自行填充回收时间。客户端收到拒绝时保存待重试事件并保留现场。周期采集与主动调用可能同时发生，使用修订号处理冲突。
 
+任务结束后即可提交，无需等待定时采样。首次有效的 `sync`、`transfer`、`removed` 和 `core-reconcile` 在同一事务中核对凭据所属项目的未归还引用。只在调度号、项目和控制组一致、任务已结束且控制组已无进程时按调度结束时间归还。只读查询、成功重放和修订冲突不会触发归还。上报失败时本次归还也一并回滚。其他项目的借用由原调度链和采集器核实。
+
+若引用已同步但还查不到制品，先保留执行回执，按版本查 `status`。子进程未退出、旧工具缺少回执、同一秒内重建同一摘要或多条回执同时匹配时，先按名称保护。检查完现场后，只重试上报，例如在已登记的插件根目录执行 `px-plugin home sync backend`。不要重跑更新、回退或物理删除。
+
+新版 Framework 执行回执中的 `xdocker_resource_id` 必须与原工作目录编号相同。编号冲突、`registration_pending` 非空或 `xdocker_completion_pending` 为真时拒绝关联，保留原记录待复核。旧回执没有编号时仍须唯一匹配任务、执行号、目录身份、源码和制品摘要。
+
 - **Core** 在 `powerx-build` 和 `home_dev.py` 的更新、回退、保护清单变更完成且释放切换锁后调用 `sync`。`retire` 返回 `removed` 后提交同一资源号的 `removed`。早于本接口且已移交又被回收的开发版，可用 `core-reconcile`，字段为 `generation,request_id,resource_id,job_id,tool_id,revision,update,cleanup`。后两项只接收 `YYYYMMDD-HHMMSS-dev-<32位小写十六进制>` 归档名。严格核对两份已提交的 `switch.json`、恢复链、任务与版本摘要、两个目录确实消失、无保护或活跃引用。使用归档中的实际记录时间，事件另记补录时间。同一更新内即被回收的候选允许两项指向同一归档，要求 `action=update`、`result=unchanged` 或 `restored`、`cleanup=removed` 且候选与清理目标完全一致。仅有 `absent`、缺失记录或结果不符时拒绝。
 - **Framework** 在 `buildjob.Create / RecordSource` 主动登记原工作目录和所用缓存。`px-plugin home` 在 `Trace.Finish`、工作目录收尾、调度归还和运行切换完成后调用 `sync`。`cleanup` 确认删除后再调用 `removed`。项目应保留待处理事件。独立 Publisher、未登记插件及其他布局不能凭工具名称自动纳入。
 
