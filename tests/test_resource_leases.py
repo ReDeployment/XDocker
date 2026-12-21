@@ -145,6 +145,14 @@ class LeaseTests(unittest.TestCase):
         self.assertFalse(self.view())
         self.assertTrue(marker.exists())
 
+    def test_framework_inside_snapshot_keeps_one_budget_and_one_reference(self):
+        observer = self.observer(True)
+        self.make()
+        path, _, _ = self.framework_job()
+        rid = leases.register(self.state,self.base,'job',path)
+        observer.collect(final=True)
+        self.assertEqual([(r['resource'],r['job']) for r in self.view()],[(rid,self.owner['id'])])
+
     def test_container_build_does_not_claim_host_cache(self):
         observer = self.observer()
         path, marker, data = self.framework_job()

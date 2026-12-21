@@ -143,7 +143,7 @@ def scheduler_key(data, path, directory_stat, receipt_stat):
     return scheduled
 
 
-def receipt(fd, path, jobs, *, framework=None):
+def receipt_metadata(fd, path):
     for name in ('.xdocker-receipt.json', '.home-task.json'):
         try:
             file = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
@@ -164,16 +164,21 @@ def receipt(fd, path, jobs, *, framework=None):
             if location != str(path) or value.get('uid', os.getuid()) != os.getuid():
                 return None, '回执路径或属主不符'
             key = scheduler_key(value, path, os.fstat(fd), st)
-            job = jobs.get(key) if isinstance(key, str) else None
-            if not job or job['project'] != value.get('project'):
-                return None, '缺少匹配的调度记录'
-            if framework is not None and 'xdocker_job_id' in value and value.get('purpose') in (
-                    'home-backend', 'home-web-admin', 'publisher-native'):
-                framework.add(path)
-            return job, ''
+            return dict(key=key, project=value.get('project'), framework='xdocker_job_id' in value,
+                        purpose=value.get('purpose')), ''
         except (ValueError, OSError, RecursionError):
             return None, '回执格式无效'
     return None, ''
+
+
+def receipt(fd, path, jobs):
+    meta, error = receipt_metadata(fd, path)
+    if not meta:
+        return None, error
+    job = jobs.get(meta['key']) if isinstance(meta['key'], str) else None
+    if not job or job['project'] != meta['project']:
+        return None, '缺少匹配的调度记录'
+    return job, ''
 
 
 def references(docker, warnings):

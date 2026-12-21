@@ -9,7 +9,7 @@ import sys
 
 from build_config import locations, NODE_CONFIG
 from resource_leases import register, confirm_absent
-from temporary_scan import directory, receipt
+from temporary_scan import directory, receipt_metadata
 from workstation import CGROOT
 
 ERRORS = (OSError, ValueError, RuntimeError, sqlite3.Error, KeyError, TypeError)
@@ -48,12 +48,14 @@ class Observer:
         self.caches = set()
         self.framework = set()
         self.snapshot = snapshot
-        self.initial = set() if snapshot else self.names()
+        self.initial = self.names()
         self.warned = False
 
     def names(self):
         with directory(self.base) as fd:
-            return {name for name in os.listdir(fd) if re.fullmatch(r'(job\.|artifacts-)[\w-]+', name)}
+            # Snapshot roots and exported artifacts are managed synchronously by the worker.
+            pattern = r'job\.[0-9a-f]{64}' if self.snapshot else r'(job\.|artifacts-)[\w-]+'
+            return {name for name in os.listdir(fd) if re.fullmatch(pattern, name)}
 
     def warn(self):
         if not self.warned:
@@ -72,27 +74,35 @@ class Observer:
             previous = self.seen.get(path)
             if previous and os.path.samestat(st, previous[1]) and version == previous[2]:
                 return
-            owner, _ = receipt(fd, path, {self.key: dict(project=self.project)}, framework=self.framework)
-            if not owner:
+            meta, _ = receipt_metadata(fd, path)
+            if not meta or meta['key'] != self.key or meta['project'] != self.project:
+                return
+            if self.snapshot and not meta['framework']:
                 return
         rid = register(self.state, self.base, kind, path, runner_key=self.key)
         self.seen[path] = rid, st, version
+        if meta['framework'] and meta['purpose'] in ('home-backend', 'home-web-admin', 'publisher-native'):
+            self.framework.add(path)
+        else:
+            self.framework.discard(path)
 
     def collect(self, final=False):
-        if not self.snapshot:
-            names = self.names()
-            for path, (rid, _, _) in list(self.seen.items()):
-                if path.name.startswith('job.') and path.name not in names:
-                    if confirm_absent(self.state, self.base, self.key, path, rid):
-                        del self.seen[path]
-                        self.framework.discard(path)
-            for name in sorted(names-self.initial)[:64]:
-                try:
-                    self.observe_path(self.base/name)
-                except FileNotFoundError:
-                    continue
-                except ERRORS:
-                    self.warn()
+        names = self.names()
+        for path, (rid, _, _) in list(self.seen.items()):
+            if path.name.startswith('job.') and path.name not in names:
+                if confirm_absent(self.state, self.base, self.key, path, rid):
+                    del self.seen[path]
+                    self.framework.discard(path)
+        candidates = sorted(names-self.initial)
+        if len(candidates) > 64:
+            self.warn()
+        for name in candidates[:64]:
+            try:
+                self.observe_path(self.base/name)
+            except FileNotFoundError:
+                continue
+            except ERRORS:
+                self.warn()
         if final:
             return
         for path, st in locked_files(self.scope):

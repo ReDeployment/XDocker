@@ -130,7 +130,7 @@ function tempLeases(ledger){
       <strong>${esc(r.project)} · ${leaseKinds[r.kind]}<small>${esc(r.path)}</small>
         <small>${esc(r.source)} · 任务 ${esc(r.job.slice(0,10))}</small></strong>
       <div>${badge(leaseStates[r.outcome],r.outcome==='active'?'good':['done','released'].includes(r.outcome)?'blue':'warn')}
-        <small>${r.removed?'工具已回收目录':'当前使用 '+r.active+' 个任务 · 待核实 '+r.uncertain+' 个'}</small>
+        <small>${r.removed?'原路径已不存在':'当前使用 '+r.active+' 个任务 · 待核实 '+r.uncertain+' 个'}</small>
         <small>${r.released?'归还 ':'续租 '}${stationTime(r.released||r.heartbeat)}</small></div>
       <button data-tmp-lease="${esc(r.resource)}" data-job="${esc(r.job)}">详情</button>
     </li>`).join('')||'<li class="empty">暂无符合条件的登记。未登记的目录请到盘点列表复核。</li>'}</ul>
@@ -141,7 +141,7 @@ function tempLeaseDetails(r){
   const pairs=[['项目 / 来源',r.project+' · '+r.source],['资源',leaseKinds[r.kind]+' · '+r.path],
     ['资源编号',r.resource],['调度任务',r.job],['工具编号',r.tool||'—'],['版本或摘要',r.revision||'—'],
     ['开始使用',stationTime(r.started)],['最后续租',stationTime(r.heartbeat)],
-    ['使用状态',leaseStates[r.outcome]],['归还引用',stationTime(r.released)],['工具回收',stationTime(r.removed)]];
+    ['使用状态',leaseStates[r.outcome]],['归还引用',stationTime(r.released)],['确认路径消失',stationTime(r.removed)]];
   tempDialog('登记详情',`<dl>${pairs.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
     <h4>尚未归还引用的任务</h4><ul>${entries.map(x=>`<li>${esc(x.project)} · ${esc(x.source)} · ${leaseStates[x.outcome]}<small>${esc(x.job)}</small></li>`).join('')||'<li>暂无登记中的使用者，仍需核对外部引用。</li>'}</ul>`);
 }
