@@ -281,8 +281,14 @@ class TemporaryTests(unittest.TestCase):
         data = self.client.get(api.ROUTE+'/history?scope=files').json
         self.assertEqual(data['total'],1)
         self.assertEqual(tr.summary(self.station)['files'],1)
-        self.assertEqual(self.post(api.ROUTE,dict(action='file-preview',revision=report['revision'],
-                                                ids=[previous['n']])).status_code,409)
+        # A hidden ID is indistinguishable from an unknown ID on the preview endpoint.
+        preview = dict(action='file-preview',revision=report['revision'])
+        hidden = self.post(api.ROUTE,dict(preview,ids=[previous['n']]))
+        unknown = self.post(api.ROUTE,dict(preview,ids=[2**62]))
+        self.assertEqual(hidden.status_code,400)
+        self.assertEqual(hidden.json,unknown.json)
+        self.assertNotIn('token',hidden.json)
+        self.assertNotIn(doc.name,str(hidden.json))
         self.scan_files()
         with tr.index(self.station) as db:
             self.assertEqual(tr.current(db,str(doc))['n'],previous['n'])
