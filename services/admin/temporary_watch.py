@@ -11,7 +11,7 @@ import time
 from host_metrics import atomic_json, read_json
 import temporary_tracking as tracking
 from temporary_scan import directory, discover, extra_mount, fingerprint, mountpoints
-from temporary_scope import candidate, configured, file_type, safe_name, STAGING, AVOID
+from temporary_scope import candidate, configured, file_type, safe_name, safe_directory, STAGING, AVOID
 from workstation import enabled
 
 CLOSE_WRITE, FROM, TO, CREATE, DELETE = 8, 64, 128, 256, 512
@@ -19,8 +19,8 @@ DELETE_SELF, MOVE_SELF, UNMOUNT, OVERFLOW, IGNORED = 1024, 2048, 8192, 16384, 32
 ISDIR, ONLYDIR = 0x40000000, 0x01000000
 FORMAT = struct.Struct('iIII')
 LIMIT = 4096
-OUTPUT = STAGING | {'video','report','media','results'}
-OPAQUE = AVOID - STAGING
+OUTPUT = (STAGING-{'logs'}) | {'video','report','media','results'}
+OPAQUE = (AVOID - STAGING) | {'order','orders','payments','paid','billing','customer','customers','tenants','accounts'}
 DIRECT = {'build','scratch','artifact','output'}
 WATCHED = {'copy','job','artifact','tree'}
 EVENTS = CREATE | DELETE | CLOSE_WRITE | FROM | TO | MOVE_SELF | DELETE_SELF | ONLYDIR
@@ -86,7 +86,9 @@ class Observer:
                         if not safe_name(child.name) or child.name.lower() in OPAQUE:
                             continue
                         if child.is_dir(follow_symlinks=False):
-                            if child.name in OUTPUT or 'output' in roles:
+                            if child.name=='logs' and depth==0:
+                                self.attach(p/child.name,{'logs'},parent,depth+1,catch)
+                            elif child.name in OUTPUT or 'output' in roles:
                                 self.attach(p/child.name,{'output'},parent,depth+1,catch)
                         elif catch and child.is_file(follow_symlinks=False):
                             kind = file_type(child.name,'output' in roles)
@@ -169,12 +171,14 @@ class Observer:
             self.detach(wd)
             return
         p,roles,parent,depth = self.handles[wd]
-        if not safe_name(name):
+        if not (safe_directory(name) if mask & ISDIR else safe_name(name)):
             if name=='.runtime' and mask & ISDIR:
                 self.rebuild = True
             return
         path = p/name
         if mask & ISDIR:
+            if mask & (CREATE|TO) and name=='logs' and depth==0 and 'root' in roles:
+                self.attach(path,{'logs'},parent,depth+1,True)
             if mask & (CREATE|TO) and name.lower() not in OPAQUE and (
                     'output' in roles or 'root' in roles and name in OUTPUT):
                 self.attach(path,{'output'},parent,depth+1,True)

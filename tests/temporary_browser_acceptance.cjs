@@ -105,7 +105,7 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await click('[data-tmp=reload]');await $('[data-tmp-group]').waitFor();
   assert.equal(await $('[data-tmp=scan]').count(),0);await layout();
   await click('[data-tmp=guide]');await layout();assert.match(await $('#tmp-dialog').innerText(),/文件追踪/);
-  await click('[data-tmp-nav="cleanup"]');await $('#tmp-filter').waitFor();await layout();
+  await click('#tmp-dialog [data-tmp-nav="cleanup"]');await $('#tmp-filter').waitFor();await layout();
   await $('#tmp-filter select[name=period]').selectOption('baseline');await click('#tmp-filter .primary');
   assert.equal(await $('[data-tmp-item]').count(),1);
   await click('[data-tmp-detail]');await layout();

@@ -39,6 +39,14 @@ def safe_name(name):
             and name not in HIDDEN and name not in ('.','..'))
 
 
+def safe_directory(name):
+    """A feature name like auth-refresh is not a credential. Still suppress private subtrees."""
+    return (bool(name) and len(name)<=255 and name.isprintable() and name not in HIDDEN
+            and name not in ('.','..') and name.lower() not in {'token','auth','private','credentials','keys',
+                 'secrets','secret','cookies','certs','vault','password','env'} and
+            not name.startswith(('.env.','.ssh.','.secret','.token')))
+
+
 def file_type(name, dedicated=False):
     """Do not expose general config documents or arbitrary source filenames as temporary files."""
     if not safe_name(name) or name.startswith('.home-task') or name.startswith('.xdocker-'):
@@ -52,7 +60,7 @@ def file_type(name, dedicated=False):
 
 def candidate(name, mode):
     """Return a directory kind or None for a child of a *known* root."""
-    if not safe_name(name):
+    if not safe_directory(name):
         return None
     if mode == 'build':
         if name in EXCLUDE:

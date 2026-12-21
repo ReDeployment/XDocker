@@ -218,6 +218,24 @@ class TemporaryTests(unittest.TestCase):
         self.assertNotIn('secret-token',str(result))
         self.assertFalse(any(r['eligible'] for r in rows.values()))
 
+    def test_feature_names_do_not_hide_resources_or_expose_nested_business_log_paths(self):
+        self.prepare()
+        root = self.data/'workspace/X/ExampleWorkspace/.runtime/build-check'
+        checkout = root/'private-nav'
+        checkout.mkdir(parents=True)
+        self.projects[str(checkout)] = dict(category='copy')
+        auth = self.data/'runtime/testapp/dev/verification/login-auth-refresh'
+        auth.mkdir(parents=True)
+        payments = self.job/'backend/logs/order/paid'
+        payments.mkdir(parents=True)
+        (payments/'report-sensitive.json').write_text('sensitive')
+        result = self.scan_files()
+        paths = {Path(r['path']):r for r in result['rows']}
+        self.assertIn(auth,paths)
+        self.assertEqual(paths[checkout]['parent'],paths[root]['id'])
+        self.assertEqual(paths[self.job]['files']['protected'][0],1)
+        self.assertNotIn('report-sensitive',str(self.client.get(api.ROUTE+'/history').json))
+
     def test_index_old_cache_backfill_arrivals_reuse_and_private_paths(self):
         import temporary_tracking as tr
         self.assertEqual(self.client.get(api.ROUTE+'/history').status_code,401)

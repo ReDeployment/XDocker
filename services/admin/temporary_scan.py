@@ -19,7 +19,7 @@ from workstation import database
 from temporary_scope import DEPENDENCIES, GROUPS, STAGING, AVOID, file_type, safe_name
 
 MAX_ROWS = 2400
-MAX_ENTRIES = 4000000
+MAX_ENTRIES = 6000000
 SENSITIVE = {'backup', 'backups', 'uploads', 'postgres', 'pgdata', 'private', 'rollback',
              'current', 'previous', 'secrets', 'storage', '.env'}
 PROJECT = {'go.mod', 'package.json', 'pyproject.toml', 'Cargo.toml', 'Makefile', 'src', 'source'}
@@ -67,7 +67,7 @@ def extra_mount(data, path, mounts):
 
 def discover(data, projects, warnings, plan=None, extra=None, mounts=()):
     """Select bounded resources. Reuse the same parent list for event observation."""
-    from temporary_scope import candidate, ENVIRONMENTS, safe_name, AVOID
+    from temporary_scope import candidate, ENVIRONMENTS, safe_directory, AVOID
     build = data/'runtime'/('home-build-'+str(os.getuid()))
     work = data/'workspace'
     found = {}
@@ -88,7 +88,7 @@ def discover(data, projects, warnings, plan=None, extra=None, mounts=()):
     def area(p,mode):
         for sub in listing(p,mode):
             name = sub.name
-            if not safe_name(name) or name.lower() in AVOID:
+            if not safe_directory(name) or name.lower() in AVOID:
                 continue
             if name in GROUPS:
                 group(sub,'release' if name=='releases' else 'artifact')
@@ -102,11 +102,11 @@ def discover(data, projects, warnings, plan=None, extra=None, mounts=()):
                 enroll(sub,candidate(name,mode))
     group(build,'build')
     for repo in listing(data/'worktrees','repositories'):
-        if safe_name(repo.name):
+        if safe_directory(repo.name):
             group(repo,'tree')
     for app in listing(data/'runtime','apps'):
         if (app == build or app.name.startswith(('.', 'home-build-')) or
-                not safe_name(app.name) or app.name.lower() in AVOID):
+                not safe_directory(app.name) or app.name.lower() in AVOID):
             continue
         area(app,'runtime')
     # Include workspace roots even before a checkout has appeared in the source backup catalog.
@@ -115,7 +115,7 @@ def discover(data, projects, warnings, plan=None, extra=None, mounts=()):
         p = Path(key)
         if ('..' in p.parts or not p.is_absolute() or p in (work,data/'runtime',work/'X')
                 or not (p.is_relative_to(work) or p.is_relative_to(data/'runtime'))
-                or p.is_relative_to(build) or not all(safe_name(n) for n in p.relative_to(data).parts)):
+                or p.is_relative_to(build) or not all(n=='.runtime' or safe_directory(n) for n in p.relative_to(data).parts)):
             continue
         category = info.get('category')
         if category in ('tree','copy','release'):
@@ -132,7 +132,7 @@ def discover(data, projects, warnings, plan=None, extra=None, mounts=()):
                         enroll(q,candidate(q.name,'project'))
     for top in (work,work/'X'):
         for p in listing(top,'workspace'):
-            if (not p.name.startswith('.') and safe_name(p.name) and p not in project_roots and
+            if (not p.name.startswith('.') and safe_directory(p.name) and p not in project_roots and
                     (p.name.lower().endswith('workspace') or p.parent==work and p.name!='X')):
                 parents.add(p)
     for parent in sorted(parents):
@@ -412,11 +412,17 @@ class Inventory:
                      {'backups','backup','rollback','snapshots','keys','.git','vendor','dist','bin','plugins',
                       '.cache','media','database','image','images','.output','build-cache','official-registry-blobs'}
                      or not safe_name(p.name))
-        dedicated = (dedicated or lower in STAGING or (kind in ('artifact','job') and not parent))
+        # Only a dedicated output area may classify a generic JSON or document as a report.
+        # Business and imported service logs are counted without exposing individual filenames.
+        if lower=='logs' and (depth>1 or row['kind'] not in ('job','artifact')):
+            concealed = True
+        if lower in ('order','orders','payments','paid','billing','customer','customers','tenants','accounts'):
+            concealed = True
+        dedicated = (dedicated or lower in STAGING-{'logs'} or (kind=='artifact' and not parent))
         if lower in ('src','source','backend','web-admin','srcs'):
             dedicated = False
-        if lower in ('logs','reports'):
-            dedicated = True
+        if lower=='logs':
+            dedicated = False
         if kind and (lower in {'backup','backups','rollback'} or re.search(
                 r'(?i)(?:^|[-_.])(?:auto)?(?:backup|rollback|migration|upgrade)(?:[-_.]|$)',lower)):
             row['backupEvidence'] = True
