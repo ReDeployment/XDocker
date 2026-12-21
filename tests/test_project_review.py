@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -35,6 +36,7 @@ class ProjectReviewTests(unittest.TestCase):
         (self.state/'enabled').touch()
         self.data = self.root/'data'
         self.base = self.data/'runtime'/('home-build-'+str(os.getuid()))
+        self.base.mkdir(parents=True,mode=0o700)
         self.job = self.base/'job.demo'
         self.job.mkdir(parents=True,mode=0o700)
         self.file = self.job/'output.tmp'
@@ -177,7 +179,8 @@ class ProjectReviewTests(unittest.TestCase):
         self.assertEqual(self.authorize().status_code,409)
         self.assertEqual(self.admin('reopen').status_code,200)
         due = self.case()['due']
-        with patch('time.time',return_value=due+1):
+        after = SimpleNamespace(time=lambda:due+1)
+        with patch.object(api,'time',after),patch.object(reviews,'time',after):
             self.assertTrue(self.case()['overdue'])
             with self.assertRaises(ValueError):
                 self.run_cli('claim')

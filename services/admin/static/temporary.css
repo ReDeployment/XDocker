@@ -72,3 +72,33 @@
  .tmp .tmp-strip span{flex-basis:100%}
  .tmp .intro .tmp-actions{flex-wrap:wrap}
 }
+
+.tmp .tmp-review-list{list-style:none;margin:0;padding:0}
+.tmp .tmp-review-list li{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr) minmax(0,1.1fr) auto;gap:16px;align-items:center;padding:17px 20px;border-bottom:1px solid var(--line);line-height:1.5}
+.tmp .tmp-review-list li.empty{display:block}
+.tmp .tmp-review-list li>*{min-width:0}
+.tmp .tmp-case-line{margin-top:8px;color:var(--ink,#13233a)}
+.tmp [data-project-start].tmp-link,.tmp [data-project-case].tmp-link{display:inline-block;font-size:13px;margin-top:6px;white-space:normal}
+.tmp .tmp-review-metrics button{min-height:78px}
+.tmp .tmp-review-metrics button[aria-pressed=true]{color:var(--blue);border-color:var(--blue);background:#edf4ff}
+.tmp .tmp-review-scope{margin-block:15px;background:#f4f7fc;border:1px solid var(--line);border-radius:10px;padding:14px;line-height:1.55}
+.tmp .tmp-review-scope summary{cursor:pointer;color:var(--blue);font-size:14px;margin-top:7px}
+.tmp .tmp-review-scope details ul,#tmp-project-children{max-height:200px;overflow:auto}
+.tmp .tmp-decision label.tmp-check-line{display:flex;align-items:flex-start;line-height:1.55;gap:10px;cursor:pointer;padding-block:5px}
+.tmp .tmp-decision .tmp-check-line input{width:17px;min-width:17px;flex:none;margin-top:2px}
+.tmp .tmp-decision select{background:white;padding:9px;border-radius:8px;border:1px solid var(--line);font:inherit}
+.tmp .tmp-decision .tmp-wide{overflow-wrap:anywhere}
+.tmp dialog .tmp-review-warning{color:#8b390e}
+.tmp dialog [data-project-allow]{margin-top:10px}
+.tmp dialog header{z-index:1}
+.tmp dialog .tmp-help{padding-inline:0}
+@media(max-width:1160px){
+ .tmp .tmp-review-list li{grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:14px}
+ .tmp .tmp-review-list li>div{grid-column:1/-1}
+ .tmp .tmp-review-list li>button{justify-self:start}
+}
+@media(max-width:660px){
+ .tmp .tmp-review-list li{grid-template-columns:minmax(0,1fr)}
+ .tmp .tmp-review-list button,.tmp .tmp-review-scope .badge{white-space:normal}
+ .tmp dialog .tmp-decision button{white-space:normal}
+}

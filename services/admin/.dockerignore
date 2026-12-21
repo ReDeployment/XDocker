@@ -74,6 +74,7 @@ static/**
 !artifact_registry.py
 !static/temporary.js
 !static/temporary_tracking.js
+!static/temporary_review.js
 !static/temporary.css
 !project_identity.py
 !project_groups.py
