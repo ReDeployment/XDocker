@@ -2,7 +2,8 @@
 .tmp .tmp-actions{flex-wrap:nowrap}
 .tmp .tmp-actions button{width:auto;flex:1;white-space:nowrap}
 .tmp .tmp-strip{padding:12px 20px;background:#f4f7fc;border-block:1px solid var(--line);font-size:13px}
-.tmp-strip span{flex:1;min-width:112px}
+.tmp-strip span{flex:1;min-width:112px;overflow-wrap:anywhere}
+.tmp .tmp-strip small{display:block;margin-top:4px;color:var(--muted);line-height:1.6}
 .tmp input.tmp-check{width:17px;height:17px;accent-color:var(--blue);margin:0;cursor:pointer}
 .tmp-sub{color:var(--muted);font-size:12px}
 .tmp .tmp-list,.tmp dialog ul{margin:0;list-style:none;padding:0}

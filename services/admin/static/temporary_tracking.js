@@ -6,6 +6,10 @@ const tempPhase=r=>r.decision||(r.eligible?'ready':r.status==='review'?'review':
 const tempBadge=r=>badge(tempDecisions[tempPhase(r)],({ready:'good',review:'blue',waiting:'blue'})[tempPhase(r)]||'warn');
 const tempMatches=(origin,period)=>!period||(period==='arrivals'?origin&&origin!=='baseline':origin===period);
 const tempPeriodOptions={'':'全部时间来源',baseline:'历史存量',arrivals:'后续发现',event:'实时发现',job:'任务留痕',scan:'后续盘点发现'};
+function tempProtectedSummary(row){
+  const labels={business:'业务或附件暂存',source:'源码、文档与样例',environment:'依赖缓存与浏览器环境'};
+  return Object.entries(row?.protectedGroups||{}).map(([key,[n,size]])=>(labels[key]||'受保护内容')+' '+n+' 项（'+stationSize(size)+'）').join('、');
+}
 function tempActions(rows){
   const count=k=>rows.filter(r=>tempPhase(r)===k).length;
   const tracked=tempUI.data.tracking,policy=tempUI.data.reviews?.policy;
@@ -83,7 +87,7 @@ function tempJournalHelp(){
     ['监听心跳',stationTime(w.at)],['监听目录',w.watched],['文件记录',t.files],['已离开原路径',t.gone],
     ['最近监听缺口',stationTime(w.lost)],['任务明细超限',stationTime(t.limited)],['本轮提示',[...(w.gaps||[]),...(s.gaps||[])].join(' · ')||'无额外提示']];
   const gaps={...w.omitted,...s.omitted};
-  tempDialog('追踪范围与缺口',`<p>在当前用户的构建根、工作树、工作区及已识别的项目临时目录查找验证输出。只记录候选文件和目录的元数据，不读取日志正文。跳过私有配置、依赖、符号链接和额外挂载。</p>
+  tempDialog('追踪范围与缺口',`<p>在当前用户的构建根、工作树、工作区及已识别的项目临时目录查找验证输出。只记录候选文件和目录的元数据，不读取日志正文。邮件附件、文档样例和依赖缓存等仅计入目录统计。跳过私有配置、符号链接和额外挂载。</p>
     ${tempDL(fields)}
     ${Object.keys(gaps).length?`<details open><summary>部分未核实目录</summary><ul>${Object.entries(gaps).map(([p,v])=>`<li>${esc(p)}<small>${esc(v)}</small></li>`).join('')}</ul></details>`:''}
     ${s.paths?.length?`<details><summary>已核对散落文件的目录（${s.paths.length} / ${s.roots}）</summary><ul>${s.paths.map(p=>`<li>${esc(p)}</li>`).join('')}</ul></details>`:''}
@@ -139,7 +143,8 @@ function tempTracking(){
     <div>${esc(tempPeriods[r.origin])}<small>${stationTime(r.first)}</small></div>
     <div>${tempTraceStatus(r)}<small>${r.ended?stationTime(r.ended):r.removed?stationTime(r.removed):stationSize(r.size)}</small></div>
     <button data-trace-detail="${i}">详情</button></li>`).join('');
-  const folder=f.parent?`<div class="tmp-strip"><span>仅查看 ${esc(ui.journalParents.get(f.parent)?.path||'原目录')} 的文件记录</span><button data-tmp="clear">取消限定</button></div>`:'';
+  const summary=tempProtectedSummary(ui.journalParents.get(f.parent));
+  const folder=f.parent?`<div class="tmp-strip"><span>仅查看 ${esc(ui.journalParents.get(f.parent)?.path||'原目录')} 的文件记录${summary?`<small>仅统计，不列明细 · ${esc(summary)}</small>`:''}</span><button data-tmp="clear">取消限定</button></div>`:'';
   const pager=result?tempPager({...f,page:result.page},Math.max(1,Math.ceil(result.total/f.size)),result.total):'';
   return panel('文件追踪','按首次发现时间倒序。路径消失可能是移动或改名，回收结果以工具回执为准。',
     tempJournalStatus()+folder+filters+bar+(body?`<ul class="tmp-list tmp-traces">${body}</ul>`:empty)+pager);

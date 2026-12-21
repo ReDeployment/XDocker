@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from host_metrics import atomic_json, read_json
 from workstation import database
 from temporary_scope import (DEPENDENCIES, GROUPS, STAGING, AVOID, file_type, safe_name,
-                             RECOVERY_DIRS, boundary_type)
+                             RECOVERY_DIRS, boundary_type, summary_group, visible_file)
 
 MAX_ROWS = 2400
 MAX_ENTRIES = 6000000
@@ -356,7 +356,7 @@ class Inventory:
             self.omitted[str(path)] = reason
 
     def remember(self, p, st, category, row=None):
-        if not self.track or not category:
+        if not self.track or not category or not visible_file(p):
             return
         if len(self.files) >= MAX_CANDIDATES:
             self.gap(row['path'] if row else p.parent,'文件明细已达单次上限，目录占用另计')
@@ -412,7 +412,7 @@ class Inventory:
             classify(row, now)
         return dict(revision=uuid.uuid4().hex, at=now, rows=self.rows, warnings=sorted(self.warnings))
 
-    def walk(self, p, fd, parent, depth, concealed=False, dedicated=False):
+    def walk(self, p, fd, parent, depth, concealed=False, dedicated=False, group=None):
         st = os.fstat(fd)
         kind = self.found.get(p)
         if not kind and p.name in DEPENDENCIES and parent['kind'] != 'dependency':
@@ -433,7 +433,16 @@ class Inventory:
             self.rows.append(row)
         risks = row['risks']
         lower = p.name.lower()
-        concealed = (concealed or lower in AVOID-STAGING or lower in DEPENDENCIES or lower in
+        # Classify at the directory boundary once, not once for every file of a large dependency.
+        section = summary_group(lower)
+        group = 'business' if 'business' in (section,group) else group or section
+        if group=='business':
+            risks.add('含业务数据或附件暂存区')
+        elif group=='source':
+            risks.add('含源码、文档或样例资源')
+        elif group=='environment':
+            risks.add('含依赖缓存或浏览器环境')
+        concealed = (concealed or bool(group) or lower in AVOID-STAGING or lower in DEPENDENCIES or lower in
                      {'backups','backup','rollback','snapshots','keys','.git','vendor','dist','bin','plugins',
                       '.cache','media','database','image','images','.output','build-cache','official-registry-blobs'}
                      or not safe_name(p.name))
@@ -497,7 +506,7 @@ class Inventory:
                             if not os.path.samestat(os.fstat(nxt), s):
                                 risks.add('扫描不完整')
                                 continue
-                            size, mtime = self.walk(child, nxt, row, depth+1, concealed, dedicated)
+                            size, mtime = self.walk(child, nxt, row, depth+1, concealed, dedicated, group)
                             total += size
                             newest = max(newest, mtime)
                         finally:
@@ -510,6 +519,10 @@ class Inventory:
                                 self.remember(p/name,s,category,row)
                             label = ('protected' if private_area or name.endswith(DANGEROUS) and not category
                                      else category or 'other')
+                            if group:
+                                catalog = row.setdefault('protectedGroups',{}).setdefault(group,[0,0])
+                                catalog[0] += 1
+                                catalog[1] += s.st_blocks*512
                             summary = row.setdefault('files',{}).setdefault(label,[0,0])
                             summary[0] += 1
                             summary[1] += s.st_blocks*512

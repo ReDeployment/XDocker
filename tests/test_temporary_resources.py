@@ -236,6 +236,80 @@ class TemporaryTests(unittest.TestCase):
         self.assertEqual(paths[self.job]['files']['protected'][0],1)
         self.assertNotIn('report-sensitive',str(self.client.get(api.ROUTE+'/history').json))
 
+    def test_distinguish_scratch_from_bundled_content_and_staged_attachments(self):
+        import temporary_tracking as tr
+        self.prepare()
+        root = self.job/'output'
+        for area in ('app/tmp/ai-craft/mail-attachments-staging/tenant-001/email',
+                     'docs/contracts/evidence', 'backend/internal/testdata/demo/output', 'fixtures',
+                     'gomodcache', 'playwright_chromiumdev_profile-abc/Default',
+                     'python/lib/python3.11/site-packages'):
+            p = root/area
+            p.mkdir(parents=True)
+            (p/'report-hidden.png').write_bytes(b'data')
+        (root/'screen.png').write_bytes(b'test')
+        before = self.scan_files()
+        row = next(r for r in before['rows'] if r['path']==str(self.job))
+        self.assertEqual(row['files']['media'][0],1)
+        self.assertEqual(row['files']['protected'][0],7)
+        self.assertEqual({k:v[0] for k,v in row['protectedGroups'].items()},
+                         dict(source=3,environment=3,business=1))
+        self.assertIn('含业务数据或附件暂存区',row['risks'])
+        self.assertEqual(row['status'],'hold')
+        tr.capture_job(self.station,self.job,'b'*32,'Demo')
+        current = tr.history(self.station,dict(scope='files'))
+        self.assertEqual(current['total'],1)
+        self.assertEqual(Path(current['items'][0]['path']),root/'screen.png')
+        with tr.index(self.station) as db:
+            self.assertFalse(db.execute("SELECT 1 FROM seen WHERE path LIKE '%report-hidden%'").fetchone())
+
+    def test_old_protected_detail_stays_private_even_on_search_or_id_replay(self):
+        from unittest.mock import patch
+        import temporary_tracking as tr
+        self.prepare()
+        path = self.job/'tmp/attachments'
+        path.mkdir(parents=True)
+        doc = path/'old-upload.png'
+        doc.write_bytes(b'test')
+        (self.job/'tmp/result.png').write_bytes(b'ok')
+        with patch.object(scan,'summary_group',return_value=None), patch.object(scan,'visible_file',return_value=True), \
+                patch.object(tr,'visible_file',return_value=True):
+            report = self.scan_files()
+            previous = tr.history(self.station,dict(q=doc.name))['items'][0]
+        for scope in ('all','files','present'):
+            self.assertEqual(self.client.get(api.ROUTE+'/history',query_string=dict(scope=scope,q=doc.name)).json['total'],0)
+        data = self.client.get(api.ROUTE+'/history?scope=files').json
+        self.assertEqual(data['total'],1)
+        self.assertEqual(tr.summary(self.station)['files'],1)
+        self.assertEqual(self.post(api.ROUTE,dict(action='file-preview',revision=report['revision'],
+                                                ids=[previous['n']])).status_code,409)
+        self.scan_files()
+        with tr.index(self.station) as db:
+            self.assertEqual(tr.current(db,str(doc))['n'],previous['n'])
+
+    @unittest.skipUnless(sys.platform=='linux','native Linux observer')
+    def test_observer_hides_attachments_and_source_but_keeps_test_outputs(self):
+        import temporary_tracking as tr
+        from temporary_watch import Observer
+        self.prepare()
+        out = self.job/'output'
+        (out/'docs').mkdir(parents=True)
+        tr.start(self.station)
+        ob = Observer(self.station,self.data)
+        self.addCleanup(ob.close)
+        ob.refresh()
+        (out/'docs/test-hidden.json').write_bytes(b'ignore')
+        (out/'mail-attachments-staging').mkdir()
+        (out/'mail-attachments-staging/hidden.png').write_bytes(b'ignore')
+        (out/'test-results').mkdir()
+        (out/'test-results/screen.png').write_bytes(b'keep')
+        ob.poll(.2)
+        (out/'mail-attachments-staging/hidden2.png').write_bytes(b'ignore')
+        ob.poll(.2)
+        with tr.index(self.station) as db:
+            self.assertEqual([r['path'] for r in db.execute('SELECT path FROM seen WHERE file=1')],
+                             [str(out/'test-results/screen.png')])
+
     def test_index_old_cache_backfill_arrivals_reuse_and_private_paths(self):
         import temporary_tracking as tr
         self.assertEqual(self.client.get(api.ROUTE+'/history').status_code,401)

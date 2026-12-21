@@ -12,7 +12,7 @@ from host_metrics import atomic_json, read_json
 import temporary_tracking as tracking
 from temporary_scan import directory, discover, extra_mount, fingerprint, mountpoints
 from temporary_scope import (candidate, configured, file_type, safe_name, safe_directory, STAGING, AVOID,
-                             ARCHIVE_LEVELS, boundary_type)
+                             ARCHIVE_LEVELS, boundary_type, summary_group, summary_parent, visible_file)
 from workstation import enabled
 
 CLOSE_WRITE, FROM, TO, CREATE, DELETE = 8, 64, 128, 256, 512
@@ -85,7 +85,7 @@ class Observer:
                     self.roots.pop(old[0],None)
                 self.handles[wd] = (p,set(roles),parent,depth)
                 self.roots[p] = wd
-                if not roles.intersection({'root','output'}):
+                if not roles.intersection({'root','output'}) or summary_parent(str(p)):
                     return
                 # Only explicit output trees are followed. Do not recurse into source copies or caches.
                 with os.scandir(fd) as children:
@@ -96,6 +96,8 @@ class Observer:
                         if not safe_name(child.name) or child.name.lower() in OPAQUE:
                             continue
                         if child.is_dir(follow_symlinks=False):
+                            if summary_group(child.name):
+                                continue
                             if child.name=='logs' and depth==0:
                                 self.attach(p/child.name,{'logs'},parent,depth+1,catch)
                             elif child.name in OUTPUT or 'output' in roles:
@@ -151,6 +153,8 @@ class Observer:
                 self.identities.pop(entry[2],None)
 
     def queue(self,path,kind,parent,file,mask):
+        if file and not visible_file(path):
+            return
         if len(self.pending)>=4096:
             self.gap('变更密集，部分事件待盘点补查')
             return
@@ -199,7 +203,7 @@ class Observer:
                 return
             if mask & (CREATE|TO) and name=='logs' and depth==0 and 'root' in roles:
                 self.attach(path,{'logs'},parent,depth+1,True)
-            if mask & (CREATE|TO) and name.lower() not in OPAQUE and (
+            if mask & (CREATE|TO) and name.lower() not in OPAQUE and not summary_group(name) and (
                     'output' in roles or 'root' in roles and name in OUTPUT):
                 self.attach(path,{'output'},parent,depth+1,True)
             boundaries = roles-{'output','root','logs'}
