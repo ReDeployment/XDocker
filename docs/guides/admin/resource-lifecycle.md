@@ -1,6 +1,6 @@
 # 临时资源生命周期与项目工具接入 v1
 
-[3.4.1 制品移交与回收确认、3.4.2 Core 和 Framework 接入](artifact-handoff.md) · [3.5 历史复核与隔离、3.6 自动策略](temporary-resources.md)
+[3.4.1 制品移交与回收确认、3.4.2 Core 和 Framework 接入](artifact-handoff.md) · [3.5 项目复核与单项回执](project-review.md) · [历史复核与隔离、3.6 自动策略](temporary-resources.md)
 
 ## 先判断谁在用
 
