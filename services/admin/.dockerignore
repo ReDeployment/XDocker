@@ -67,6 +67,9 @@ static/**
 !resource_leases.py
 !reclaim.py
 !retention.py
+!review_access.py
+!review_guard.py
+!project_review.py
 !powerx_evidence.py
 !artifact_registry.py
 !static/temporary.js

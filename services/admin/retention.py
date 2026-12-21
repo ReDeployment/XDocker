@@ -69,8 +69,13 @@ def case_id(row):
 
 
 def public_case(r):
-    return {k:r[k] for k in ('id','path','resource','project','size','owner','reason','status','due','changed',
+    case = {k:r[k] for k in ('id','path','resource','project','size','owner','reason','status','due','changed',
                               'category','queued','isolated','isolated_at','mode','detail','version')}
+    if case['mode']=='handoff':
+        from project_review import describe
+        case['review'] = describe(json.loads(case['detail']))
+        case['detail'] = case['review']['label']
+    return case
 
 
 def listing(db, now, report):
@@ -148,7 +153,7 @@ def annotate(report, history, now):
             blockers.append('仍在保留期')
         if case and case['status'] in ACTIVE:
             blockers.append('已进入处理流程')
-        elif case and case['status'] in ('retain','project','blocked') and not case['overdue']:
+        elif case and case['status'] in ('retain','project','blocked') and (not case['overdue'] or case.get('review')):
             blockers.append('人工保留或等待项目复核')
         lease = row.get('lease') or {}
         managed = bool(row.get('managed') and lease.get('resource') == row['managed']
@@ -218,6 +223,10 @@ def record(db, row, decision, now, owner, reason, days, *, mode='manual'):
     old = db.execute('SELECT * FROM review_cases WHERE id=?',(cid,)).fetchone()
     check((old['version'] if old else 0) == (row.get('case') or {}).get('version',0), '复核记录已变更')
     check(not old or old['status'] not in ACTIVE, '该项正在处理或等待核实')
+    from review_guard import related
+    check(not any(related(row['path'], r[0]) for r in db.execute(
+          "SELECT path FROM review_cases WHERE status='project' AND mode='handoff'")),
+          '此范围已有项目复核单，请在项目复核中处理')
     queued = 'isolate' if decision == 'isolate' else ''
     if queued:
         check(row['kind']=='job' and row.get('eligible'), '当前不符合隔离条件')
@@ -229,25 +238,35 @@ def record(db, row, decision, now, owner, reason, days, *, mode='manual'):
               None,None,mode,'等待重新盘点和核验' if queued else '已登记',1 if not old else old['version']+1)
     db.execute('INSERT OR REPLACE INTO review_cases VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',values)
     log(db,now,cid,decision,reason,owner,mode)
+    return cid
+
+
+def decision_fields(body):
+    owner, reason, days = body['owner'],body['reason'],body['days']
+    check(isinstance(owner,str) and re.fullmatch(r'[\w.@+-]{1,64}',owner)
+          and isinstance(reason,str) and 2 <= len(reason.strip()) <= 180 and reason.isprintable()
+          and type(days) is int and 1 <= days <= 365, '需填写负责人、原因和 1 至 365 天的复查期限')
+    return owner,reason.strip(),days
+
+
+def consume(db,report,result,config,body,now):
+    ticket = db.execute('SELECT * FROM review_previews WHERE token=?',(body['token'],)).fetchone()
+    check(ticket and ticket['revision']==report['revision'] and now<ticket['expires']<=now+300
+          and ticket['fingerprint']==preview_fingerprint(report,result,config)
+          and policy(db)['revision']==config['revision'], '预览已使用、过期或状态已变化，请重新预览')
+    db.execute('DELETE FROM review_previews WHERE token=?',(body['token'],))
 
 
 def decide(state, report, result, config, body, now):
     action = body['decision']
     check(valid(body['token']) and action in ('retain','project','isolate'), '请选择有效处理方式')
-    owner, reason, days = body['owner'],body['reason'],body['days']
-    check(isinstance(owner,str) and re.fullmatch(r'[\w.@+-]{1,64}',owner)
-          and isinstance(reason,str) and 2 <= len(reason.strip()) <= 180 and reason.isprintable()
-          and type(days) is int and 1 <= days <= 365, '需填写负责人、原因和 1 至 365 天的复查期限')
+    owner, reason, days = decision_fields(body)
     check(not any(it.get('overlap') for it in result['items']), '父子目录请分开复核，不能重复处理')
     rows = {r['id']:r for r in report['rows']}
     with registry(state,write=True) as db:
-        ticket = db.execute('SELECT * FROM review_previews WHERE token=?',(body['token'],)).fetchone()
-        check(ticket and ticket['revision'] == report['revision'] and now < ticket['expires'] <= now+300
-              and ticket['fingerprint'] == preview_fingerprint(report,result,config)
-              and policy(db)['revision'] == config['revision'], '预览已使用、过期或状态已变化，请重新预览')
+        consume(db,report,result,config,body,now)
         for item in result['items']:
-            record(db,rows[item['id']],action,now,owner,reason.strip(),days)
-        db.execute('DELETE FROM review_previews WHERE token=?',(body['token'],))
+            record(db,rows[item['id']],action,now,owner,reason,days)
     return dict(count=len(result['items']),queued=action=='isolate')
 
 
@@ -266,6 +285,7 @@ def case_action(state, body, now, report=None):
     with registry(state,write=True) as db:
         c = db.execute('SELECT * FROM review_cases WHERE id=?',(cid,)).fetchone()
         check(c and c['version'] == body['version'], '复核记录已更新，请刷新')
+        check(c['mode']!='handoff', '项目复核单请在项目复核中处理，需要原项目回执')
         if op in ('restore','purge'):
             check(c['status']=='isolated' and c['isolated'] and c['isolated_at'], '当前未隔离')
             if op=='purge':
