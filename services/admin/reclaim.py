@@ -291,7 +291,13 @@ def execute(state,base,cid,report,docker,now):
                         retention.transition(db,current,'retain',now,'已恢复至原位置',queued='',isolated=None,
                                              isolated_at=None,mode='manual',due=now+DAY)
             # Never keep an obsolete path or occupancy estimate in the published scan.
-            report['rows'].remove(row)
+            if op == 'restore':
+                row.update(id=digest(os.fsencode(original))[:24],path=str(original),
+                           job=dict(id=item['owner'],project=item['project'],ended=item['released'],
+                                    status=item['outcome']),managed=item['id'],category=item['category'],
+                           seal=c['seal'],status='hold',risks=['已恢复，等待项目复核'])
+            else:
+                report['rows'].remove(row)
     except FAILURES as exc:
         with registry(state,write=True) as db:
             current = case_row(db,cid)

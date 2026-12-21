@@ -3,7 +3,7 @@ from collections import defaultdict
 import json
 import os
 from pathlib import Path
-import tempfile
+from types import SimpleNamespace
 import time
 import unittest
 from unittest.mock import patch
@@ -49,6 +49,8 @@ class RetentionTests(unittest.TestCase):
         self.job = Path(item['path']).parent
         self.file = self.job/'tmp'/name
         self.file.write_text('disposable')
+        for path in (self.job,self.job/'tmp',self.job/'.home-task.json',self.file):
+            os.utime(path,(self.now-2,self.now-2))
         when = self.now-1
         with leases.registry(self.state,write=True) as db:
             if not live:
@@ -62,6 +64,7 @@ class RetentionTests(unittest.TestCase):
             reclaim.process(self.state,self.base,report,True)
             atomic_json(self.state/'temporary.json',report)
             self.report = report
+        with patch.object(api,'time',SimpleNamespace(time=lambda:self.now+offset)):
             return self.client.get(api.ROUTE).json
 
     def preview(self, ids=None):
@@ -113,7 +116,7 @@ class RetentionTests(unittest.TestCase):
     def test_manual_purge_following_second_check(self):
         self.prepare()
         c = self.isolate()
-        with patch('time.time',return_value=self.now+90000):
+        with patch.object(api,'time',SimpleNamespace(time=lambda:self.now+90000)):
             self.assertEqual(self.request_case('purge').status_code,202)
         self.collect(90000)
         self.assertEqual(self.case()['status'],'removed',self.case())
