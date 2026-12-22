@@ -16,6 +16,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from host_metrics import atomic_json, read_json
 from process_occupancy import References, mark_directory
+from directory_coverage import Coverage, PROTECTED, INHERITED, PARTIAL_PARENT
 from workstation import database
 from temporary_scope import (DEPENDENCIES, GROUPS, STAGING, AVOID, file_type, safe_name,
                              RECOVERY_DIRS, boundary_type, summary_group, visible_file)
@@ -52,7 +53,7 @@ def fingerprint(st):
     return [st.st_dev, st.st_ino, st.st_uid, st.st_mtime_ns]
 
 
-def children(path, warnings):
+def children(path, warnings, coverage=None):
     try:
         with directory(path) as fd, os.scandir(fd) as entries:
             for entry in entries:
@@ -60,8 +61,11 @@ def children(path, warnings):
                     yield path / entry.name
     except FileNotFoundError:
         return
-    except OSError:
-        warnings.add('部分目录不可读或路径已变化')
+    except OSError as exc:
+        if not (isinstance(exc, PermissionError) and coverage and coverage.boundary(path)):
+            warnings.add('部分目录不可读或路径已变化')
+            if isinstance(coverage, Coverage):
+                coverage.scope_gap(path, exc)
 
 
 def extra_mount(data, path, mounts):
@@ -69,7 +73,7 @@ def extra_mount(data, path, mounts):
     return any(a!=data and a.is_relative_to(data) and a in mounts for a in (path,*path.parents))
 
 
-def discover(data, projects, warnings, plan=None, extra=None, mounts=()):
+def discover(data, projects, warnings, plan=None, extra=None, mounts=(), coverage=None):
     """Select bounded resources. Reuse the same parent list for event observation."""
     from temporary_scope import candidate, ENVIRONMENTS, safe_directory, AVOID
     build = data/'runtime'/('home-build-'+str(os.getuid()))
@@ -82,7 +86,7 @@ def discover(data, projects, warnings, plan=None, extra=None, mounts=()):
             warnings.add('已跳过额外挂载路径')
             return ()
         plan.setdefault(p,set()).add(mode)
-        return children(p, warnings)
+        return children(p, warnings, coverage)
     def enroll(p,kind):
         if kind and p not in project_roots:
             found.setdefault(p,kind)
@@ -286,7 +290,11 @@ def add_references(rows, refs):
                 row['risks'].add('上级容器挂载')
             if parent in by_path:
                 row['risks'].update(by_path[parent]['risks'] & {
-                    '运行中', '进程引用', '服务引用', '容器挂载', '外部软链', '挂载点', '扫描不完整'})
+                    '运行中', '进程引用', '服务引用', '容器挂载', '外部软链', '挂载点'})
+                if '扫描不完整' in by_path[parent]['risks'] and '扫描不完整' not in row['risks']:
+                    row['risks'].add(PARTIAL_PARENT)
+                if PROTECTED in by_path[parent]['risks'] and PROTECTED not in row['risks']:
+                    row['risks'].add(INHERITED)
             row['risks'].update(r for r in refs.get(parent, ()) if r.startswith('容器 '))
         users = sorted(r for r in row['risks'] if r.startswith(('容器 ','进程 PID ','服务 ')))
         if users:
@@ -325,14 +333,15 @@ def classify(row, now):
 
 
 class Inventory:
-    def __init__(self, data, projects, jobs, refs, mounts, warnings, extra=None, track=False):
+    def __init__(self, data, projects, jobs, refs, mounts, warnings, extra=None, track=False, previous=None):
         self.projects, self.jobs = projects, jobs
         self.refs, self.mounts, self.warnings = refs, mounts, warnings
         self.plan, self.files, self.track = {}, [], track
         self.omitted = {}
         self.boundaries = set()
         self.data, self.file_gaps, self.file_counts = data, set(), defaultdict(int)
-        self.found = discover(data, projects, warnings, self.plan, extra, mounts)
+        self.coverage, self.previous = Coverage(data, warnings), previous
+        self.found = discover(data, projects, warnings, self.plan, extra, mounts, self.coverage)
         self.rows, self.links = [], set()
         self.entries = 0
         self.deadline = time.monotonic()+420
@@ -370,8 +379,10 @@ class Inventory:
                             self.remember(p/f.name,f.stat(follow_symlinks=False),k)
             except (FileNotFoundError,NotADirectoryError):
                 continue
-            except OSError:
-                self.gap(p,'部分范围无法核对散落文件')
+            except OSError as exc:
+                if not (isinstance(exc, PermissionError) and self.coverage.boundary(p)):
+                    self.coverage.scope_gap(p, exc)
+                    self.gap(p,'部分范围无法核对散落文件')
 
     def run(self):
         if self.track:
@@ -385,19 +396,26 @@ class Inventory:
             try:
                 with directory(p) as fd:
                     self.walk(p, fd, None, 0)
-            except OSError:
+            except OSError as exc:
+                if isinstance(exc, PermissionError) and self.coverage.boundary(p):
+                    continue
                 self.warnings.add('部分资源无权读取或已消失')
+                self.coverage.scope_gap(p, exc)
                 self.gap(p,'目录无权读取或已消失')
         for row in self.rows:
             if row['job'] and row['job']['status'] in ('waiting', 'running'):
                 row['risks'].add('运行中')
             if row['kind'] == 'tree':
                 row['risks'].add('工作树需核实使用者')
+        inspection = self.coverage.finish(self.rows, self.previous)
         add_references(self.rows, self.refs)
+        inspection['inherited'] = sum(INHERITED in r['risks'] for r in self.rows)
+        inspection['parentUnknown'] = sum(PARTIAL_PARENT in r['risks'] for r in self.rows)
         now = int(time.time())
         for row in self.rows:
             classify(row, now)
-        result = dict(revision=uuid.uuid4().hex, at=now, rows=self.rows, warnings=sorted(self.warnings))
+        result = dict(revision=uuid.uuid4().hex, at=now, rows=self.rows, warnings=sorted(self.warnings),
+                      directoryCheck=inspection)
         if isinstance(self.refs, References):
             result['occupancy'] = dict(self.refs.summary, held=sum(bool(r.get('processCount')) for r in self.rows))
         return result
@@ -489,12 +507,17 @@ class Inventory:
                     elif stat.S_ISDIR(s.st_mode):
                         child = p/name
                         if s.st_dev != st.st_dev or child in self.mounts or depth >= 64:
-                            risks.add('扫描不完整')
+                            self.coverage.gap(row,'depth' if depth>=64 else 'mount')
                             continue
-                        nxt = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY, dir_fd=fd)
+                        try:
+                            nxt = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY, dir_fd=fd)
+                        except PermissionError:
+                            if self.coverage.boundary(child, row, s):
+                                continue
+                            raise
                         try:
                             if not os.path.samestat(os.fstat(nxt), s):
-                                risks.add('扫描不完整')
+                                self.coverage.gap(row,'changed')
                                 continue
                             size, mtime = self.walk(child, nxt, row, depth+1, concealed, dedicated, group)
                             total += size
@@ -525,12 +548,13 @@ class Inventory:
                                 continue
                             self.links.add(inode)
                         total += s.st_blocks*512
-                except OSError:
-                    risks.add('扫描不完整')
+                except OSError as exc:
+                    self.coverage.gap(row,'changed' if isinstance(exc,FileNotFoundError)
+                                      else 'permission' if isinstance(exc,PermissionError) else 'error')
                     if self.track and not concealed and name in STAGING:
                         self.gap(p/name,'输出目录不可读或已变化')
         if fingerprint(os.fstat(fd)) != fingerprint(st):
-            risks.add('扫描不完整')
+            self.coverage.gap(row,'changed')
         if kind:
             row.update(size=total, modified=newest)
             if parent:
@@ -572,7 +596,11 @@ def collect(root, data, docker, operations=False, inspection=False):
     with database(root) as db:
         jobs = {r['id']: dict(r) for r in db.execute('SELECT id,project,status,ended FROM jobs')}
     refs, mounts = references(docker, warnings)
-    scanner = Inventory(data, projects, jobs, refs, mounts, warnings, extra, track=True)
+    try:
+        previous = read_json(root/'temporary.json').get('directoryCheck')
+    except (OSError,ValueError,AttributeError):
+        previous = None
+    scanner = Inventory(data, projects, jobs, refs, mounts, warnings, extra, track=True, previous=previous)
     result = scanner.run()
     result['sourceAt'] = source.get('scanned')
     try:

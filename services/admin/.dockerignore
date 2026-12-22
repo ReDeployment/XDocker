@@ -63,6 +63,8 @@ static/**
 !temporary_scan.py
 !process_probe.py
 !process_occupancy.py
+!directory_probe.py
+!directory_coverage.py
 !directory_report.py
 !directory_observations.py
 !directory_rules.py
@@ -79,6 +81,7 @@ static/**
 !artifact_registry.py
 !static/temporary.js
 !static/temporary_occupancy.js
+!static/temporary_boundaries.js
 !static/directory_report.js
 !static/directory_report.css
 !static/temporary_tracking.js

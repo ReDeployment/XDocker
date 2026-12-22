@@ -13,6 +13,7 @@ from host_metrics import read_json
 from resource_leases import registry, STORE
 from temporary_scan import directory, extra_mount, fingerprint
 from process_occupancy import matched
+from directory_coverage import PROTECTED, INHERITED, PARTIAL_PARENT
 from temporary_scope import file_type, safe_name, summary_group, visible_file
 
 STORE_NAME = 'temporary-history.sqlite3'
@@ -204,13 +205,20 @@ def reconcile(state, scanner, report, started):
                               first=first,at=started//NS)
 
 
-def summary(state):
+def summary(state, report=None):
     try:
         watch = read_json(state/'temporary-watch.json', 65536)
     except FileNotFoundError:
         watch = {}
     now = int(time.time())
     watch['running'] = bool(watch.get('active') and 0<=now-watch.get('at',0)<100)
+    periodic = set(watch.pop('periodic', []))
+    watch['periodicCount'] = len(periodic)
+    if report is not None:
+        pending = periodic - set(report.get('directoryCheck',{}).get('settled',[]))
+        watch['pendingBoundaries'] = len(pending)
+        if pending:
+            watch.setdefault('gaps',[]).append('受限目录新增或已变化，请重新核验目录')
     if not (state/STORE_NAME).exists():
         return dict(ready=False,watch=watch)
     with index(state) as db:
@@ -400,7 +408,7 @@ def explain_files(data,report,config):
 def advise(report, now, complete=True):
     """Presentation only. Isolation eligibility still comes exclusively from retention and reclaim."""
     active = {'运行中','进程引用','服务引用','容器挂载','上级容器挂载','挂载点','仍有任务引用'}
-    doubtful = {'扫描不完整','属主不同','资源登记不可读','登记与盘点身份不符，需重新核对',
+    doubtful = {'扫描不完整',PARTIAL_PARENT,'属主不同','资源登记不可读','登记与盘点身份不符，需重新核对',
                 '任务中断，需核实现场','回执无效','回执不可读','回执格式无效','回执路径或属主不符',
                 '续租中断，需核实使用者','托管内容、锁或回执不符合要求','进程、挂载或目录核对不完整'}
     protected = {'含数据、配置或回退线索','含 Git 元数据','含硬链接','含特殊文件','含源码线索',
@@ -413,6 +421,11 @@ def advise(report, now, complete=True):
             decision,step = 'active','等待使用者归还，重新盘点后再核对'
         elif row.get('changedDuringScan'):
             decision,step = 'unknown','核对该路径的追踪记录和原任务回执，重新盘点'
+        elif '扫描不完整' in risks or PARTIAL_PARENT in risks:
+            decision,step = 'unknown','查看目录核验，待目录稳定或节点恢复后重新体检'
+        elif PROTECTED in risks or INHERITED in risks:
+            decision,step = 'protected',('上层含受限目录，随上层保留' if INHERITED in risks
+                                         else '含受限目录，查看目录核验并交由所属项目复核')
         elif row.get('backupEvidence') or row.get('partialAt'):
             decision,step = 'protected','核对备份验收、唯一副本和写入状态，由项目归档'
         elif row['kind'] in ('release','tree','copy','dependency') or risks & protected or row.get('reserved'):

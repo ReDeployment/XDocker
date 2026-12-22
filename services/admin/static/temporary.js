@@ -3,7 +3,7 @@ const tempTabs={report:'目录体检报告',changes:'存量与新增',standards:
   jobs:'临时工作目录',trees:'Git 工作树',artifacts:'构建与测试产物',leases:'资源登记',versions:'制品与版本',coverage:'接入核对',records:'盘点记录'};
 const tempKinds={job:'任务目录',copy:'源码副本',tree:'Git 工作树',dependency:'依赖与缓存',artifact:'构建与测试产物',release:'发布目录'};
 const tempSections={jobs:['job','copy','dependency'],trees:['tree'],artifacts:['artifact','release'],cleanup:Object.keys(tempKinds)};
-const tempDefaults=()=>({page:1,size:20,q:'',group:'',kind:'',risk:'',sort:'size',period:'',scope:'all',parent:''});
+const tempDefaults=()=>({page:1,size:20,q:'',group:'',kind:'',risk:'',routing:'',sort:'size',period:'',scope:'all',parent:''});
 let tempUI;
 function resetTemporary(){
   clearTimeout(tempUI?.timer);clearTimeout(tempUI?.directoryTimer);
@@ -39,9 +39,11 @@ function tempRows(rows,view){
   const center=view==='cleanup';
   const f=tempForm(), kinds=tempSections[view], query=f.q.toLowerCase().trim();
   const data=rows.filter(r=>kinds.includes(r.kind)&&(!f.group||r.group===f.group)&&
+    (!center||!f.routing||r.routing?.status===f.routing)&&
     (!f.kind||r.kind===f.kind)&&tempMatches(r.origin,f.period)&&
     (!f.risk||(center?tempPhase(r)===f.risk:f.risk==='eligible'?r.eligible:r.status===f.risk))&&
-    [r.path,r.name,r.project,r.workspace,r.projectReview,reviewByID(r.projectReview)?.project,r.job?.id,r.git?.branch,r.lease?.resource,...(r.holders||[]),...r.risks].join(' ').toLowerCase().includes(query))
+    [r.path,r.name,r.project,r.workspace,r.projectReview,reviewByID(r.projectReview)?.project,r.job?.id,r.git?.branch,r.lease?.resource,...(r.holders||[]),...r.risks,
+     ...reviewCandidateNames(r)].join(' ').toLowerCase().includes(query))
     .sort((a,b)=>b[f.sort]-a[f.sort]||a.path.localeCompare(b.path));
   const pages=Math.max(1,Math.ceil(data.length/f.size));
   f.page=Math.min(pages,f.page);
@@ -49,9 +51,10 @@ function tempRows(rows,view){
   const full=page.length>0&&page.every(r=>sel.has(r.id));
   const groups=Object.fromEntries(rows.map(r=>[r.group,r.workspace]));
   const opts=(name,label,items)=>stationSelect(name,label,items,(f.draft||f)[name]);
-  const filters=`<form id="tmp-filter" class="station-form">
+  const filters=`<form id="tmp-filter" class="station-form${center?' tmp-cleanup-filters':''}">
     <label>查找<input type="search" name="q" placeholder="目录、项目或任务号" value="${esc((f.draft||f).q)}"></label>
     ${opts('group','Workspace',{'':'全部分组',...groups})}
+    ${center?opts('routing','项目归属',{'':'全部归属',...reviewRouteLabels}):''}
     ${opts('risk','处理建议',center?{'':'全部建议',...tempDecisions}:{'':'全部状态',hold:'保留',review:'待复核',eligible:'可申请隔离'})}
     ${opts('period','发现来源',tempPeriodOptions)}
     ${opts('kind','资源类型',{'':'全部类型',...Object.fromEntries(kinds.map(k=>[k,tempKinds[k]]))})}
@@ -77,7 +80,7 @@ function tempPager(f,pages,count){
        `<button data-tmp-page="${n}" ${n===f.page||n<1||n>pages?'disabled':''}>${title}</button>`).join('')}</div></div>`;
 }
 function tempListPanel(view,filters,sel,full,page,list,pager){
-  const hint=view==='cleanup'?`<div class="tmp-strip"><span>${tempEligibility(tempUI.data.report)}</span><button data-tmp-nav="report">查看目录体检</button><button data-tmp="guide">如何清理</button></div>`:'';
+  const hint=view==='cleanup'?cleanupChoices():'';
   return panel(tempTabs[view],'可跨页选择最多 100 项。项目复核按上层目录合单，隔离和保留需分开选择父子目录。',
     hint+filters+`<div class="tmp-strip"><label><input type="checkbox" class="tmp-check" id="tmp-all" ${full?'checked':''} ${!page.length?'disabled':''}> 本页全选</label>
     <span>${sel.size} 项已选（含其他页与分区）</span><button data-tmp="unselect" ${sel.size?'':'disabled'}>清空</button>
@@ -321,7 +324,8 @@ function renderTemporary(force=false){
   else if(!report.at)body='<p class="empty">等待首次盘点。请确认原生控制台已启用 --collect。</p>';
   else body=view==='overview'?tempSummary(rows):tempRows(rows,view);
   $('content').innerHTML=`<div class="station tmp">
-    <div class="intro"><div>最近盘点 · ${stationTime(report.at)}<small>北京时间 · 自动回收${d?.reviews?.policy?(d.reviews.policy.automatic?'仅限新托管目录':'已关闭'):'状态未知'} · ${running?'已请求或正在执行':d?.enabled?'每 6 小时自动盘点':'等待读取'}</small>${!ui.awaitingRefresh?occupancyEntry(report,archive):''}</div>
+    <div class="intro"><div>最近盘点 · ${stationTime(report.at)}<small>北京时间 · 自动回收${d?.reviews?.policy?(d.reviews.policy.automatic?'仅限新托管目录':'已关闭'):'状态未知'} · ${running?'已请求或正在执行':d?.enabled?'每 6 小时自动盘点':'等待读取'}</small>
+      ${!ui.awaitingRefresh?`<div class="tmp-checks">${occupancyEntry(report,archive)}${boundaryEntry(d,archive)}</div>`:''}</div>
       <div class="tmp-actions"><button data-tmp="reload" ${ui.busy?'disabled':''}>刷新记录</button>
         ${d?.enabled?(d.writable?`<button data-tmp="scan" ${running||ui.busy||ui.awaitingRefresh?'disabled':''}>${['report','changes','standards'].includes(view)?'立即体检':'重新盘点'}</button>`:'<span>只读权限</span>'):''}</div></div>
     ${alerts.length?`<p class="station-alert" role="alert">${alerts.map(esc).join(' · ')}</p>`:''}
@@ -347,8 +351,8 @@ function renderTemporaryTimer(ui){
     else renderTemporaryTimer(ui);
   },review?30000:10000);
 }
-async function tempRead(scan=false,occupancy=false){
-  const ui=tempUI,inspecting=occupancy||['report','changes','standards'].includes(tempView());
+async function tempRead(scan=false,occupancy=false,boundaries=false){
+  const ui=tempUI,inspecting=boundaries||occupancy||['report','changes','standards'].includes(tempView());
   if(ui.busy||current!=='temporary'||!loggedIn)return;
   clearTimeout(ui.timer);ui.busy=true;ui.error='';ui.message='';renderTemporary(true);
   try{
@@ -357,6 +361,7 @@ async function tempRead(scan=false,occupancy=false){
     if(scan){
       await api('resources/temporary',{action:inspecting?'directory-scan':'scan'});
       if(occupancy)ui.occupancyRequest=ui.data.report.revision;
+      if(boundaries)ui.boundaryRequest=ui.data.report.revision;
       ui.message=inspecting?'已申请体检，等待工作站调度。':'已申请重新盘点。';
     }
     if(ui!==tempUI)return;
@@ -372,10 +377,18 @@ async function tempRead(scan=false,occupancy=false){
         ui.occupancyRequest=null;
       }else if(data.status?.error)ui.occupancyRequest=null;
     }
+    if(ui.boundaryRequest){
+      const check=data.report?.directoryCheck;
+      if(data.status?.requested||data.status?.started)ui.message='已申请重新核验目录，等待只读体检完成。';
+      else if(data.report?.revision!==ui.boundaryRequest&&check){
+        ui.message='目录核验已完成。已补查 '+check.measured+' 处，保留 '+check.protected+' 处，待核实 '+check.unknown+' 处。'+ui.message;
+        ui.boundaryRequest=null;
+      }else if(data.status?.error)ui.boundaryRequest=null;
+    }
     ui.data=data;ui.journal=null;
     ui.awaitingRefresh=false;
   }catch(e){
-    ui.error=ui.occupancyRequest?'复查请求已受理，但暂时无法读取结果，请刷新记录。':e.message;
+    ui.error=ui.occupancyRequest||ui.boundaryRequest?'复查请求已受理，但暂时无法读取结果，请刷新记录。':e.message;
     if(['report','changes','standards'].includes(tempView())&&!scan){
       ui.error='体检记录暂不可读，请刷新记录重试。'+e.message;
       if(ui.data?.directory)ui.data.directory.current=false;
@@ -390,7 +403,7 @@ function tempDialog(title,html){
   if(!node.open)node.showModal();
   node.scrollTop=0;node.querySelector('button')?.focus({preventScroll:true});
 }
-function tempDetails(r,fromOccupancy=false){
+function tempDetails(r,fromOccupancy=false,fromBoundary=false){
   const git=r.git,job=r.job;
   const pairs=[['路径',r.path],['项目',r.project||'未确认'],['Workspace',r.workspace+(r.inferred?'（按目录推断，未认领项目）':'')],['目录属主','UID '+r.owner],
     ['占用',stationSize(r.size)+(r.parent?' · 已包含在外层目录':'')],['最近修改',stationTime(r.modified)],
@@ -398,6 +411,8 @@ function tempDetails(r,fromOccupancy=false){
   pairs.push(['首次发现',stationTime(r.firstSeen)+' · '+(tempPeriods[r.origin]||'等待索引')],
     ['处理建议',tempDecisions[tempPhase(r)]],['下一步',r.step||'核对保留原因和使用者']);
   pairs.push(['进程占用',occupancyEvidence(r)]);
+  if(r.routing)pairs.push(['归属依据',reviewRouteText(r,true)]);
+  if(boundaryEvidence(r))pairs.push(['目录核验',boundaryEvidence(r)]);
   const holders=(r.holders||[]).filter(label=>!r.processCount||!label.startsWith('进程 PID '));
   if(holders.length)pairs.push(['引用者',holders.join('、')+(r.holderCount>r.holders.length?' 等 '+r.holderCount+' 项':'')]);
   if(r.links)pairs.push(['符号链接',r.links+' 项，未跟随']);
@@ -415,7 +430,8 @@ function tempDetails(r,fromOccupancy=false){
     ['修改 / 本机待推送',(git.changed??'未知')+' / '+(git.ahead??'未知')+' · 未在线核对']);
   tempDialog('资源详情',`<dl>${pairs.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
     ${tempBadge(r)} ${reviewRow(r,true)}<p>${r.risks.map(esc).join(' · ')}</p>
-    <div class="tmp-actions"><button data-occupancy="${fromOccupancy?'back':'open'}">${fromOccupancy?'返回占用目录':'查看进程核验'}</button><button data-tmp-files="${r.id}">查看文件追踪</button>
+    <div class="tmp-actions">${fromBoundary?'<button data-boundary="back">返回目录核验</button>':boundaryEvidence(r)?'<button data-boundary="open">查看目录核验</button>':''}
+      <button data-occupancy="${fromOccupancy?'back':'open'}">${fromOccupancy?'返回占用目录':'查看进程核验'}</button><button data-tmp-files="${r.id}">查看文件追踪</button>
       ${r.case?`<button data-tmp-review="${esc(r.case.id)}">查看处理</button>`:''}<button data-tmp="guide">如何清理</button></div>`);
 }
 async function tempPreview(){

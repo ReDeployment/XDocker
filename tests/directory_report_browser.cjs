@@ -24,7 +24,7 @@ async function exercise(browser,width){
   const close=async()=>{await page.keyboard.press('Escape');await $('#tmp-dialog[open]').waitFor({state:'hidden'});};
   const layout=async()=>{
     const result=await page.evaluate(()=>[document.documentElement,...document.querySelectorAll(
-      '.dir-panel,dialog[open],.dir-stats,.dir-groups,.dir-filter,#dir-settings,#dir-exception,.tmp-decision')]
+      '.dir-panel,dialog[open],.dir-stats,.dir-groups,.dir-filter,#dir-settings,#dir-exception,.tmp-decision,.tmp-checks,.tmp-cleanup-filters,.tmp-boundary')]
       .map(n=>[n.id||n.className||n.tagName,n.scrollWidth,n.clientWidth]).filter(a=>a[1]>a[2]+1));
     assert.deepEqual(result,[]);
   };
@@ -49,6 +49,13 @@ async function exercise(browser,width){
         reply.json.warnings.push(...report.warnings);
       }
       const row=report.rows.find(r=>r.path.endsWith('/.dataset-build.sample'));
+      const outputs=Array.from({length:8},(_,n)=>({path:n?'/data/runtime/example/verification-'+n:row.path,
+        item:n?'':row.id,measured:1,protected:n?0:3,categories:n?{}:{private:2,database:1},files:3,bytes:4096,
+        unknown:!n&&failed?1:0,reasons:n||!failed?{}:{unavailable:1},changed:!n}));
+      report.directoryCheck={measured:8,protected:3,unknown:failed?1:0,items:outputs,inherited:2,helper:failed?'absent':'ready'};
+      row.directoryCheck={measured:1,protected:3,unknown:0,bytes:4096};
+      // The review shortcut and full list must use the same scope, including nested resources.
+      report.rows.find(i=>i.parent===row.id).decision='review';
       row.processCount=1;row.processes=[{pid:4321,fields:5,program:'node'}];row.risks.push('进程引用');
     }
     if(empty&&reply.json.directory){reply.json.directory.report=null;reply.json.directory.current=false;}
@@ -94,6 +101,10 @@ async function exercise(browser,width){
     await reload();assert.equal(posts.length,0);
     await click('.tmp-occupancy-entry button');await see('dialog','旧记录没有进程明细');await close();
     occupancy='failed';await reload();await see('.tmp-occupancy-entry','28 / 37');
+    await click('.tmp-boundary-entry button');await see('dialog','未启用目录补查组件');await layout();
+    await click('[data-boundary=protected]');await see('dialog','私有配置 2 处');await layout();
+    await click('[data-boundary=item]');await see('dialog','已补查 1 处');
+    await click('[data-boundary=back]');await see('.tmp-boundary','数据库 1 处');await close();
     await see('.station-alert','9 个进程的占用未核实');
     await click('.tmp-occupancy-entry button');await see('dialog','组件');
     await see('dialog','sshd · PID 500');await see('dialog','工作目录、运行程序、打开的文件');await layout();
@@ -111,6 +122,26 @@ async function exercise(browser,width){
     await click('[data-occupancy=verified]');await see('dialog','有占用记录');await see('dialog','未匹配本次盘点的目录');
     await click('[data-occupancy=next]');await see('dialog','PID 4329');await layout();
     await click('[data-occupancy=unknown]');await see('dialog','已全部核实');await layout();await close();
+    await click('.tmp-boundary-entry button');await see('dialog','与上次统计有变化');await layout();
+    await click('[data-boundary=next]');await see('dialog','2 / 2');await click('[data-boundary=prev]');
+    await click('[data-boundary=unknown]');await see('dialog','本次没有待核实');await close();
+    const pendingReviews=Number((await $('.dir-actions [data-tmp-phase="review"]').innerText()).match(/\d+/)[0]);
+    await click('.dir-actions [data-tmp-phase="review"]');await see('.tmp-cleanup-filters','项目归属');await layout();
+    assert.equal(await $('#tmp-filter [name=risk]').inputValue(),'review');
+    await see('.ws-pager','共 '+pendingReviews+' 项');
+    await click('#tmp-filter [data-tmp=clear]');
+    const controls=await $('#tmp-filter').evaluate(node=>[...node.querySelectorAll('input,select,button')].map(el=>{
+      const {y,height}=el.getBoundingClientRect();return [y,height];
+    }));
+    assert.ok(controls.every(v=>Math.abs(v[1]-controls[0][1])<1));
+    if(width>=1100)for(const row of [controls.slice(0,4),controls.slice(4)])assert.ok(row.every(v=>Math.abs(v[0]-row[0][0])<1));
+    await $('#tmp-filter [name=routing]').selectOption('suggested');await click('#tmp-filter .primary');
+    await click('#view-temporary-tracking');await click('[data-tmp=range]');await click('dialog [data-boundary=open]');
+    await click('[data-boundary=check]');await see('[data-tmp-message]','已申请重新核验目录');
+    assert.deepEqual(posts,['directory-scan']);posts.length=0;await request({rescan:true});await reload();
+    await see('[data-tmp-message]','目录核验已完成');
+    await click('#view-temporary-cleanup');assert.equal(await $('#tmp-filter [name=routing]').inputValue(),'suggested');
+    await click('#view-temporary-report');
     await click('[data-dir-rule=copy]');await click('[data-dir-item]');
     await see('dialog','可能归属 alpha');
     await see('dialog','内含 2 项');
@@ -136,6 +167,7 @@ async function exercise(browser,width){
     await click('[data-dir-back]');await $('#dir-period').selectOption({index:1});
     await see('.dir-panel','正在查看历史快照');
     await see('.dir-panel','旧报告未记录明细');assert.equal(await $('.tmp-occupancy-entry').count(),0);
+    assert.equal(await $('.tmp-boundary-entry').count(),0);
     await click('[data-dir-every]');await click('[data-dir-item]');
     assert.equal(await $('dialog [data-dir-except],dialog [data-project-start],dialog [data-tmp-detail]').count(),0);
     await close();await click('[data-dir-back]');await click('[data-dir-home]');
@@ -187,6 +219,7 @@ async function exercise(browser,width){
     assert.equal(await $('[data-tmp=scan]').count(),0);
     await click('.tmp-occupancy-entry button');await see('dialog','只读权限');
     assert.equal(await $('[data-occupancy=check]').count(),0);await close();
+    await click('.tmp-boundary-entry button');await see('dialog','只读权限');assert.equal(await $('[data-boundary=check]').count(),0);await close();
     await click('[data-dir-rule=copy]');await click('[data-dir-item]');
     assert.equal(await $('dialog [data-dir-except],dialog [data-project-start]').count(),0);
     await close();await click('#view-temporary-standards');assert.equal(await $('[data-dir-config]').count(),0);

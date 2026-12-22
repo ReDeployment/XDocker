@@ -41,7 +41,7 @@ class Context:
         self.rows = {r['id']:r for r in report.get('rows',[])}
         self.gaps = []
         if any(c.get('review',{}).get('phase') in ('all','partial','authorized') for c in reviews['cases']):
-            health = tracking.summary(state)
+            health = tracking.summary(state,report)
             watch = health['watch']
             if (not health.get('ready') or not watch.get('running') or watch.get('gaps')
                     or max(watch.get('lost') or 0,health.get('limited') or 0)>(health.get('scan') or 0)):

@@ -53,6 +53,7 @@ function tempGuide(){
   const p=tempUI.data.reviews?.policy;
   tempDialog('如何清理临时资源',`<p>${tempEligibility(tempUI.data.report)}</p>
     ${tempUI.data.report.at?'<button data-occupancy="open">查看进程占用和核验结果</button>':''}
+    ${tempUI.data.report.directoryCheck?'<button data-boundary="open">查看目录核验</button>':''}
     <h4>手动清理托管目录</h4><p>清理中心 → 可申请隔离 → 勾选 → 回收预览 → 申请隔离托管目录。核验通过后可在回收站恢复。隔离至少 ${p?.isolationHours??24} 小时且满足保留期后，才可再次确认永久移除。</p>
     <h4>处理历史目录和散落文件</h4><p>查看详情里的使用者、保护原因和文件构成。勾选目录或到文件追踪勾选单个文件，点「发起项目复核」。确认责任项目后到「项目复核」查看领取人、回复、清理权限和回执。无人领取时可复制复核单。人工转录不能授权清理。</p>
     <h4>后续自动回收${p?p.automatic?'已开启':'已关闭':'状态未知'}</h4><p>任务用 xdocker-resource allocate 单独分配可丢弃目录。节点维护者另行启用后，仅对启用后新增、到期、无引用且核验完整的托管目录自动隔离和复查移除。历史目录和手工隔离项不会追加入自动移除。项目工具自己的收尾独立执行。</p>
@@ -78,8 +79,8 @@ async function tempLoadJournal(ui,key){
 function tempJournalStatus(){
   const t=tempUI.data.tracking||{},watch=t.watch||{},scan=tempUI.data.report?.tracking||{};
   const gaps=[...(watch.gaps||[]),...(scan.gaps||[])];
-  if(watch.lost)gaps.push('最近一次监听缺口 '+stationTime(watch.lost));
-  if(t.limited)gaps.push('最近一次任务文件明细达到上限 '+stationTime(t.limited));
+  if(watch.lost>(t.scan||0))gaps.push('最近一次监听缺口 '+stationTime(watch.lost));
+  if(t.limited>(t.scan||0))gaps.push('最近一次任务文件明细达到上限 '+stationTime(t.limited));
   return `<div class="tmp-strip">${badge(watch.running?'实时追踪中':'实时追踪待核实',watch.running?'good':'warn')}
     <span>历史存量 ${t.baselineCount??'—'} · 后续发现 ${t.arrivals??'—'} · 待盘点 ${t.pending??'—'}</span><button data-tmp="range">范围与缺口${gaps.length?' ('+gaps.length+')':''}</button></div>`;
 }
@@ -87,9 +88,13 @@ function tempJournalHelp(){
   const t=tempUI.data.tracking||{},w=t.watch||{},s=tempUI.data.report?.tracking||{};
   const fields=[['开始追踪',stationTime(t.started)],['首次完整索引',stationTime(t.baseline)],['最近盘点',stationTime(t.scan)],
     ['监听心跳',stationTime(w.at)],['监听目录',w.watched],['文件记录',t.files],['已离开原路径',t.gone],
-    ['最近监听缺口',stationTime(w.lost)],['任务明细超限',stationTime(t.limited)],['本轮提示',[...(w.gaps||[]),...(s.gaps||[])].join(' · ')||'无额外提示']];
+    ['上次监听缺口',stationTime(w.lost)+(w.lost&&w.lost<=t.scan?' · 此后已盘点':'')],
+    ['上次任务明细超限',stationTime(t.limited)+(t.limited&&t.limited<=t.scan?' · 此后已盘点':'')],
+    ['本轮提示',[...(w.gaps||[]),...(s.gaps||[])].join(' · ')||'无额外提示']];
   const gaps={...w.omitted,...s.omitted};
   tempDialog('追踪范围与缺口',`<p>在当前用户的构建根、工作树、工作区及已识别的项目临时目录查找验证输出。只记录候选文件和目录的元数据，不读取日志正文。邮件附件、文档样例和依赖缓存等仅计入目录统计。跳过私有配置、符号链接和额外挂载。</p>
+    ${w.periodicCount?`<p>${w.periodicCount} 处受限位置按盘点核对，不逐文件监听。${w.pendingBoundaries?w.pendingBoundaries+' 处有变化待复查。':''}</p>`:''}
+    ${tempUI.data.report.directoryCheck?'<button data-boundary="open">查看目录核验</button>':''}
     ${tempDL(fields)}
     ${Object.keys(gaps).length?`<details open><summary>部分未核实目录</summary><ul>${Object.entries(gaps).map(([p,v])=>`<li>${esc(p)}<small>${esc(v)}</small></li>`).join('')}</ul></details>`:''}
     ${s.paths?.length?`<details><summary>已核对散落文件的目录（${s.paths.length} / ${s.roots}）</summary><ul>${s.paths.map(p=>`<li>${esc(p)}</li>`).join('')}</ul></details>`:''}
