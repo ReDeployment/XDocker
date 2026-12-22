@@ -549,7 +549,7 @@ class Inventory:
         return total, newest
 
 
-def collect(root, data, docker, operations=False):
+def collect(root, data, docker, operations=False, inspection=False):
     import temporary_tracking as tracking
     from temporary_scope import configured
     started = time.time_ns()
@@ -561,7 +561,7 @@ def collect(root, data, docker, operations=False):
         warnings.add('自定义盘点范围未加载，需检查节点配置')
     from powerx_evidence import collect_registered
     try:
-        if operations:
+        if operations and not inspection:
             from resource_leases import current_job, finish_jobs
             task = current_job(root)
             if task['project'] != 'XDocker' or task['source'] != 'inventory':
@@ -589,15 +589,30 @@ def collect(root, data, docker, operations=False):
         tracking.reconcile(root,scanner,result,started)
     except tracking.ERRORS:
         result['warnings'].append('历史追踪未完成，暂停回收并保留上次明细')
-    if operations:
+    if inspection:
+        from reclaim import scan_managed
+        try:
+            scan_managed(root, data/'runtime'/('home-build-'+str(os.getuid())), result, result['at'])
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
+            result['warnings'].append('托管目录核对未完成，继续保留')
+    elif operations:
         from reclaim import process
         try:
             process(root, data/'runtime'/('home-build-'+str(os.getuid())), result, docker)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
             result['warnings'].append('回收核验未完成，请检查处理记录')
+    result['directoryExpected'] = True
     atomic_json(root/'temporary.json', result)
+    # Publication is independent of reclaim. A failed audit must neither repeat an operation
+    # nor invalidate a successful inventory. The UI only enables actions on a matching version.
+    try:
+        from directory_report import publish
+        publish(root, scanner, result, source, extra)
+    except Exception as exc:
+        print('XD_DIRECTORY_REPORT_FAILED', type(exc).__name__, file=sys.stderr, flush=True)
 
 
 if __name__ == '__main__':
     os.nice(15)
-    collect(Path(sys.argv[1]), Path('/data'), sys.argv[2] == 'docker', sys.argv[3:] == ['--operations'])
+    collect(Path(sys.argv[1]), Path('/data'), sys.argv[2] == 'docker',
+            operations=sys.argv[3:] == ['--operations'], inspection=sys.argv[3:] == ['--inspect'])

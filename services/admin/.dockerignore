@@ -61,6 +61,9 @@ static/**
 !workstation.py
 !temporary_resources.py
 !temporary_scan.py
+!directory_report.py
+!directory_observations.py
+!directory_rules.py
 !temporary_scope.py
 !temporary_watch.py
 !temporary_tracking.py
@@ -73,6 +76,8 @@ static/**
 !powerx_evidence.py
 !artifact_registry.py
 !static/temporary.js
+!static/directory_report.js
+!static/directory_report.css
 !static/temporary_tracking.js
 !static/temporary_review.js
 !static/temporary.css

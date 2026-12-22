@@ -1,12 +1,12 @@
 'use strict';
-const tempTabs={overview:'资源概览',cleanup:'清理中心','project-review':'项目复核',tracking:'文件追踪',trash:'回收站',reviews:'处理记录',policy:'回收策略',
+const tempTabs={report:'目录体检报告',changes:'存量与新增',standards:'规范与范围',overview:'资源概览',cleanup:'清理中心','project-review':'项目复核',tracking:'文件追踪',trash:'回收站',reviews:'处理记录',policy:'回收策略',
   jobs:'临时工作目录',trees:'Git 工作树',artifacts:'构建与测试产物',leases:'资源登记',versions:'制品与版本',coverage:'接入核对',records:'盘点记录'};
 const tempKinds={job:'任务目录',copy:'源码副本',tree:'Git 工作树',dependency:'依赖与缓存',artifact:'构建与测试产物',release:'发布目录'};
 const tempSections={jobs:['job','copy','dependency'],trees:['tree'],artifacts:['artifact','release'],cleanup:Object.keys(tempKinds)};
 const tempDefaults=()=>({page:1,size:20,q:'',group:'',kind:'',risk:'',sort:'size',period:'',scope:'all',parent:''});
 let tempUI;
 function resetTemporary(){
-  clearTimeout(tempUI?.timer);
+  clearTimeout(tempUI?.timer);clearTimeout(tempUI?.directoryTimer);
   tempUI={forms:{},selection:new Set(),files:new Set(),message:'',error:'',busy:false};
 }
 resetTemporary();
@@ -77,7 +77,7 @@ function tempPager(f,pages,count){
        `<button data-tmp-page="${n}" ${n===f.page||n<1||n>pages?'disabled':''}>${title}</button>`).join('')}</div></div>`;
 }
 function tempListPanel(view,filters,sel,full,page,list,pager){
-  const hint=view==='cleanup'?`<div class="tmp-strip"><span>${tempEligibility(tempUI.data.report)}</span><button data-tmp="guide">如何清理</button></div>`:'';
+  const hint=view==='cleanup'?`<div class="tmp-strip"><span>${tempEligibility(tempUI.data.report)}</span><button data-tmp-nav="report">查看目录体检</button><button data-tmp="guide">如何清理</button></div>`:'';
   return panel(tempTabs[view],'可跨页选择最多 100 项。项目复核按上层目录合单，隔离和保留需分开选择父子目录。',
     hint+filters+`<div class="tmp-strip"><label><input type="checkbox" class="tmp-check" id="tmp-all" ${full?'checked':''} ${!page.length?'disabled':''}> 本页全选</label>
     <span>${sel.size} 项已选（含其他页与分区）</span><button data-tmp="unselect" ${sel.size?'':'disabled'}>清空</button>
@@ -293,7 +293,7 @@ function tempPolicies(config){
 }
 function tempHistory(status){
   return panel('盘点记录','最近 30 次执行 · 处理和隔离结果见「处理记录」。',`<ul class="station-slots">
-    ${(status.records||[]).map(r=>`<li><strong>${stationTime(r.start)}<small>结束于 ${stationTime(r.at)}</small></strong>
+    ${(status.records||[]).map(r=>`<li><strong>${r.inspection?'仅体检 · ':''}${stationTime(r.start)}<small>结束于 ${stationTime(r.at)}</small></strong>
        ${badge(r.error||'完成',r.error?'warn':'good')}</li>`).join('')||'<li>暂无盘点记录</li>'}</ul>`);
 }
 function renderTemporary(force=false){
@@ -308,6 +308,7 @@ function renderTemporary(force=false){
   if(!d)body=`<p class="empty">${ui.busy?'正在读取盘点…':'读取失败，请刷新记录。'}</p>`;
   else if(ui.awaitingRefresh)body=`<p class="empty" data-tmp-pending role="status" aria-busy="${ui.busy}">${ui.busy?'已提交，正在读取最新记录…':'已提交，暂时无法核实最新状态。请刷新记录，无需重复提交。'}</p>`;
   else if(!d.enabled)body='<p class="empty">当前主机未启用原生工作站采集</p>';
+  else if(['report','changes','standards'].includes(view))body=directoryPanel(view,d);
   else if(view==='coverage')body=tempCoverage(d.coverage);
   else if(view==='leases')body=tempLeases(d.leases);
   else if(view==='versions')body=tempVersions(d.leases?.lifecycle);
@@ -321,11 +322,12 @@ function renderTemporary(force=false){
   $('content').innerHTML=`<div class="station tmp">
     <div class="intro"><div>最近盘点 · ${stationTime(report.at)}<small>北京时间 · 自动回收${d?.reviews?.policy?(d.reviews.policy.automatic?'仅限新托管目录':'已关闭'):'状态未知'} · ${running?'已请求或正在执行':d?.enabled?'每 6 小时自动盘点':'等待读取'}</small></div>
       <div class="tmp-actions"><button data-tmp="reload" ${ui.busy?'disabled':''}>刷新记录</button>
-        ${d?.enabled?(d.writable?`<button data-tmp="scan" ${running||ui.busy||ui.awaitingRefresh?'disabled':''}>重新盘点</button>`:'<span>只读权限</span>'):''}</div></div>
+        ${d?.enabled?(d.writable?`<button data-tmp="scan" ${running||ui.busy||ui.awaitingRefresh?'disabled':''}>${['report','changes','standards'].includes(view)?'立即体检':'重新盘点'}</button>`:'<span>只读权限</span>'):''}</div></div>
     ${alerts.length?`<p class="station-alert" role="alert">${alerts.map(esc).join(' · ')}</p>`:''}
     ${ui.message&&!ui.awaitingRefresh?`<p role="status" data-tmp-message>${esc(ui.message)}</p>`:''}
-    ${verticalTabs('temporary','临时资源管理',Object.entries(tempTabs).map(([key,label])=>({key,label,count:key==='project-review'?reviewPending():undefined})),view,body)}
+    ${verticalTabs('temporary','目录与资源管理',Object.entries(tempTabs).map(([key,label])=>({key,label,count:key==='project-review'?reviewPending():undefined})),view,body)}
     <dialog id="tmp-dialog" aria-labelledby="tmp-title"></dialog></div>`;
+  directoryAfterRender(view,ui);
   const checks=[...document.querySelectorAll('[data-tmp-item]')];
   const fileChecks=[...document.querySelectorAll('[data-file-check]')];
   if($('tmp-files-all'))$('tmp-files-all').indeterminate=fileChecks.some(x=>x.checked)&&fileChecks.some(x=>!x.checked);
@@ -345,13 +347,13 @@ function renderTemporaryTimer(ui){
   },review?30000:10000);
 }
 async function tempRead(scan=false){
-  const ui=tempUI;
+  const ui=tempUI,inspecting=['report','changes','standards'].includes(tempView());
   if(ui.busy||current!=='temporary'||!loggedIn)return;
   clearTimeout(ui.timer);ui.busy=true;ui.error='';ui.message='';renderTemporary(true);
   try{
     if(!scan&&!connection.ready)await checkConnection();
     if(ui!==tempUI)return;
-    if(scan)await api('resources/temporary',{action:'scan'});
+    if(scan){await api('resources/temporary',{action:inspecting?'directory-scan':'scan'});ui.message=inspecting?'已申请体检，等待工作站调度。':'已申请重新盘点。';}
     if(ui!==tempUI)return;
     const data=await api('resources/temporary');
     if(ui.data?.report?.revision!==data.report?.revision&&(ui.selection.size||ui.files.size)){
@@ -359,7 +361,13 @@ async function tempRead(scan=false){
     }
     ui.data=data;ui.journal=null;
     ui.awaitingRefresh=false;
-  }catch(e){ui.error=e.message;}
+  }catch(e){
+    ui.error=e.message;
+    if(['report','changes','standards'].includes(tempView())&&!scan){
+      ui.error='体检记录暂不可读，请刷新记录重试。'+e.message;
+      if(ui.data?.directory)ui.data.directory.current=false;
+    }
+  }
   finally{ui.busy=false;ui.loaded=true;if(ui===tempUI)renderTemporary(true);}
 }
 function tempDialog(title,html){
@@ -462,12 +470,14 @@ async function tempSubmit(ui,body){
       body.ids.forEach(id=>selection.delete(id));ui.projectProposal=null;
     }
     if(body.action==='policy')ui.policyDraft=null;
+    if(body.action==='directory-policy')ui.directoryDraft=null;
     // A completed write invalidates every action rendered from the previous snapshot.
     ui.pending=null;ui.busy=false;ui.awaitingRefresh=true;
     await tempRead();
     if(ui!==tempUI)return;
     ui.message=opening?`已建 ${saved.count} 张复核单，等待项目领取。未授权清理。`:
       review?({relay:'已保存人工回复，文件继续保留。',withdraw:'复核已撤回，未确认清理。',reopen:'已退回待领取，原授权失效。',authorize:'已登记单项授权，等待原项目工具复查和回执。'})[body.operation]:
+      body.action.startsWith('directory-')?'已保存并申请重新体检。文件、回收权限和自动开关均未改变。':
       body.action==='policy'?'期限已保存，自动开关未变化。':saved.queued?'已排队。可在处理记录中查看核验结果。':
       decision?'已登记 '+saved.count+' 项，文件保持原位。':'已更新处理记录。';
     if(current==='temporary'&&!ui.error&&opening){
@@ -582,7 +592,7 @@ document.addEventListener('click',e=>{
     const view=d.tmpNav||(d.tmpPhase?'cleanup':'tracking');
     if(d.tmpPeriod)ui.forms.tracking={...tempDefaults(),period:d.tmpPeriod};
     if(d.tmpPhase)ui.forms.cleanup={...tempDefaults(),risk:d.tmpPhase};
-    if(d.tmpFiles||d.tmpScope||d.tmpReg)ui.forms.tracking={...tempDefaults(),scope:d.tmpFiles?'files':'registry',
+    if(d.tmpFiles||d.tmpScope||d.tmpReg)ui.forms.tracking={...tempDefaults(),scope:d.tmpFiles?'files':d.tmpScope||'registry',
       parent:d.tmpFiles||'',q:d.tmpReg||''};
     if(view===tempView())renderTemporary(true);else selectViewModule('temporary',view);
     $('view-temporary-panel')?.scrollIntoView({block:'start'});return;
