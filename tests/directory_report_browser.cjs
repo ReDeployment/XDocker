@@ -48,7 +48,9 @@ async function exercise(browser,width){
     await see('.dir-panel','源码区疑似临时副本');
     await layout();
     assert.equal(await $('.tmp .vertical-tab-list [aria-selected=true]').getAttribute('data-view-tab'),'report');
-    assert.ok((await $('.dir-panel').boundingBox()).y<650);
+    const box=await $('.dir-panel').boundingBox();
+    assert.ok(box.y<650,JSON.stringify(box));
+    if(width<=720)assert.ok((await $('.tmp .vertical-tab-list').boundingBox()).height<80);
     if(width<=720){
       await click('#sync-nav-toggle');await $('#workspace-navigation').waitFor();await layout();
       await click('#sync-nav-toggle');await $('#workspace-navigation').waitFor({state:'hidden'});

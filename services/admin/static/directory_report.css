@@ -62,7 +62,7 @@
  .dir-panel .dir-origin {grid-template-columns:minmax(0,1fr)}
 }
 @media(max-width:900px) {
- .tmp .vertical-tab-list {display:flex;flex-wrap:nowrap;max-height:none;overflow:auto;gap:4px;box-sizing:border-box;padding:5px}
+ .tmp .vertical-tab-list {display:flex;flex-flow:row nowrap;max-height:none;overflow:auto;gap:4px;box-sizing:border-box;padding:5px}
  .tmp .vertical-tab-list button {flex:none;white-space:nowrap;width:auto;min-height:42px;padding-inline:12px;font-size:13px}
  .tmp .vertical-tab-list [data-view-tab="overview"],.tmp .vertical-tab-list [data-view-tab="jobs"] {border-top:0;margin:0}
  .tmp .vertical-tab-list button.active {border-left:0;border-bottom:3px solid var(--blue)}
