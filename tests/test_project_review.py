@@ -215,6 +215,7 @@ class ProjectReviewTests(unittest.TestCase):
         changed = self.case()['review']
         self.assertTrue(changed['projectChanged'])
         self.assertNotIn('directory',changed)
+        self.assertEqual(self.admin('relay',notes=notes,**reply).status_code,409)
         self.assertTrue(self.file.exists())
         self.assertFalse(self.snapshot()['reviews']['policy']['automatic'])
 

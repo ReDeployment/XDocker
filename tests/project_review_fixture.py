@@ -58,6 +58,11 @@ def main():
         other = fixture.base/'job.review-sample'
         (other/'source/backend/.cache/go-build').mkdir(parents=True)
         (other/'source/.git').mkdir()
+        if not directory:
+            for name in ('job.pair-first','job.pair-second'):
+                (fixture.base/name).mkdir()
+            with fixture.store.connection(write=True) as db:
+                db.execute("UPDATE projects SET directory=? WHERE id='beta'",(str(fixture.data/'Beta'),))
         fixture.collect()
         if directory:
             fixture.inspect()
@@ -81,7 +86,7 @@ def main():
                 if 'body' in request:
                     response = fixture.post(path,request['body'])
                     if response.status_code==200 and response.json.get('ids'):
-                        fixture.cid, = response.json['ids']
+                        fixture.cid = response.json['ids'][0]
                 else:
                     response = fixture.client.get(path)
                 data = dict(status=response.status_code,json=response.json)

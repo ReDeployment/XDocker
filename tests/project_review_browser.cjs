@@ -67,9 +67,14 @@ async function exercise(browser,width){
     assert.equal(await $('#tmp-project-open [name=project]').inputValue(),'');
     await $('#tmp-project-open [name=project]').selectOption('beta');
     await see('#tmp-project-access','手动转发无需复核凭据');
+    await click('#tmp-prompt-preview summary');
+    await page.waitForFunction(()=>document.querySelector('#tmp-draft-text').value.includes('beta'));
+    assert.equal(await $('#tmp-draft-text').inputValue().then(t=>t.includes('复核单号')),false);
     await click('#tmp-project-open [name=confirmed]');
     await $('#tmp-project-open [name=project]').selectOption('alpha');
     await see('#tmp-project-access','Codex');
+    assert.match(await $('#tmp-draft-text').inputValue(),/alpha/);
+    await click('#tmp-prompt-preview summary');
     assert.equal(await $('#tmp-project-open [name=confirmed]').isChecked(),false);
     await $('#tmp-project-open [name=owner]').fill('QA');
     const sizes=await $('#tmp-project-open [name=owner],#tmp-project-open [name=days]').evaluateAll(
@@ -198,6 +203,44 @@ async function exercise(browser,width){
     await click('[data-project-filter=blocked]');assert.equal(await $('[data-project-case]').count(),1);
     await click('#view-temporary-reviews');await click('#view-temporary-project-review');
     assert.equal(await $('#tmp-filter [name=risk]').inputValue(),'blocked');
+    // Unconnected project, independent scopes. Switching rows never reuses the previous prompt or reply.
+    await click('#view-temporary-cleanup');
+    if(!await $('#tmp-filter input').isVisible())await click('.tmp-filter-toggle');
+    await $('#tmp-filter input').fill('job.pair-');await click('#tmp-filter .primary');
+    await click('#tmp-all');await click('[data-project-start=batch]');
+    await $('#tmp-project-open [name=project]').selectOption('beta');
+    await click('#tmp-prompt-preview summary');
+    await $('#tmp-draft-scope').selectOption('1');
+    assert.ok((await $('#tmp-draft-text').inputValue()).includes(await $('#tmp-draft-scope option:checked').innerText().then(t=>t.slice(3))));
+    await layout();await click('#tmp-prompt-preview summary');
+    await $('#tmp-project-open [name=owner]').fill('QA');await click('#tmp-project-open [name=confirmed]');
+    await click('#tmp-project-open .primary');
+    await see('.tmp-review-list','job.pair-second');
+    assert.equal(await $('#tmp-filter [name=risk]').inputValue(),'batch');
+    assert.equal(await $('.tmp-review-list [data-handoff-copy]').count(),2);
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>window.copied=t}}));
+    let preceding='';
+    for(const [n,name] of ['first','second'].entries()){
+      const row=$('.tmp-review-list li').filter({hasText:'job.pair-'+name});
+      await row.locator('[data-handoff-copy]').click();
+      await see('#tmp-copy-status','指令已复制');await layout();
+      const selected=await page.evaluate(()=>window.copied);
+      assert.ok(selected.includes('job.pair-'+name)&&selected.includes('data/Beta')&&!selected.includes('job.review-sample'));
+      await click('#tmp-dialog [data-handoff-paste]');assert.equal(await input.inputValue(),'');
+      if(preceding){await input.fill(preceding);await see('#tmp-reply-error','单号或项目');}
+      const reply=selected.slice(selected.lastIndexOf('复核单号：')).split('\n').slice(0,3).join('\n')+
+        '\n反馈来源：'+(n?'AGY':'Codex')+'\n复核结论：'+(n?'建议整体回收':'建议保留')+
+        '\n可回收项：'+(n?'全部':'无')+'\n原任务及用途：构建目录\n代码安全检查：无独有代码\n运行及共享依赖：未发现占用\n重建或恢复依据：可重建\n必须保留的内容：保留备份\n尚未确认的风险：核实日志';
+      await input.fill(reply);await see('#tmp-reply-preview',n?'建议整体回收':'建议保留');
+      if(!n){preceding=reply;await close();continue;}
+      await click('#tmp-reply-save');await see('.tmp-review-list','AGY · 人工转录');
+      await row.locator('[data-project-case]').click();
+      assert.equal(await $('#tmp-dialog [data-project-allow]').count(),0);
+      await close();
+    }
+    await click('.tmp-review-list [data-handoff-paste]');assert.equal(await input.inputValue(),preceding);
+    await click('#tmp-reply-save');await see('.tmp-review-list','Codex · 人工转录');
+    await page.reload();await see('.tmp-review-list','AGY · 人工转录');await see('.tmp-review-list','Codex · 人工转录');
     await request({readOnly:true});await click('[data-tmp=reload]');await see('.tmp','只读权限');
     await click('[data-project-case]');assert.equal(await $('[data-project-op],[data-handoff-copy],[data-handoff-paste]').count(),0);
     await close();await click('#view-temporary-cleanup');assert.equal(await $('[data-project-start]').count(),0);

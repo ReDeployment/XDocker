@@ -79,13 +79,14 @@ function reviewRow(r,detail=false){
 
 function reviewInbox(data){
   if(!data)return '<p class="empty">项目复核记录暂不可用。请刷新记录。</p>';
+  const batch=tempUI.reviewBatch;
   const cases=reviewCases().map(c=>{
     const [right,reason,tone]=reviewRight(c);
-    return {...c,right,reason,tone,tags:[c.review.phase,...(c.overdue?['overdue']:[]),
+    return {...c,right,reason,tone,tags:[c.review.phase,...(batch?.has(c.id)?['batch']:[]),...(c.overdue?['overdue']:[]),
       ...(c.status==='project'?['pending']:[]),...(right==='待单独授权'?['ready']:[]),...(right==='核验未通过'?['blocked']:[])],
       search:[c.path,c.owner,c.project,reviewName(c),c.review.workspace,reviewActor(c),c.id,c.resource].join(' ')};
   });
-  const {page,pager,filters}=tempFiltered(cases,{pending:'全部待办',overdue:'已到复查期',blocked:'核验未通过',ready:'待单独授权',...reviewLabels},'项目、Workspace、执行器或复核号');
+  const {page,pager,filters}=tempFiltered(cases,{...(batch?{batch:'本次新建'}:{}),pending:'全部待办',overdue:'已到复查期',blocked:'核验未通过',ready:'待单独授权',...reviewLabels},'项目、Workspace、执行器或复核号');
   const card=(key,label)=>`<button data-project-filter="${key}" aria-pressed="${tempForm().risk===key}">${label}<strong>${cases.filter(c=>c.tags.includes(key)).length}</strong></button>`;
   return panel('项目复核','每张单对应一个复核范围。复制指令发给项目会话，再粘贴回复核对。',`
     <div class="tmp-metrics tmp-review-metrics">${card('open','待领取')}${card('claimed','复核中')}${card('blocked','核验未通过')}${card('ready','待单独授权')}</div>
@@ -165,11 +166,19 @@ function reviewDraft(result,rows,ids,file){
       <label>跟进人<input name="owner" required maxlength="64" pattern="[a-zA-Z0-9_一-龥.@+\\-]+" placeholder="负责人或团队标识"></label>
       <label>几天后复查<input name="days" type="number" min="1" max="365" required value="7"></label>
       <label class="tmp-wide">复核原因<input name="reason" required maxlength="180" minlength="2" value="请核实原任务、独有代码、运行引用和恢复需要"></label>
+      <details class="tmp-wide" id="tmp-prompt-preview"><summary>预览只读复核指令</summary>
+        <small>以下内容仅供预览。建单后会附上复核单号、版本和回复模板。</small>
+        ${selected.length>1?`<label>预览范围<select id="tmp-draft-scope">
+          ${selected.map((r,i)=>`<option value="${i}">${i+1}. ${esc(r.path)}</option>`).join('')}
+        </select></label>`:''}
+        <textarea id="tmp-draft-text" aria-label="复核指令预览" class="tmp-checklist" readonly rows="6"></textarea>
+      </details>
       <label class="tmp-wide tmp-check-line"><input class="tmp-check" type="checkbox" name="confirmed" required>
         我已核实所选范围归属该项目，仅请求复核。</label>
       <small class="tmp-wide">建单后可复制只读指令，由你选择会话并转发。不会自动发消息或清理文件。请勿填写凭据和私密内容。</small>
       <button class="primary">建单并查看指令</button><button type="button" data-tmp="dismiss">取消</button>
     </form>`}`);
+  if(!error)handoffDraftPreview($('tmp-project-open'),selected,members);
 }
 async function reviewStart(button,ids,file=false){
   const ui=tempUI,d=ui.data,view=tempView();

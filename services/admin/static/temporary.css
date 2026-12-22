@@ -143,6 +143,7 @@
 .tmp dialog .tmp-review-warning{color:#8b390e}
 .tmp dialog [data-project-allow]{margin-top:10px}
 .tmp dialog header{z-index:1}
+.tmp dialog:has(.tmp-review-scope,#tmp-reply) header{height:auto}
 .tmp dialog .tmp-help{padding-inline:0}
 .tmp .tmp-review-tools,.tmp .tmp-handoff-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
 .tmp .tmp-review-tools{flex-direction:column;align-items:stretch}
@@ -153,7 +154,9 @@
 .tmp .tmp-handoff .tmp-handoff-actions{margin-block:13px}
 .tmp .tmp-handoff-actions button,.tmp #tmp-reply .tmp-actions button{flex:1;min-height:40px}
 .tmp .tmp-handoff label,.tmp #tmp-reply label{font-size:14px;font-weight:600}
-.tmp #tmp-handoff-text,.tmp #tmp-reply-text{border:1px solid #bac8dc;border-radius:9px;color:inherit;font-size:14px;line-height:1.6;padding:12px}
+.tmp #tmp-handoff-text,.tmp #tmp-reply-text,.tmp #tmp-draft-text{border:1px solid #bac8dc;border-radius:9px;color:inherit;font-size:14px;line-height:1.6;padding:12px}
+.tmp #tmp-prompt-preview summary,.tmp #tmp-reply-preview summary{cursor:pointer;color:var(--blue);font-size:14px;line-height:1.6}
+.tmp #tmp-prompt-preview label{margin-top:10px}
 .tmp #tmp-handoff-text{background:#f9fbfe;max-height:32dvh}
 .tmp #tmp-reply-text{max-height:26dvh}
 .tmp #tmp-reply-preview{overflow-wrap:anywhere}

@@ -437,9 +437,10 @@ async function tempRead(scan=false,occupancy=false,boundaries=false){
   }
   finally{ui.busy=false;ui.loaded=true;if(ui===tempUI)renderTemporary(true);}
   if(ui===tempUI&&current==='temporary'&&!ui.error&&ui.createdReviews){
-    const {ids,project}=ui.createdReviews;
+    const ids=ui.createdReviews;
     ui.createdReviews=null;
-    ui.forms['project-review']={...tempDefaults(),q:project};
+    ui.reviewBatch=new Set(ids);
+    ui.forms['project-review']={...tempDefaults(),risk:'batch'};
     ui.message=`已建 ${ids.length} 张复核单。请逐单复制指令并转发，未授权清理。`;
     selectViewModule('temporary','project-review');
     renderTemporary(true);
@@ -552,7 +553,7 @@ async function tempSubmit(ui,body){
     if(opening){
       const selection=body.action==='review-open'?ui.selection:ui.files;
       body.ids.forEach(id=>selection.delete(id));ui.projectProposal=null;
-      ui.createdReviews={ids:saved.ids,project:body.project};
+      ui.createdReviews=saved.ids;
     }
     if(body.action==='policy')ui.policyDraft=null;
     if(body.action==='directory-policy')ui.directoryDraft=null;

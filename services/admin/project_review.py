@@ -270,8 +270,12 @@ def admin(state, body, now):
             flow.update(phase='withdrawn')
             return save(db,c,flow,now,actor,'已撤回，未确认回收，继续保留',status='retain')
         if op=='relay':
-            check(phase=='open' and now<c['due'] and data.get('executor') in access.EXECUTORS,
+            check(phase=='open' and now<c['due'] and isinstance(data.get('executor'),str)
+                  and data['executor'] in access.EXECUTORS,
                   '仅未领取且未超期的复核单可转录')
+            projects, _ = access.catalog(state)
+            check(projects.get(c['project'],{}).get('stamp')==flow['stamp'],
+                  '项目登记已变化，请刷新记录后核对归属')
             if 'notes' in data:
                 check(valid_notes(data['notes'], {'retained','risks'}),
                       '请说明保留范围和待核实风险，每项 2 至 180 字')
