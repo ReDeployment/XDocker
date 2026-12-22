@@ -99,7 +99,9 @@ function directoryPanel(view,data){
     <span id="directory-live" role="status">${pulse}</span></div>`;
   const stale=!d.current&&d.report&&!archive?`<p role="alert" class="station-alert">显示上次报告（${stationTime(d.report.at)}）。${st.started||st.requested?'正在重新体检。':'报告已过期或与本次盘点、规范不一致，请重新体检。'}暂不提供基于旧报告的操作。</p>`:'';
   const failed=d.failed&&!archive&&!(st.started||st.requested);
-  const notes=(r?.warnings||[]).filter(w=>!(data.warnings||[]).includes(w));
+  const covered=new Set(data.warnings||[]);
+  if(!archive&&covered.has('部分事件或文件明细不完整，见「文件追踪」'))covered.add('部分文件明细未能完整盘点');
+  const notes=(r?.warnings||[]).filter(w=>!covered.has(w));
   if(failed)notes.unshift('本次盘点已完成，但体检报告未生成。请检查采集服务日志和报告容量后重试。');
   const info=notes.length?`<p class="station-alert" role="alert">${notes.map(esc).join(' · ')}</p>`:'';
   let body;
@@ -117,7 +119,8 @@ function directoryOverview(d,r){
   const live=directoryLive(d,r);
   const ids=new Set(r.items.filter(x=>!x.nested).map(x=>x.item));
   const available=live?tempUI.data.report.rows.filter(i=>ids.has(i.id)&&tempPhase(i)==='ready').length:0;
-  const action=live?`<button data-tmp-phase="ready">可申请隔离 ${available} 项</button>`:'';
+  const action=!live?'':available?`<button data-tmp-phase="ready">可申请隔离 ${available} 项</button>`:
+    '<button data-tmp="guide">可申请隔离 0 项 · 查看原因</button>';
   const counts=Object.entries(directoryStatuses).map(([s,label])=>`<button data-dir-status="${s}" ${(t.outcomes[s]||0)?'':'disabled'}>
     <span>${label}</span><strong>${t.outcomes[s]||0}</strong></button>`).join('');
   const grouped=Object.keys(directoryLabels).map(rule=>{

@@ -58,6 +58,19 @@ async function exercise(browser,width){
     assert.equal(await $('.tmp .vertical-tab-list [aria-selected=true]').getAttribute('data-view-tab'),'report');
     const box=await $('.dir-panel').boundingBox();
     assert.ok(box.y<650,JSON.stringify(box));
+    await click('.dir-panel [data-tmp=guide]');await see('dialog','如何清理临时资源');
+    await see('dialog','手动清理托管目录');await layout();await close();
+    const delivery=await page.evaluate(()=>{
+      const record={kind:'artifact',job:'job1',origin:'job',project:'alpha',path:'/data/sample'};
+      const item={owner:'job1',origin:record.path,project:'alpha',client:'demo',resource:'receipt',
+        roles:['current'],path:'/data/runtime/alpha/releases/one',version:'one'};
+      const invoke=(row=record,deliveries=[item],issue='')=>Object.fromEntries(tempDeliveryEvidence(row,{
+        clients:[{id:'demo',project:'alpha',component:'backend',issue}],deliveries}));
+      return [invoke()['版本状态'],invoke({...record,job:'another'}),invoke(record,[item,item]),
+        invoke({...record,path:'/another'}),invoke({...record,origin:'event'}),
+        invoke(record,[item],'unavailable')['版本状态'],invoke({...record,resource:'receipt',path:item.path})['移交位置']];
+    });
+    assert.deepEqual(delivery,['当前运行',{},{},{},{},'引用待核实，继续保留','/data/runtime/alpha/releases/one']);
     if(width<=720)assert.ok((await $('.tmp .vertical-tab-list').boundingBox()).height<80);
     if(width<=720){
       await click('#sync-nav-toggle');await $('#workspace-navigation').waitFor();await layout();
@@ -135,6 +148,7 @@ async function exercise(browser,width){
     assert.equal(await $('dialog [data-dir-except],dialog [data-project-start]').count(),0);
     await click('dialog [data-tmp-scope=directories]');await $('[data-trace-detail]').first().waitFor();
     assert.ok((await $('#tmp-filter input[name=q]').inputValue()).endsWith('/.dataset-build.sample'));
+    assert.equal(await $('.tmp-traces li strong').first().innerText(),'.dataset-build.sample');
     await layout();unmatched=false;await click('#view-temporary-report');
     await request({readOnly:true});await reload();
     assert.equal(await $('[data-tmp=scan]').count(),0);
