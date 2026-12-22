@@ -17,6 +17,7 @@ LIMIT = 512
 MAX_REPLY = 2 * 1024 * 1024
 ROOT = Path('/proc')
 CWD, EXE, OPEN = 1, 2, 4
+SCOPES = ('/data/runtime/', '/data/workspace/', '/data/worktrees/', '/data/backups/migrations/')
 
 
 def receive(stream, size):
@@ -55,8 +56,7 @@ def token(nonce, path):
 def mark(tags, nonce, target, kind):
     # Include ancestors so a file inside a candidate protects that whole tree.
     # Never expose the link target, its basename or any text from /proc.
-    if not target.startswith(('/data/runtime/', '/data/workspace/', '/data/worktrees/',
-                              '/data/backups/migrations/')):
+    if not target.startswith(SCOPES):
         return
     for path in {target, target.removesuffix(' (deleted)')}:
         depth = 0

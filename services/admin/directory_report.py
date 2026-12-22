@@ -196,7 +196,8 @@ def prepare(state, scanner, result, source, extra, config, previous):
     return dict(at=at, revision=result['revision'], version=rules.VERSION, policy=config['revision'],
                 basis=basis, sourceAt=result.get('sourceAt'), scopes=scopes, checks=checks, extra=roots,
                 previousAt=previous['at'] if previous else None,
-                occupancy={k:v for k,v in result.get('occupancy',{}).items() if k!='details'},
+                occupancy={k:v for k,v in result.get('occupancy',{}).items()
+                           if k in ('at','direct','assisted','unknown','held','gone')},
                 previousPartial=bool(previous and previous['partial']),
                 totals=summarize(rows, items, metadata, projects), changes=changes,
                 partial=bool(warnings), warnings=sorted(warnings), items=items, unseen=unseen)

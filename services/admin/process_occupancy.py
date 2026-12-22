@@ -66,7 +66,7 @@ class References(defaultdict):
         self.tags = {}
         self.labels = {}
         self.summary = dict(at=int(time.time()), direct=0, assisted=0, unknown=0, gone=0,
-                            helper='unused', details=[])
+                            helper='unused', details=[], verified=[])
 
     def remember(self, nonce, tags, pid):
         if tags:
@@ -108,6 +108,8 @@ class References(defaultdict):
                 self.remember(salt, tags, pid)
                 if state in ('ok', 'gone'):
                     self.summary['assisted' if state == 'ok' else 'gone'] += 1
+                    if state == 'ok' and len(self.summary['verified']) < MAX_DETAILS:
+                        self.summary['verified'].append(dict(pid=pid, fields=mask, program=self.labels.get(pid,'')))
                 else:
                     self.detail(pid, mask, state)
             return
@@ -128,7 +130,11 @@ class References(defaultdict):
                     continue
                 tick, state = probe.identity(proc)
                 if state in (b'Z', b'X'):
-                    self.summary['gone'] += 1
+                    # The group leader can exit while another thread still holds files.
+                    if any(t.name != proc.name for t in (proc/'task').iterdir()):
+                        self.detail(pid, 0, 'changed')
+                    else:
+                        self.summary['gone'] += 1
                     continue
                 self.labels[pid] = label(proc)
                 denied = probe.inspect(proc, nonce, tags)
@@ -161,6 +167,11 @@ class References(defaultdict):
 
 def matched(refs, path):
     return refs.matches(path) if isinstance(refs, References) else {}
+
+
+def covered(refs, path):
+    # Never treat an out-of-scope lookup as evidence that a live target is idle.
+    return not isinstance(refs, References) or (str(path).startswith(probe.SCOPES) and '..' not in path.parts)
 
 
 def mark_directory(refs, path, row):

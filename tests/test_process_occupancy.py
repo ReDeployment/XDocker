@@ -60,6 +60,8 @@ class OccupancyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '存在进程'):
             reclaim.mounted(self.path, self.refs, set())
         reclaim.mounted(self.path/'unrelated', self.refs, set())
+        with self.assertRaisesRegex(ValueError,'超出进程'):
+            reclaim.mounted(Path('/home/other/job.x'), self.refs, set())
 
     def test_denied_does_not_drop_other_links_or_authorize_reclaim(self):
         original = os.readlink
@@ -86,6 +88,7 @@ class OccupancyTests(unittest.TestCase):
             self.refs.scan(self.warnings)
         call.assert_called_once_with([(self.pid,1234)])
         self.assertEqual(self.refs.summary['assisted'], 1)
+        self.assertEqual(self.refs.summary['verified'], [dict(pid=self.pid,program='node',fields=7)])
         self.assertEqual(self.refs.summary['unknown'], 0)
         self.assertFalse(self.warnings)
         with self.assertRaises(ValueError):
@@ -103,6 +106,14 @@ class OccupancyTests(unittest.TestCase):
             self.assertEqual(probe.check(self.pid,1234,self.user,b''), ('changed',{}))
         (self.proc/'status').write_text('Uid: 0 1 2 3\n')
         self.assertEqual(probe.check(self.pid,1234,self.user,b''), ('changed',{}))
+
+    def test_exited_leader_with_other_threads_is_not_counted_as_gone(self):
+        (self.proc/'stat').write_text('987654 (xxx) Z '+'0 '*18+'1234 0 0\n')
+        (self.proc/'task'/str(self.pid)).mkdir(parents=True)
+        (self.proc/'task/998877').mkdir()
+        self.refs.scan(self.warnings)
+        self.assertIn(occupancy.WARNING, self.warnings)
+        self.assertEqual(self.refs.summary['gone'],0)
 
     def test_process_disappeared_vs_live_missing_link(self):
         self.assertEqual(probe.check(self.pid+1,1234,self.user,b''), ('gone',{}))

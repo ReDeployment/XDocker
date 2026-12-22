@@ -76,6 +76,19 @@ class DirectoryTests(unittest.TestCase):
         return dict(action='directory-except',key=row['key'],previous=self.view['settings']['revision'],
                     revision=self.result['revision'],project='Alpha',owner='ops',reason='existing runtime',days=30)
 
+    def test_occupancy_history_preserves_counts_without_process_details(self):
+        import process_occupancy
+        refs = process_occupancy.References()
+        refs.summary.update(direct=7, assisted=1, verified=[dict(pid=23567,program='node',fields=5)])
+        with patch.object(scan,'references',return_value=(refs,set())):
+            scan.collect(self.state,self.data,False)
+        live = read_json(self.state/'temporary.json')
+        history = rules.view(self.state,live)['report']['occupancy']
+        self.assertEqual(live['occupancy']['verified'][0]['pid'],23567)
+        self.assertEqual((history['direct'],history['assisted'],history['unknown']),(7,1,0))
+        self.assertNotIn('details',history)
+        self.assertNotIn('verified',history)
+
     def test_outer_counts_and_evidence_only(self):
         report = self.inspect()
         self.assertEqual(self.item(self.tree)['rule'],'tree')

@@ -42,7 +42,8 @@ async function exercise(browser,width){
     if(reply.json.directory&&occupancy!=='legacy'){
       const report=reply.json.report,failed=occupancy==='failed';
       const details=failed?Array.from({length:9},(_,i)=>({pid:500+i,fields:7,program:'sshd',reason:'denied'})):[];
-      report.occupancy={at:report.at,direct:28,assisted:failed?0:9,gone:1,unknown:details.length,details,helper:failed?'absent':'ready'};
+      const verified=failed?[]:Array.from({length:9},(_,i)=>({pid:4321+i,fields:7,program:'node'}));
+      report.occupancy={at:report.at,direct:28,assisted:verified.length,verified,gone:1,unknown:details.length,details,helper:failed?'absent':'ready'};
       if(failed){
         report.warnings.push('同账号进程占用未全部核实，暂停隔离和移除');
         reply.json.warnings.push(...report.warnings);
@@ -107,6 +108,8 @@ async function exercise(browser,width){
     occupancy='ok';await request({rescan:true});await reload();
     await see('[data-tmp-message]','同账号进程均已核实');await see('.tmp-occupancy-entry','37 / 37');
     await click('#view-temporary-report');await click('.tmp-occupancy-entry button');await see('dialog','补查通过 9 个');
+    await click('[data-occupancy=verified]');await see('dialog','有占用记录');await see('dialog','未匹配本次盘点的目录');
+    await click('[data-occupancy=next]');await see('dialog','PID 4329');await layout();
     await click('[data-occupancy=unknown]');await see('dialog','已全部核实');await layout();await close();
     await click('[data-dir-rule=copy]');await click('[data-dir-item]');
     await see('dialog','可能归属 alpha');
