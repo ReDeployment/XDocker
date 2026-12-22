@@ -81,6 +81,7 @@ static/**
 !artifact_registry.py
 !static/temporary.js
 !static/temporary_occupancy.js
+!static/temporary_boundaries.js
 !static/directory_report.js
 !static/directory_report.css
 !static/temporary_tracking.js

@@ -119,8 +119,10 @@ function directoryOverview(d,r){
   const live=directoryLive(d,r);
   const ids=new Set(r.items.filter(x=>!x.nested).map(x=>x.item));
   const available=live?tempUI.data.report.rows.filter(i=>ids.has(i.id)&&tempPhase(i)==='ready').length:0;
-  const action=!live?'':available?`<button data-tmp-phase="ready">可申请隔离 ${available} 项</button>`:
-    '<button data-tmp="guide">可申请隔离 0 项 · 查看原因</button>';
+  const review=live?tempUI.data.report.rows.filter(i=>ids.has(i.id)&&tempPhase(i)==='review'&&!i.projectReview&&i.routing?.status!=='blocked').length:0;
+  const action=!live?'':`<div class="dir-actions">${review?`<button class="primary" data-tmp-phase="review">待项目复核 ${review} 项</button>`:''}
+    ${available?`<button data-tmp-phase="ready">可申请隔离 ${available} 项</button>`:
+    '<button data-tmp="guide">可申请隔离 0 项 · 查看原因</button>'}</div>`;
   const counts=Object.entries(directoryStatuses).map(([s,label])=>`<button data-dir-status="${s}" ${(t.outcomes[s]||0)?'':'disabled'}>
     <span>${label}</span><strong>${t.outcomes[s]||0}</strong></button>`).join('');
   const grouped=Object.keys(directoryLabels).map(rule=>{
@@ -164,7 +166,8 @@ function directoryHistory(d,r){
     '<p class="dir-note">暂无同范围、同版规范的上期报告。首次体检或范围变化后，从本期开始对比。</p>';
   const o=r.occupancy;
   const snapshot=archive?`<p class="dir-note">当时的进程核验 · ${o?.at?'同账号已核实 '+(o.direct+o.assisted)+' 个，其中补查 '+o.assisted+' 个，未核实 '+o.unknown+' 个。':'旧报告未记录明细。'}当前占用请看最新报告。</p>`:'';
-  return panel('存量与新增','按外层目录去重，统计首次发现来源和逐项变化。',history+snapshot+
+  const scope=archive?`<p class="dir-note">当时的目录核验 · ${r.directoryCheck?.measured!=null?'补查 '+r.directoryCheck.measured+' 处，仅保护 '+r.directoryCheck.protected+' 处，待核实 '+r.directoryCheck.unknown+' 处。':'旧报告未记录明细。'}</p>`:'';
+  return panel('存量与新增','按外层目录去重，统计首次发现来源和逐项变化。',history+snapshot+scope+
     `<div class="dir-stats dir-origin">
       <button data-dir-origin="baseline" ${t.baseline?'':'disabled'}>历史存量<strong>${t.baseline}</strong><small>首次建档已存在</small></button>
       <button data-dir-origin="arrivals" ${t.later?'':'disabled'}>后续发现<strong>${t.later}</strong><small>事件 ${t.origins.event||0} · 任务 ${t.origins.job||0} · 盘点 ${t.origins.scan||0}</small></button>
@@ -237,7 +240,9 @@ function directoryDetails(d,r,i){
   if(i.since)list.push(['首次未见',stationTime(i.since)],['下一步','核对原任务与工具回执。目录消失、无权限或同名替换都不会视为已回收。']);
   else{
     if(i.item)list.push(['盘点范围',stationSize(i.size)+(i.nested?' · 已计入上层':'')+(i.children?' · 内含 '+i.children+' 项':'')+(i.incomplete?' · 扫描不完整':'')]);
-    if(i.hint||i.name||i.item)list.push(['责任项目',directoryHint(i)]);
+    if(i.hint||i.name||i.item)list.push(['责任项目',row?.routing&&!i.hint?reviewRouteText(row,true):directoryHint(i)]);
+    if(row&&boundaryEvidence(row))list.push(['目录核验',boundaryEvidence(row)]);
+    else if(i.restricted)list.push(['目录核验','受限区域，继续保留。']);
     if(i.changedDuringScan)list.push(['现场变化','盘点期间已变化，先查原任务的追踪记录和回执。路径消失不能确认已回收。']);
     else if(row?.changedSinceScan)list.push(['现场变化','盘点后又有变化，需重新体检再操作。']);
     if(i.item&&!i.origin)list.push(['首次发现','依据不足，请核对该路径的历史记录。']);
@@ -253,6 +258,7 @@ function directoryDetails(d,r,i){
   const trace=i.since||i.changedDuringScan||row?.changedSinceScan||(i.item&&!i.origin);
   tempDialog(directoryLabels[i.rule][0],tempDL(list)+
     `<div class="dir-review">${action}
+      ${row&&boundaryEvidence(row)?'<button data-boundary="open">查看目录核验</button>':''}
       ${row?`<button data-tmp-detail="${esc(row.id)}">查看资源详情</button>`:''}
       ${exception?`<button data-dir-except="${esc(i.key)}">登记位置例外</button>`:''}
       ${trace?`<button data-tmp-scope="directories" data-tmp-reg="${esc(Array.from(i.path).slice(-256).join(''))}">查看该路径的追踪记录</button>`:''}

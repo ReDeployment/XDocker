@@ -11,6 +11,31 @@ const reviewPending=()=>reviewCases().filter(c=>c.status==='project').length;
 const reviewName=c=>c.review.projectName||c.project;
 const reviewActor=c=>c.review.executor?(reviewActors[c.review.executor]||c.review.executor)+(c.review.manual?' · 人工转录':' · 项目凭据'):'尚未领取';
 const reviewStopped=()=>!Array.isArray(tempUI.data.reviews?.projects);
+const reviewRouteLabels={assigned:'已匹配项目',suggested:'有项目线索',multiple:'多个候选项目',missing:'缺少线索',blocked:'登记待修正'};
+const reviewVia={job:'任务回执或资源登记',registered:'登记目录或上层归属',shared:'共用目录或旧工作路径',
+  name:'运行区或工作树名称',group:'同一 Workspace',git:'关联 Git 主仓库',catalog:'源码清单',parent:'上层目录线索'};
+function reviewCandidateNames(row){
+  const projects=tempUI.data.reviews?.projects||[];
+  return (row.routing?.candidates||[]).map(k=>projects.find(p=>p.id===k)?.name||k);
+}
+function reviewRouteText(r,detail=false){
+  const route=r.routing;
+  if(!route)return '';
+  if(route.via==='conflict')return '任务和登记目录指向不同项目，请先核对登记。';
+  if(route.via==='unregistered')return '任务项目尚未匹配启用的主项目，请核对项目标识。';
+  if(route.status==='missing')return '暂无项目线索，请核对原任务回执。';
+  const names=reviewCandidateNames(r);
+  if(route.status==='assigned')return detail?(reviewVia[route.via]||'登记匹配')+' · '+(names[0]||r.project):'';
+  const label=names.length===1?names[0]:detail?names.join('、')+(route.total>names.length?' 等 '+route.total+' 个项目':''):route.total+' 个候选项目';
+  return (detail?(reviewVia[route.via]||'归属线索')+' · ':'')+label+'（待确认）';
+}
+function cleanupChoices(){
+  const {report}=tempUI.data,rows=report.rows,risk=tempForm().risk;
+  const filter=(value,label)=>`<button data-tmp-phase="${value}" aria-pressed="${risk===value}">${label} ${rows.filter(r=>tempPhase(r)===value).length}</button>`;
+  return `<div class="tmp-strip tmp-choices"><span>${tempEligibility(report)}</span>
+    ${filter('review','待项目复核')}${filter('ready','可申请隔离')}
+    <button class="tmp-link" data-tmp="guide">如何清理</button></div>`;
+}
 function reviewRight(c){
   const r=c.review;
   if(r.phase==='done')return [r.verdict==='partial'?'仅单项回执已核实':'回执已核实','已核实原路径消失，未统计释放量。','good'];
@@ -40,7 +65,10 @@ function reviewRow(r,detail=false){
   if(previous&&previous.status==='closed')return '<small class="tmp-case-line">已收到项目回执，请重新盘点核对当前范围。</small>';
   const nearby=r.inferred?tempUI.data.reviews?.projects?.filter(p=>r.group===p.group).length:0;
   const status=r.case?.status==='project'?'仅登记，未派单':'尚未发起';
-  return `<small class="tmp-case-line">${r.project?'':nearby?'同组 '+nearby+' 个项目，待确认 · ':'项目待确认 · '}${status} · 未授权清理</small>
+  const route=reviewRouteText(r);
+  if(r.routing?.status==='blocked')return `<small class="tmp-review-warning">${esc(route)}</small>`;
+  if(r.changedDuringScan||r.changedSinceScan)return '<small class="tmp-case-line">目录已变化，重新体检后再复核。</small>';
+  return `<small class="tmp-case-line">${route?esc(route)+' · ':r.project?'':nearby?'同组 '+nearby+' 个项目，待确认 · ':'项目待确认 · '}${status} · 未授权清理</small>
     ${tempUI.data.writable&&!reviewStopped()?`<button class="tmp-link" data-project-start="${esc(r.id)}">发起项目复核</button>`:
       (detail?'<small>请在可操作的节点核实项目登记。</small>':'')}`;
 }
@@ -88,11 +116,13 @@ function reviewProjects(rows){
   const scopes=[...new Set(rows.filter(r=>r.group&&r.group!=='_none').map(r=>r.group))];
   const report=tempUI.data.directory;
   const hints=report?.current?report.report.items.filter(i=>i.hint&&rows.some(r=>r.id===i.item&&r.path===i.path)):[];
-  const suggested=projects.filter(p=>assigned.length?p.id===assigned[0]:hints.length?hints.some(i=>i.hint.project===p.id):scopes.length===1&&p.group===scopes[0]);
+  const routes=rows.filter(r=>r.routing?.candidates?.length);
+  const suggested=projects.filter(p=>assigned.length?p.id===assigned[0]:routes.length?routes.every(r=>r.routing.candidates.includes(p.id)):hints.length?hints.some(i=>i.hint.project===p.id):scopes.length===1&&p.group===scopes[0]);
   const rest=projects.filter(p=>!suggested.includes(p));
   const opts=(items)=>items.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.id)}</option>`).join('');
-  const name=assigned.length?'登记匹配':hints.length?'目录体检提供的线索，需核对':'同一 Workspace 的项目，需核对';
-  const notice=suggested.length?`<small class="tmp-wide">${name} · ${suggested.map(p=>esc(p.name)+' ('+esc(p.id)+')').join('、')}</small>`:'';
+  const name=assigned.length?'登记匹配':hints.length||routes.length?'目录体检提供的线索，需核对':'同一 Workspace 的项目，需核对';
+  const notice=suggested.length?`<small class="tmp-wide">${name} · ${suggested.map(p=>esc(p.name)+' ('+esc(p.id)+')').join('、')}</small>`:
+    routes.length>1?'<small class="tmp-wide tmp-review-warning">这些目录没有共同的归属线索，请按实际项目拆分复核。</small>':'';
   return `${notice}<label class="tmp-wide">责任项目<select name="project" required>
     <option value="">请选择核实过的主项目</option>
     ${suggested.length?`<optgroup label="${name}">${opts(suggested)}</optgroup>`:''}
@@ -107,8 +137,10 @@ function reviewDraft(result,rows,ids,file){
   const summary=rows.filter(r=>roots.some(i=>r.path.startsWith((names.get(i.id)?.path||i.path)+'/')));
   const scope=selected[0];
   const changed=result.items.some(i=>i.changed);
-  const denied=selected.some(r=>r.projectReview||r.managed||r.reserved);
-  const error=changed?'原对象已变化，请重新盘点。':denied?'所选范围含已有复核单、托管或隔离内容，请调整选择。':
+  const members=[...selected,...summary];
+  const denied=members.some(r=>r.projectReview||r.managed||r.reserved);
+  const conflict=members.some(r=>r.routing?.status==='blocked')||new Set(members.filter(r=>r.routing?.status==='assigned').map(r=>r.project)).size>1;
+  const error=changed?'原对象已变化，请重新盘点。':conflict?'所选范围涉及不同的登记项目或登记冲突，请核对归属后分开建单。':denied?'所选范围含已有复核单、托管或隔离内容，请调整选择。':
     !ui.data.writable||!result.token?'只读模式，无法建单。':!ui.data.reviews?.projects?.length?'没有可用的主项目登记，请先核实项目。':'';
   const line=r=>`<li>${esc(r.path)}<small>${stationSize(r.size)} · ${esc(tempKinds[r.kind]||'候选文件')}</small></li>`;
   const context=scope.workspace?`<small>${esc(scope.workspace)}${scope.inferred?' · 仅据目录推测，未确认项目':''}</small>`:'';
@@ -116,6 +148,7 @@ function reviewDraft(result,rows,ids,file){
   tempDialog('发起项目复核',`<div class="tmp-review-scope">
     <strong>${roots.length===1?esc(scope.path):'所选 '+ids.length+' 项将归为 '+roots.length+' 张复核单'}</strong>
     ${roots.length===1?context:''}
+    ${roots.length===1&&scope.routing?`<small>${esc(reviewRouteText(scope,true))}</small>`:''}
     <small>去重后占用 ${stationSize(result.size)} · 只发起复核，不移动文件</small>
     ${roots.length>1?`<details><summary>查看 ${roots.length} 个复核范围</summary><ul>${selected.map(line).join('')}</ul></details>`:''}
     ${summary.length?`<details><summary>内含 ${summary.length} 个子项，随上层一起复核</summary>
