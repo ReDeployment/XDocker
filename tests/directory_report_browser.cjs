@@ -29,7 +29,7 @@ async function exercise(browser,width){
     assert.deepEqual(result,[]);
   };
   const reload=async()=>{await click('[data-tmp="reload"]');await $('[data-tmp="reload"]:enabled').waitFor();};
-  let fail=false,empty=false,queueState=null,unmatched=false;
+  let fail=false,empty=false,queueState=null,unmatched=false,occupancy='legacy';
   await page.route('**/*',async route=>{
     const r=route.request(),url=new URL(r.url()),path=url.pathname;
     if(path==='/')return route.fulfill({path:base+'index.html'});
@@ -39,6 +39,17 @@ async function exercise(browser,width){
     const msg={path:path+url.search};
     if(r.method()==='POST'){msg.body=r.postDataJSON();posts.push(msg.body.action);}
     const reply=await request(msg);
+    if(reply.json.directory&&occupancy!=='legacy'){
+      const report=reply.json.report,failed=occupancy==='failed';
+      const details=failed?Array.from({length:9},(_,i)=>({pid:500+i,fields:7,program:'sshd',reason:'denied'})):[];
+      report.occupancy={at:report.at,direct:28,assisted:failed?0:9,gone:1,unknown:details.length,details,helper:failed?'absent':'ready'};
+      if(failed){
+        report.warnings.push('同账号进程占用未全部核实，暂停隔离和移除');
+        reply.json.warnings.push(...report.warnings);
+      }
+      const row=report.rows.find(r=>r.path.endsWith('/.dataset-build.sample'));
+      row.processCount=1;row.processes=[{pid:4321,fields:5,program:'node'}];row.risks.push('进程引用');
+    }
     if(empty&&reply.json.directory){reply.json.directory.report=null;reply.json.directory.current=false;}
     if(queueState&&reply.json.directory)Object.assign(reply.json.status,queueState);
     if(unmatched&&reply.json.directory){
@@ -80,9 +91,27 @@ async function exercise(browser,width){
       await page.keyboard.press('ArrowLeft');await $('#view-temporary-report[aria-selected=true]').waitFor();
     }
     await reload();assert.equal(posts.length,0);
+    await click('.tmp-occupancy-entry button');await see('dialog','旧记录没有进程明细');await close();
+    occupancy='failed';await reload();await see('.tmp-occupancy-entry','28 / 37');
+    await see('.station-alert','9 个进程的占用未核实');
+    await click('.tmp-occupancy-entry button');await see('dialog','组件');
+    await see('dialog','sshd · PID 500');await see('dialog','工作目录、运行程序、打开的文件');await layout();
+    await click('[data-occupancy=next]');await see('dialog','PID 508');await layout();
+    await click('[data-occupancy=held]');await see('dialog','PID 4321');
+    await click('[data-occupancy=item]');await see('dialog','node · PID 4321（工作目录、打开的文件）');await layout();
+    await click('[data-occupancy=back]');await see('dialog','进程占用核验');await close();
+    await click('#view-temporary-cleanup');await click('.tmp-occupancy-entry button');
+    await click('[data-occupancy=check]');await see('[data-tmp-message]','等待只读体检完成');
+    await click('.tmp-occupancy-entry button');assert.equal(await $('[data-occupancy=check]').isDisabled(),true);
+    await close();assert.deepEqual(posts,['directory-scan']);posts.length=0;
+    occupancy='ok';await request({rescan:true});await reload();
+    await see('[data-tmp-message]','同账号进程均已核实');await see('.tmp-occupancy-entry','37 / 37');
+    await click('#view-temporary-report');await click('.tmp-occupancy-entry button');await see('dialog','补查通过 9 个');
+    await click('[data-occupancy=unknown]');await see('dialog','已全部核实');await layout();await close();
     await click('[data-dir-rule=copy]');await click('[data-dir-item]');
     await see('dialog','可能归属 alpha');
     await see('dialog','内含 2 项');
+    await see('dialog','PID 4321');
     await layout();await click('dialog [data-project-start]');
     await see('#tmp-project-open','目录体检提供的线索');
     assert.equal(await $('#tmp-project-open [name=project]').inputValue(),'');
@@ -103,6 +132,7 @@ async function exercise(browser,width){
     await click('[data-dir-origin=arrivals]');await see('.dir-panel','job.browser-');
     await click('[data-dir-back]');await $('#dir-period').selectOption({index:1});
     await see('.dir-panel','正在查看历史快照');
+    await see('.dir-panel','旧报告未记录明细');assert.equal(await $('.tmp-occupancy-entry').count(),0);
     await click('[data-dir-every]');await click('[data-dir-item]');
     assert.equal(await $('dialog [data-dir-except],dialog [data-project-start],dialog [data-tmp-detail]').count(),0);
     await close();await click('[data-dir-back]');await click('[data-dir-home]');
@@ -152,6 +182,8 @@ async function exercise(browser,width){
     await layout();unmatched=false;await click('#view-temporary-report');
     await request({readOnly:true});await reload();
     assert.equal(await $('[data-tmp=scan]').count(),0);
+    await click('.tmp-occupancy-entry button');await see('dialog','只读权限');
+    assert.equal(await $('[data-occupancy=check]').count(),0);await close();
     await click('[data-dir-rule=copy]');await click('[data-dir-item]');
     assert.equal(await $('dialog [data-dir-except],dialog [data-project-start]').count(),0);
     await close();await click('#view-temporary-standards');assert.equal(await $('[data-dir-config]').count(),0);

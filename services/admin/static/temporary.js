@@ -303,7 +303,8 @@ function renderTemporary(force=false){
   if(!force&&$('view-temporary-panel')?.getAttribute('aria-labelledby')==='view-temporary-'+view)return;
   const status=d?.status||{},report=d?.report||{},rows=report.rows||[];
   const running=status.requested||status.started;
-  const alerts=[ui.error,...(d?.warnings||[])].filter(Boolean);
+  const archive=view==='changes'&&ui.directoryArchive;
+  const alerts=[ui.error,!archive&&occupancyAlert(report),...(d?.warnings||[]).filter(s=>!occupancyWarnings.has(s))].filter(Boolean);
   let body;
   if(!d)body=`<p class="empty">${ui.busy?'正在读取盘点…':'读取失败，请刷新记录。'}</p>`;
   else if(ui.awaitingRefresh)body=`<p class="empty" data-tmp-pending role="status" aria-busy="${ui.busy}">${ui.busy?'已提交，正在读取最新记录…':'已提交，暂时无法核实最新状态。请刷新记录，无需重复提交。'}</p>`;
@@ -320,7 +321,7 @@ function renderTemporary(force=false){
   else if(!report.at)body='<p class="empty">等待首次盘点。请确认原生控制台已启用 --collect。</p>';
   else body=view==='overview'?tempSummary(rows):tempRows(rows,view);
   $('content').innerHTML=`<div class="station tmp">
-    <div class="intro"><div>最近盘点 · ${stationTime(report.at)}<small>北京时间 · 自动回收${d?.reviews?.policy?(d.reviews.policy.automatic?'仅限新托管目录':'已关闭'):'状态未知'} · ${running?'已请求或正在执行':d?.enabled?'每 6 小时自动盘点':'等待读取'}</small></div>
+    <div class="intro"><div>最近盘点 · ${stationTime(report.at)}<small>北京时间 · 自动回收${d?.reviews?.policy?(d.reviews.policy.automatic?'仅限新托管目录':'已关闭'):'状态未知'} · ${running?'已请求或正在执行':d?.enabled?'每 6 小时自动盘点':'等待读取'}</small>${!ui.awaitingRefresh?occupancyEntry(report,archive):''}</div>
       <div class="tmp-actions"><button data-tmp="reload" ${ui.busy?'disabled':''}>刷新记录</button>
         ${d?.enabled?(d.writable?`<button data-tmp="scan" ${running||ui.busy||ui.awaitingRefresh?'disabled':''}>${['report','changes','standards'].includes(view)?'立即体检':'重新盘点'}</button>`:'<span>只读权限</span>'):''}</div></div>
     ${alerts.length?`<p class="station-alert" role="alert">${alerts.map(esc).join(' · ')}</p>`:''}
@@ -346,23 +347,35 @@ function renderTemporaryTimer(ui){
     else renderTemporaryTimer(ui);
   },review?30000:10000);
 }
-async function tempRead(scan=false){
-  const ui=tempUI,inspecting=['report','changes','standards'].includes(tempView());
+async function tempRead(scan=false,occupancy=false){
+  const ui=tempUI,inspecting=occupancy||['report','changes','standards'].includes(tempView());
   if(ui.busy||current!=='temporary'||!loggedIn)return;
   clearTimeout(ui.timer);ui.busy=true;ui.error='';ui.message='';renderTemporary(true);
   try{
     if(!scan&&!connection.ready)await checkConnection();
     if(ui!==tempUI)return;
-    if(scan){await api('resources/temporary',{action:inspecting?'directory-scan':'scan'});ui.message=inspecting?'已申请体检，等待工作站调度。':'已申请重新盘点。';}
+    if(scan){
+      await api('resources/temporary',{action:inspecting?'directory-scan':'scan'});
+      if(occupancy)ui.occupancyRequest=ui.data.report.revision;
+      ui.message=inspecting?'已申请体检，等待工作站调度。':'已申请重新盘点。';
+    }
     if(ui!==tempUI)return;
     const data=await api('resources/temporary');
     if(ui.data?.report?.revision!==data.report?.revision&&(ui.selection.size||ui.files.size)){
       ui.selection.clear();ui.files.clear();ui.message='盘点已更新，已清空旧选择。';
     }
+    if(ui.occupancyRequest){
+      const o=data.report?.occupancy;
+      if(data.status?.requested||data.status?.started)ui.message='已申请重新核验占用，等待只读体检完成。';
+      else if(data.report?.revision!==ui.occupancyRequest&&o){
+        ui.message='占用复查已完成。'+(o.unknown?o.unknown+' 个进程仍待核实。':'同账号进程均已核实。')+ui.message;
+        ui.occupancyRequest=null;
+      }else if(data.status?.error)ui.occupancyRequest=null;
+    }
     ui.data=data;ui.journal=null;
     ui.awaitingRefresh=false;
   }catch(e){
-    ui.error=e.message;
+    ui.error=ui.occupancyRequest?'复查请求已受理，但暂时无法读取结果，请刷新记录。':e.message;
     if(['report','changes','standards'].includes(tempView())&&!scan){
       ui.error='体检记录暂不可读，请刷新记录重试。'+e.message;
       if(ui.data?.directory)ui.data.directory.current=false;
@@ -377,14 +390,16 @@ function tempDialog(title,html){
   if(!node.open)node.showModal();
   node.scrollTop=0;node.querySelector('button')?.focus({preventScroll:true});
 }
-function tempDetails(r){
+function tempDetails(r,fromOccupancy=false){
   const git=r.git,job=r.job;
   const pairs=[['路径',r.path],['项目',r.project||'未确认'],['Workspace',r.workspace+(r.inferred?'（按目录推断，未认领项目）':'')],['目录属主','UID '+r.owner],
     ['占用',stationSize(r.size)+(r.parent?' · 已包含在外层目录':'')],['最近修改',stationTime(r.modified)],
     ['调度任务',job?job.id+' · '+(stationStates[job.status]||job.status):'未匹配'],['最早复核',stationTime(r.reviewAt)]];
   pairs.push(['首次发现',stationTime(r.firstSeen)+' · '+(tempPeriods[r.origin]||'等待索引')],
     ['处理建议',tempDecisions[tempPhase(r)]],['下一步',r.step||'核对保留原因和使用者']);
-  if(r.holders?.length)pairs.push(['引用者',r.holders.join('、')+(r.holderCount>r.holders.length?' 等 '+r.holderCount+' 项':'')]);
+  pairs.push(['进程占用',occupancyEvidence(r)]);
+  const holders=(r.holders||[]).filter(label=>!r.processCount||!label.startsWith('进程 PID '));
+  if(holders.length)pairs.push(['引用者',holders.join('、')+(r.holderCount>r.holders.length?' 等 '+r.holderCount+' 项':'')]);
   if(r.links)pairs.push(['符号链接',r.links+' 项，未跟随']);
   if(r.files){
     const types={...tempFileKinds,other:'其他普通文件',protected:'仅统计的受保护内容'};
@@ -400,7 +415,7 @@ function tempDetails(r){
     ['修改 / 本机待推送',(git.changed??'未知')+' / '+(git.ahead??'未知')+' · 未在线核对']);
   tempDialog('资源详情',`<dl>${pairs.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
     ${tempBadge(r)} ${reviewRow(r,true)}<p>${r.risks.map(esc).join(' · ')}</p>
-    <div class="tmp-actions"><button data-tmp-files="${r.id}">查看文件追踪</button>
+    <div class="tmp-actions"><button data-occupancy="${fromOccupancy?'back':'open'}">${fromOccupancy?'返回占用目录':'查看进程核验'}</button><button data-tmp-files="${r.id}">查看文件追踪</button>
       ${r.case?`<button data-tmp-review="${esc(r.case.id)}">查看处理</button>`:''}<button data-tmp="guide">如何清理</button></div>`);
 }
 async function tempPreview(){
