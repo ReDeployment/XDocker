@@ -107,7 +107,8 @@ function handoffPanel(c){
   </section>`;
 }
 async function handoffCopy(c){
-  if(!$('tmp-handoff-text'))reviewCard(c);
+  // A closed dialog still holds the last case's textarea. Always rebuild it from the clicked row.
+  if(!$('tmp-dialog')?.open)reviewCard(c);
   const area=$('tmp-handoff-text'),status=$('tmp-copy-status');
   if(!area||!status)return;
   // The private console can be served over HTTP, where Clipboard API is unavailable.
