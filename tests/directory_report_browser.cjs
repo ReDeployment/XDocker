@@ -99,9 +99,20 @@ async function exercise(browser,width){
       await page.keyboard.press('ArrowLeft');await $('#view-temporary-report[aria-selected=true]').waitFor();
     }
     await reload();assert.equal(posts.length,0);
+    queueState={scanWait:3};await reload();
+    assert.equal(await $('[data-tmp=scan]').isDisabled(),true);await see('[data-tmp=scan]','秒后可复查');
+    await click('.tmp-occupancy-entry button');await see('[data-occupancy=check]','秒后可复查');
+    assert.equal(await $('[data-occupancy=check]').isDisabled(),true);await close();queueState=null;
     await click('.tmp-occupancy-entry button');await see('dialog','旧记录没有进程明细');await close();
     occupancy='failed';await reload();await see('.tmp-occupancy-entry','28 / 37');
-    await click('.tmp-boundary-entry button');await see('dialog','未启用目录补查组件');await layout();
+    queueState={scanWait:2};await reload();await click('.tmp-boundary-entry button');
+    await see('dialog','未启用目录补查组件');await layout();
+    await see('[data-boundary=check]','秒后可复查');
+    assert.equal(await $('[data-boundary=check]').isDisabled(),true);
+    await $('[data-boundary=check]:enabled').waitFor();
+    assert.equal(await $('[data-boundary=check]').innerText(),'重新核验目录');
+    assert.equal(await $('[data-tmp=scan]').innerText(),'立即体检');
+    assert.deepEqual(posts,[]);queueState=null;
     await click('[data-boundary=protected]');await see('dialog','私有配置 2 处');await layout();
     await click('[data-boundary=item]');await see('dialog','已补查 1 处');
     await click('[data-boundary=back]');await see('.tmp-boundary','数据库 1 处');await close();
@@ -126,7 +137,12 @@ async function exercise(browser,width){
     await click('[data-boundary=next]');await see('dialog','2 / 2');await click('[data-boundary=prev]');
     await click('[data-boundary=unknown]');await see('dialog','本次没有待核实');await close();
     const pendingReviews=Number((await $('.dir-actions [data-tmp-phase="review"]').innerText()).match(/\d+/)[0]);
-    await click('.dir-actions [data-tmp-phase="review"]');await see('.tmp-cleanup-filters','项目归属');await layout();
+    await click('.dir-actions [data-tmp-phase="review"]');
+    if(width<=760){
+      await see('.tmp-filter-toggle','项目复核');assert.equal(await $('#tmp-filter').isVisible(),false);
+      await layout();await click('.tmp-filter-toggle');
+    }
+    await see('.tmp-cleanup-filters','项目归属');await layout();
     assert.equal(await $('#tmp-filter [name=risk]').inputValue(),'review');
     await see('.ws-pager','共 '+pendingReviews+' 项');
     await click('#tmp-filter [data-tmp=clear]');
@@ -135,7 +151,12 @@ async function exercise(browser,width){
     }));
     assert.ok(controls.every(v=>Math.abs(v[1]-controls[0][1])<1));
     if(width>=1100)for(const row of [controls.slice(0,4),controls.slice(4)])assert.ok(row.every(v=>Math.abs(v[0]-row[0][0])<1));
-    await $('#tmp-filter [name=routing]').selectOption('suggested');await click('#tmp-filter .primary');
+    await $('#tmp-filter [name=routing]').selectOption('suggested');
+    if(width<=760){
+      await click('.tmp-filter-toggle');await see('.tmp-filter-toggle','未应用的筛选');
+      await click('.tmp-filter-toggle');assert.equal(await $('#tmp-filter [name=routing]').inputValue(),'suggested');
+    }
+    await click('#tmp-filter .primary');
     await click('#view-temporary-tracking');await click('[data-tmp=range]');await click('dialog [data-boundary=open]');
     await click('[data-boundary=check]');await see('[data-tmp-message]','已申请重新核验目录');
     assert.deepEqual(posts,['directory-scan']);posts.length=0;await request({rescan:true});await reload();

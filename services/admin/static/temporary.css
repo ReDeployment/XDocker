@@ -70,6 +70,13 @@
 .tmp .dir-actions{gap:8px}
 .tmp .dir-actions button{white-space:normal}
 .tmp .tmp-review-warning{color:#8b390e}
+.tmp button.tmp-filter-toggle{display:none}
+@media(max-width:760px){
+ .tmp button.tmp-filter-toggle{display:grid;grid-template-columns:1fr auto;gap:4px 12px;width:100%;min-height:44px;
+   border:0;border-radius:0;text-align:left;background:#fff;color:#174bbd;white-space:normal;padding:12px}
+ .tmp .tmp-filter-toggle small{grid-column:1/-1;color:var(--muted);overflow-wrap:anywhere}
+ .tmp .tmp-filter-toggle[aria-expanded=false]+.tmp-cleanup-filters{display:none}
+}
 @media(max-width:1210px){
  .tmp .tmp-cleanup-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
 }

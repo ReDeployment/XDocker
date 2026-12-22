@@ -413,7 +413,7 @@ def advise(report, now, complete=True):
                 '续租中断，需核实使用者','托管内容、锁或回执不符合要求','进程、挂载或目录核对不完整'}
     protected = {'含数据、配置或回退线索','含 Git 元数据','含硬链接','含特殊文件','含源码线索',
                  '含业务数据或附件暂存区','含源码、文档或样例资源','含依赖缓存或浏览器环境',
-                 '外部软链','存在未确认推送的提交','包含独立资源','有本地修改或未跟踪文件'}
+                 '含构建交付文件','外部软链','存在未确认推送的提交','包含独立资源','有本地修改或未跟踪文件'}
     for row in report.get('rows',[]):
         lease,risks = row.get('lease') or {}, set(row.get('risks',[]))
         case = row.get('case') or {}
@@ -434,6 +434,10 @@ def advise(report, now, complete=True):
                     'release':'保留运行、回退和保护版本，由项目工具核对并回报'}.get(
                         row['kind'],'核对独有文件、链接和嵌套目录，由项目负责人处理')
             decision = 'protected'
+        elif '回执路径或属主不符' in risks:
+            reason = {'owner':'回执账号与执行账号不符','path':'回执路径与当前目录不符',
+                      'both':'回执路径和账号均不符'}.get(row.get('receiptMismatch'),'回执路径或账号不符')
+            decision,step = 'unknown',reason+'。保留原目录，请项目负责人核对原任务和移交记录'
         elif not complete or row.get('changedSinceScan') or lease.get('uncertain') or risks & doubtful:
             decision,step = 'unknown','补查占用、回执或扫描缺口，重新盘点'
         elif row.get('eligible'):

@@ -7,6 +7,7 @@ const tempDefaults=()=>({page:1,size:20,q:'',group:'',kind:'',risk:'',routing:''
 let tempUI;
 function resetTemporary(){
   clearTimeout(tempUI?.timer);clearTimeout(tempUI?.directoryTimer);
+  clearTimeout(tempUI?.scanTimer);
   tempUI={forms:{},selection:new Set(),files:new Set(),message:'',error:'',busy:false};
 }
 resetTemporary();
@@ -71,7 +72,7 @@ function tempRows(rows,view){
     <button data-tmp-detail="${r.id}">详情</button>
   </li>`).join('');
   const pager=tempPager(f,pages,data.length);
-  return tempListPanel(view,filters,sel,full,page,list,pager);
+  return tempListPanel(view,filters,sel,full,page,list,pager,data.length);
 }
 function tempPager(f,pages,count){
   return `<div class="ws-pager"><span role="status">共 ${count} 项 · 第 ${f.page} / ${pages} 页</span><div>
@@ -79,8 +80,14 @@ function tempPager(f,pages,count){
     ${[['首页',1],['上一页',f.page-1],['下一页',f.page+1],['末页',pages]].map(([title,n])=>
        `<button data-tmp-page="${n}" ${n===f.page||n<1||n>pages?'disabled':''}>${title}</button>`).join('')}</div></div>`;
 }
-function tempListPanel(view,filters,sel,full,page,list,pager){
-  const hint=view==='cleanup'?cleanupChoices():'';
+function tempListPanel(view,filters,sel,full,page,list,pager,count){
+  const f=tempForm(),open=!!tempUI.cleanupFilters;
+  const workspace=f.group&&tempUI.data.report.rows.find(row=>row.group===f.group)?.workspace;
+  const selected=[f.q,workspace,reviewRouteLabels[f.routing],tempDecisions[f.risk],f.period&&tempPeriodOptions[f.period],
+    tempKinds[f.kind],f.sort==='modified'?'最近修改优先':f.sort==='firstSeen'?'最近发现优先':''].filter(Boolean);
+  const hint=view==='cleanup'?cleanupChoices()+`<button class="tmp-filter-toggle" data-tmp="filters" aria-controls="tmp-filter"
+    aria-expanded="${open}"><span>筛选与排序 · ${count} 项</span><span>${open?'收起':'展开'}</span>
+    ${selected.length||f.draft?`<small>${esc(selected.join(' · '))}${f.draft?' （有未应用的筛选）':''}</small>`:''}</button>`:'';
   return panel(tempTabs[view],'可跨页选择最多 100 项。项目复核按上层目录合单，隔离和保留需分开选择父子目录。',
     hint+filters+`<div class="tmp-strip"><label><input type="checkbox" class="tmp-check" id="tmp-all" ${full?'checked':''} ${!page.length?'disabled':''}> 本页全选</label>
     <span>${sel.size} 项已选（含其他页与分区）</span><button data-tmp="unselect" ${sel.size?'':'disabled'}>清空</button>
@@ -333,6 +340,7 @@ function renderTemporary(force=false){
     ${verticalTabs('temporary','目录与资源管理',Object.entries(tempTabs).map(([key,label])=>({key,label,count:key==='project-review'?reviewPending():undefined})),view,body)}
     <dialog id="tmp-dialog" aria-labelledby="tmp-title"></dialog></div>`;
   directoryAfterRender(view,ui);
+  tempScanButtons(ui);
   const checks=[...document.querySelectorAll('[data-tmp-item]')];
   const fileChecks=[...document.querySelectorAll('[data-file-check]')];
   if($('tmp-files-all'))$('tmp-files-all').indeterminate=fileChecks.some(x=>x.checked)&&fileChecks.some(x=>!x.checked);
@@ -341,6 +349,29 @@ function renderTemporary(force=false){
   if(!ui.busy&&!ui.error&&(running||reviewActive()||(!report.at&&d?.enabled))){
     renderTemporaryTimer(ui);
   }
+}
+// The node returns seconds remaining, so the browser's local clock cannot bypass the limit.
+function tempScanClock(ui,status){
+  ui.scanAfter=performance.now()+Math.max(0,Number(status?.scanWait)||0)*1000;
+  tempScanButtons(ui);
+}
+function tempScanButtons(ui){
+  clearTimeout(ui.scanTimer);
+  if(ui!==tempUI||current!=='temporary'||!loggedIn||!ui.data?.writable)return;
+  const s=ui.data.status||{},busy=!!(s.requested||s.started||ui.busy||ui.awaitingRefresh);
+  const seconds=Math.max(0,Math.ceil(((ui.scanAfter||0)-performance.now())/1000));
+  for(const button of document.querySelectorAll('.tmp [data-tmp=scan],.tmp [data-occupancy=check],.tmp [data-boundary=check]')){
+    button.disabled=busy||seconds>0;
+    if(seconds&&!busy){
+      if(!button.dataset.readyLabel)button.dataset.readyLabel=button.textContent;
+      button.textContent=seconds+' 秒后可复查';
+      button.title='刚刚完成盘点，到时可再次'+button.dataset.readyLabel;
+    }else if(button.dataset.readyLabel){
+      button.textContent=button.dataset.readyLabel;
+      delete button.dataset.readyLabel;button.removeAttribute('title');
+    }
+  }
+  if(seconds&&!busy)ui.scanTimer=setTimeout(()=>tempScanButtons(ui),1000);
 }
 function renderTemporaryTimer(ui){
   if(ui!==tempUI||current!=='temporary')return;
@@ -366,6 +397,8 @@ async function tempRead(scan=false,occupancy=false,boundaries=false){
     }
     if(ui!==tempUI)return;
     const data=await api('resources/temporary');
+    if(ui!==tempUI)return;
+    tempScanClock(ui,data.status);
     if(ui.data?.report?.revision!==data.report?.revision&&(ui.selection.size||ui.files.size)){
       ui.selection.clear();ui.files.clear();ui.message='盘点已更新，已清空旧选择。';
     }
@@ -388,6 +421,10 @@ async function tempRead(scan=false,occupancy=false,boundaries=false){
     ui.data=data;ui.journal=null;
     ui.awaitingRefresh=false;
   }catch(e){
+    if(scan&&e.status===409&&ui===tempUI){
+      // A scan in another session can finish between reading the page and clicking.
+      try{tempScanClock(ui,await api('resources/temporary/reports'));}catch{}
+    }
     ui.error=ui.occupancyRequest||ui.boundaryRequest?'复查请求已受理，但暂时无法读取结果，请刷新记录。':e.message;
     if(['report','changes','standards'].includes(tempView())&&!scan){
       ui.error='体检记录暂不可读，请刷新记录重试。'+e.message;
@@ -401,6 +438,7 @@ function tempDialog(title,html){
   if(!node)return;
   node.innerHTML=`<header><h3 id="tmp-title">${esc(title)}</h3><form method="dialog"><button autofocus>关闭</button></form></header>${html}`;
   if(!node.open)node.showModal();
+  tempScanButtons(tempUI);
   node.scrollTop=0;node.querySelector('button')?.focus({preventScroll:true});
 }
 function tempDetails(r,fromOccupancy=false,fromBoundary=false){
@@ -613,6 +651,12 @@ document.addEventListener('click',e=>{
     const text=$('tmp-dialog').querySelector('.tmp-checklist');text.focus();text.select();return;
   }
   if(d.tmp==='guide')return tempGuide();
+  if(d.tmp==='filters'){
+    ui.cleanupFilters=!ui.cleanupFilters;
+    renderTemporary(true);
+    document.querySelector('.tmp-filter-toggle')?.focus({preventScroll:true});
+    return;
+  }
   if(d.tmp==='range')return tempJournalHelp();
   if(d.tmp==='file-preview')return tempFilePreview();
   if(d.tmp==='retry-history'){ui.journal=null;return tempRead();}
@@ -622,7 +666,7 @@ document.addEventListener('click',e=>{
     $('tmp-dialog')?.close();
     const view=d.tmpNav||(d.tmpPhase?'cleanup':'tracking');
     if(d.tmpPeriod)ui.forms.tracking={...tempDefaults(),period:d.tmpPeriod};
-    if(d.tmpPhase)ui.forms.cleanup={...tempDefaults(),risk:d.tmpPhase};
+    if(d.tmpPhase){ui.forms.cleanup={...tempDefaults(),risk:d.tmpPhase};ui.cleanupFilters=false;}
     if(d.tmpFiles||d.tmpScope||d.tmpReg)ui.forms.tracking={...tempDefaults(),scope:d.tmpFiles?'files':d.tmpScope||'registry',
       parent:d.tmpFiles||'',q:d.tmpReg||''};
     if(view===tempView())renderTemporary(true);else selectViewModule('temporary',view);

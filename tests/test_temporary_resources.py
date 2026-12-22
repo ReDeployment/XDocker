@@ -263,6 +263,35 @@ class TemporaryTests(unittest.TestCase):
         with tr.index(self.station) as db:
             self.assertFalse(db.execute("SELECT 1 FROM seen WHERE path LIKE '%report-hidden%'").fetchone())
 
+    def test_delivery_files_are_counted_with_the_parent_and_old_events_are_preserved(self):
+        import temporary_tracking as tr
+        self.prepare()
+        out = self.job/'output'
+        page = out/'hosted/web-admin/dist/index.html'
+        other = out/'.output/public/report.html'
+        for path in (page,other,out/'test-results/result.html'):
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(b'sample')
+        tr.start(self.station)
+        # An earlier watcher classified a built site as a report, never confirmed by a scan.
+        st = page.stat()
+        with patch.object(tr,'visible_file',return_value=True), tr.index(self.station,write=True) as db:
+            old = tr.observe(db,str(page),'report',scan.fingerprint(st),st.st_blocks*512,
+                             time.time_ns(),'event',file=True)
+        self.assertEqual(tr.summary(self.station)['pending'],0)
+        self.assertEqual(tr.history(self.station,dict(scope='pending'))['total'],0)
+        report = self.scan_files()
+        tr.advise(report,int(time.time()))
+        row = next(r for r in report['rows'] if r['path']==str(self.job))
+        self.assertEqual(row['protectedGroups']['delivery'][0],2)
+        self.assertIn('含构建交付文件',row['risks'])
+        self.assertEqual(row['decision'],'protected')
+        tr.capture_job(self.station,self.job,'b'*32,'Demo')
+        self.assertEqual([i['path'] for i in tr.history(self.station,dict(scope='files'))['items']],
+                         [str(out/'test-results/result.html')])
+        with tr.index(self.station) as db:
+            self.assertEqual(dict(tr.current(db,str(page))),dict(old))
+
     def test_old_protected_detail_stays_private_even_on_search_or_id_replay(self):
         import temporary_tracking as tr
         self.prepare()
@@ -299,17 +328,22 @@ class TemporaryTests(unittest.TestCase):
         self.prepare()
         out = self.job/'output'
         (out/'docs').mkdir(parents=True)
+        (out/'dist').mkdir()
         tr.start(self.station)
         ob = Observer(self.station,self.data)
         self.addCleanup(ob.close)
         ob.refresh()
         (out/'docs/test-hidden.json').write_bytes(b'ignore')
+        (out/'dist/index.html').write_bytes(b'ignore')
+        (out/'.output').mkdir()
+        (out/'.output/index.html').write_bytes(b'ignore')
         (out/'mail-attachments-staging').mkdir()
         (out/'mail-attachments-staging/hidden.png').write_bytes(b'ignore')
         (out/'test-results').mkdir()
         (out/'test-results/screen.png').write_bytes(b'keep')
         ob.poll(.2)
         (out/'mail-attachments-staging/hidden2.png').write_bytes(b'ignore')
+        (out/'.output/report.html').write_bytes(b'ignore')
         ob.poll(.2)
         with tr.index(self.station) as db:
             self.assertEqual([r['path'] for r in db.execute('SELECT path FROM seen WHERE file=1')],
