@@ -314,7 +314,7 @@ function renderTemporary(force=false){
   const status=d?.status||{},report=d?.report||{},rows=report.rows||[];
   const running=status.requested||status.started;
   const archive=view==='changes'&&ui.directoryArchive;
-  const alerts=[ui.error,!archive&&occupancyAlert(report),...(d?.warnings||[]).filter(s=>!occupancyWarnings.has(s))].filter(Boolean);
+  const alerts=[ui.error,!archive&&occupancyAlert(report),...boundaryAlerts(d,archive)].filter(Boolean);
   let body;
   if(!d)body=`<p class="empty">${ui.busy?'正在读取盘点…':'读取失败，请刷新记录。'}</p>`;
   else if(ui.awaitingRefresh)body=`<p class="empty" data-tmp-pending role="status" aria-busy="${ui.busy}">${ui.busy?'已提交，正在读取最新记录…':'已提交，暂时无法核实最新状态。请刷新记录，无需重复提交。'}</p>`;

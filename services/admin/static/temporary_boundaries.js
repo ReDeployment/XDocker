@@ -8,6 +8,30 @@ const boundaryTypes={database:'数据库',business:'上传及业务数据',priva
 const boundaryHelper={absent:'节点未启用目录补查组件，请管理员核对 xdocker-directory-check.socket。',
   permission:'补查账号或本机连接校验未通过，请管理员核对组件权限。',failed:'补查超时或应答无效，请重试或联系节点管理员。',
   limit:'本次受限输出超过核验上限，请由节点管理员核对。'};
+const boundaryPause='部分目录未能核实，暂停隔离和移除';
+const boundaryIncomplete='部分目录扫描不完整，占用仅供参考';
+function boundaryAlerts(data,archive){
+  const b=data?.report?.directoryCheck,warnings=data?.warnings||[];
+  const rest=warnings.filter(w=>!occupancyWarnings.has(w));
+  // Without a current breakdown, keep the original warning intact.
+  if(!archive&&!b?.unknown)return rest;
+  const other=rest.filter(w=>w!==boundaryIncomplete&&w!==boundaryPause);
+  if(archive)return other.map(w=>'当前节点 · '+w);
+  const reasons=new Map();
+  for(const entry of b.items||[])for(const [key,n] of Object.entries(entry.reasons||{})){
+    if(Number.isSafeInteger(n)&&n>0)reasons.set(key,(reasons.get(key)||0)+n);
+  }
+  const counts=[...reasons].sort((a,b)=>b[1]-a[1]);
+  const changed=reasons.get('changed')===b.unknown&&counts.length===1;
+  const detail=counts.slice(0,2).map(([key,n])=>n+' 处'+(boundaryReasons[key]||'未核实')).join('，');
+  let cause=detail||b.unknown+' 处目录待核实';
+  if(changed)cause=b.unknown+' 处目录在核验期间发生变化';
+  else if(counts.length>2)cause=b.unknown+' 处待核实，其中'+detail;
+  const impact=warnings.includes(boundaryPause)?'已暂停隔离和移除':'相关目录已保留';
+  const next=changed?(data.writable?'请等任务稳定后重新核验。':'请等任务稳定后联系管理员重新核验。'):
+    boundaryHelper[b.helper]||'请查看待核实原因，联系管理员核对。';
+  return [cause+'，占用仅供参考。'+impact+'。'+next,...other];
+}
 function boundaryEntry(data,archive){
   const b=data?.report?.directoryCheck;
   if(archive||!b)return '';
