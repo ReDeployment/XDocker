@@ -40,7 +40,12 @@ def project(fixture, verb):
 
 
 def main():
-    fixture = ProjectReviewTests()
+    directory = '--directory' in sys.argv
+    if directory:
+        from test_directory_report import DirectoryTests
+        fixture = DirectoryTests()
+    else:
+        fixture = ProjectReviewTests()
     try:
         fixture.setUp()
         cfg = fixture.root/'.config/xdocker/build-node.json'
@@ -54,16 +59,25 @@ def main():
         (other/'source/backend/.cache/go-build').mkdir(parents=True)
         (other/'source/.git').mkdir()
         fixture.collect()
+        if directory:
+            fixture.inspect()
+            for n in range(24):
+                (fixture.base/('job.browser-%02d'%n)).mkdir()
+            fixture.inspect()
         for line in sys.stdin:
             request = json.loads(line)
-            if 'tool' in request:
+            if directory and request.get('rescan'):
+                fixture.inspect()
+                atomic_json(fixture.state/'temporary-state.json',dict(started=0,requested=False))
+                data = dict(status=200,json={})
+            elif 'tool' in request:
                 data = dict(status=200,json=project(fixture,request['tool']))
             elif request.get('readOnly') is not None:
                 fixture.app.config['NATIVE_OPERATIONS_ENABLED'] = not request['readOnly']
                 data = dict(status=200,json={})
             else:
                 path = request['path']
-                assert path.split('?')[0] in (api.ROUTE,api.ROUTE+'/history')
+                assert path.split('?')[0] in (api.ROUTE,api.ROUTE+'/history',api.ROUTE+'/reports')
                 if 'body' in request:
                     response = fixture.post(path,request['body'])
                     if response.status_code==200 and response.json.get('ids'):

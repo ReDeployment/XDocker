@@ -1,0 +1,131 @@
+// Exercise actual HTML/JS and the in-process Flask API. Browser traffic never leaves this fixture.
+'use strict';
+const {chromium}=require('playwright-core');
+const {spawn}=require('node:child_process');
+const {createInterface}=require('node:readline');
+const {once}=require('node:events');
+const assert=require('node:assert/strict');
+const base='services/admin/static/';
+const fallback={csrf:'fixture',revision:'0000000000000',engine:{Version:'none'},jobs:[],events:[],instances:[],
+  services:[],sites:[],certificates:[],notifications:[],projects:[]};
+
+async function exercise(browser,width){
+  const child=spawn(process.env.PYTHON||'python3',['-B','tests/project_review_fixture.py','--directory'],{stdio:['pipe','pipe','inherit']});
+  const done=once(child,'exit');
+  const queue=[];
+  createInterface({input:child.stdout}).on('line',line=>queue.shift()?.(JSON.parse(line)));
+  const request=msg=>new Promise(resolve=>{queue.push(resolve);child.stdin.write(JSON.stringify(msg)+'\n');});
+  const page=await browser.newPage({viewport:{width,height:860},serviceWorkers:'block'});
+  page.setDefaultTimeout(8000);
+  const errors=[],posts=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  const $=s=>page.locator(s),click=s=>$(s).first().click();
+  const see=async(s,part)=>$(s).filter({hasText:part}).first().waitFor();
+  const close=async()=>{await page.keyboard.press('Escape');await $('#tmp-dialog[open]').waitFor({state:'hidden'});};
+  const layout=async()=>{
+    const result=await page.evaluate(()=>[document.documentElement,...document.querySelectorAll(
+      '.dir-panel,dialog[open],.dir-stats,.dir-groups,.dir-filter,#dir-settings,#dir-exception,.tmp-decision')]
+      .map(n=>[n.id||n.className||n.tagName,n.scrollWidth,n.clientWidth]).filter(a=>a[1]>a[2]+1));
+    assert.deepEqual(result,[]);
+  };
+  const reload=async()=>{await click('[data-tmp="reload"]');await $('[data-tmp="reload"]:enabled').waitFor();};
+  let fail=false,empty=false;
+  await page.route('**/*',async route=>{
+    const r=route.request(),url=new URL(r.url()),path=url.pathname;
+    if(path==='/')return route.fulfill({path:base+'index.html'});
+    if(path.startsWith('/assets/'))return route.fulfill({path:base+path.slice(8)});
+    if(!path.startsWith('/api/resources/temporary'))return route.fulfill({json:fallback});
+    if(fail){fail=false;return route.fulfill({status:503,json:{error:'体检记录暂不可读'}});}
+    const msg={path:path+url.search};
+    if(r.method()==='POST'){msg.body=r.postDataJSON();posts.push(msg.body.action);}
+    const reply=await request(msg);
+    if(empty&&reply.json.directory){reply.json.directory.report=null;reply.json.directory.current=false;}
+    return route.fulfill(reply);
+  });
+  try{
+    await page.goto('http://inspection.test/#temporary');
+    await see('.dir-panel','目录体检报告');
+    await see('.dir-panel','源码区疑似临时副本');
+    await layout();
+    assert.equal(await $('.tmp .vertical-tab-list [aria-selected=true]').getAttribute('data-view-tab'),'report');
+    assert.ok((await $('.dir-panel').boundingBox()).y<650);
+    await reload();assert.equal(posts.length,0);
+    await click('[data-dir-rule=copy]');await click('[data-dir-item]');
+    await see('dialog','可能归属 alpha');
+    await see('dialog','内含 2 项');
+    await layout();await click('dialog [data-project-start]');
+    await see('#tmp-project-open','目录体检提供的线索');
+    assert.equal(await $('#tmp-project-open [name=project]').inputValue(),'');
+    await layout();await close();
+    assert.deepEqual(posts,['preview']);
+    await click('[data-dir-back]');await click('[data-dir-rule=registry]');
+    assert.equal(await $('[data-dir-item]').count(),20);
+    await layout();
+    if(width>=1100){
+      const rects=await $('.dir-filter input,.dir-filter select,.dir-filter button').evaluateAll(xs=>xs.map(n=>{
+        const b=n.getBoundingClientRect();return [b.top,b.bottom];
+      }));
+      for(const [a,b] of rects)assert.ok(Math.abs(a-rects[0][0])<1&&Math.abs(b-rects[0][1])<1,JSON.stringify(rects));
+    }
+    await click('[data-tmp-page="2"]');await see('.ws-pager','第 2');
+    await $('#tmp-filter input').fill('browser-');
+    await click('#view-temporary-changes');await see('.dir-panel','本期与上期对比');await layout();
+    await click('[data-dir-origin=arrivals]');await see('.dir-panel','job.browser-');
+    await click('[data-dir-back]');await $('#dir-period').selectOption({index:1});
+    await see('.dir-panel','正在查看历史快照');
+    await click('[data-dir-every]');await click('[data-dir-item]');
+    assert.equal(await $('dialog [data-dir-except],dialog [data-project-start],dialog [data-tmp-detail]').count(),0);
+    await close();await click('[data-dir-back]');await click('[data-dir-home]');
+    await click('#view-temporary-report');
+    assert.equal(await $('#tmp-filter input').inputValue(),'browser-');await see('.ws-pager','第 2');
+    await $('#tmp-filter input').fill('no-match-exists');await click('#tmp-filter .primary');
+    await see('.dir-panel','没有匹配的记录');await click('[data-dir-reset]');
+    await click('[data-dir-back]');await click('[data-dir-rule=layout]');await click('[data-dir-item]');
+    await click('[data-dir-except]');await layout();
+    await $('#dir-exception [name=project]').fill('Example – long project name');
+    await $('#dir-exception [name=owner]').fill('QA');
+    await $('#dir-exception [name=reason]').fill('运行区只读演练，不更改文件');
+    await click('#dir-exception .primary');await see('.tmp','已保存并申请重新体检');
+    await see('.dir-panel','暂不提供基于旧报告的操作');
+    await click('[data-dir-item]');assert.equal(await $('dialog [data-dir-except]').count(),0);await close();
+    await request({rescan:true});await reload();await click('[data-dir-back]');
+    await click('[data-dir-status=exception]');await see('.dir-groups','old-layout');
+    await click('#view-temporary-standards');await layout();await click('[data-dir-revoke]');
+    await click('#tmp-confirm .primary');await see('.tmp','已保存并申请重新体检');
+    await request({rescan:true});await reload();
+    await click('[data-dir-config]');
+    for(const el of await $('#dir-settings [name=scopes]').all())await el.uncheck();
+    await click('#dir-settings .primary');await see('.dir-error','至少选择');await layout();
+    await $('#dir-settings [value=workspace]').check();
+    await close();await click('#view-temporary-records');await click('#view-temporary-standards');
+    await click('[data-dir-config]');assert.equal(await $('#dir-settings [name=scopes]:checked').count(),1);
+    await click('#dir-settings .primary');await see('.tmp','已保存并申请重新体检');
+    await request({rescan:true});await reload();await click('#view-temporary-report');
+    await click('[data-dir-back]');await see('.dir-panel','源码区疑似临时副本');
+    assert.equal(await $('[data-dir-rule=registry]').count(),0);
+    fail=true;await reload();await see('.station-alert','体检记录暂不可读');await reload();
+    empty=true;await reload();await see('.dir-panel','等待首次目录体检');
+    empty=false;await reload();
+    await click('[data-tmp=scan]');await see('.tmp','等待工作站调度');await request({rescan:true});await reload();
+    await request({readOnly:true});await reload();
+    assert.equal(await $('[data-tmp=scan]').count(),0);
+    await click('[data-dir-rule=copy]');await click('[data-dir-item]');
+    assert.equal(await $('dialog [data-dir-except],dialog [data-project-start]').count(),0);
+    await close();await click('#view-temporary-standards');assert.equal(await $('[data-dir-config]').count(),0);
+    await page.reload();await see('.dir-panel','规范与范围');await layout();
+    assert.deepEqual(posts,['preview','directory-except','directory-revoke','directory-policy','scan']);
+    assert.deepEqual(errors,[]);
+    console.log('Directory report browser and Flask OK',width);
+  }catch(e){
+    console.error(width,errors,posts,(await $('.tmp').innerText()).slice(0,700));
+    throw e;
+  }finally{
+    await page.close();child.stdin.end();const [code]=await done;assert.equal(code,0);
+  }
+}
+
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true,args:['--no-proxy-server','--disable-dev-shm-usage']});
+  try{for(const width of [1440,390,320])await exercise(browser,width);}
+  finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

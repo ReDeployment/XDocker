@@ -1,9 +1,4 @@
 """Directory compliance on disposable paths with the actual scanner and authenticated admin API."""
-from collections import Counter
-from copy import deepcopy
-import json
-import os
-from pathlib import Path
 import stat
 import time
 import unittest

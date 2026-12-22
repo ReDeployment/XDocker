@@ -487,7 +487,9 @@ document.addEventListener('keydown',event=>{
   if(!loggedIn)return;const tab=event.target.closest('[data-view-tab]');if(!tab)return;
   const list=tab.closest('[role="tablist"]');if(!list)return;
   const siblings=[...list.querySelectorAll('[role="tab"]')];let index=siblings.indexOf(tab);
-  if(event.key==='ArrowDown')index=(index+1)%siblings.length;else if(event.key==='ArrowUp')index=(index+siblings.length-1)%siblings.length;
+  const horizontal=list.getAttribute('aria-orientation')==='horizontal';
+  if(event.key==='ArrowDown'||horizontal&&event.key==='ArrowRight')index=(index+1)%siblings.length;
+  else if(event.key==='ArrowUp'||horizontal&&event.key==='ArrowLeft')index=(index+siblings.length-1)%siblings.length;
   else if(event.key==='Home')index=0;else if(event.key==='End')index=siblings.length-1;else return;
   event.preventDefault();selectViewModule(tab.dataset.view,siblings[index].dataset.viewTab);
 });

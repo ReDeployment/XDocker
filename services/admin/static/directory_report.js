@@ -48,7 +48,7 @@ function directoryRecord(d,r,i){
 function directoryAfterRender(view,ui){
   clearTimeout(ui.directoryTimer);
   const tabs=document.querySelector('.tmp .vertical-tab-list');
-  if(tabs&&matchMedia('(max-width:720px)').matches){
+  if(tabs&&matchMedia('(max-width:900px)').matches){
     tabs.setAttribute('aria-orientation','horizontal');
     const active=tabs.querySelector('[aria-selected="true"]');
     if(active)tabs.scrollLeft=active.offsetLeft-tabs.offsetLeft-10;
@@ -130,7 +130,7 @@ function directoryOverview(d,r){
       <p class="dir-note">按检查项计数，同一目录可命中多条规范。占用含受保护内容，不能用来估算可释放空间。</p>`,action);
 }
 function directoryHistory(d,r){
-  const t=r.totals,c=r.changes,f=tempForm(),archive=!!tempUI.directoryArchive;
+  const t=r.totals,c=r.changes,archive=!!tempUI.directoryArchive;
   const options=d.history.map((entry,n)=>`<option value="${esc(entry.revision)}" ${entry.revision===r.revision?'selected':''}>
     ${n?'':'最新 · '}${stationTime(entry.at)}${entry.partial?' · 部分可见':''}</option>`).join('');
   const history=`<div class="dir-history"><label>查看报告<select id="dir-period" ${tempUI.directoryLoading?'disabled':''}>
