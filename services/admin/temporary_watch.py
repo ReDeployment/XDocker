@@ -10,6 +10,7 @@ import time
 
 from host_metrics import atomic_json, read_json
 import temporary_tracking as tracking
+from directory_coverage import boundary_stat, category, token
 from temporary_scan import directory, discover, extra_mount, fingerprint, mountpoints
 from temporary_scope import (candidate, configured, file_type, safe_name, safe_directory, STAGING, AVOID,
                              ARCHIVE_LEVELS, boundary_type, summary_group, summary_parent, visible_file)
@@ -38,6 +39,7 @@ class Observer:
         self.mounts, self.projects = set(), set()
         self.identities, self.touched = {}, {}
         self.omitted = {}
+        self.periodic = set()
         self.start = int(time.time())
         self.rebuild, self.count, self.lost = False,0,0
         try:
@@ -54,7 +56,19 @@ class Observer:
 
     def status(self,active=True):
         atomic_json(self.state/'temporary-watch.json',dict(at=int(time.time()),active=active,since=self.start,
-            watched=len(self.handles),events=self.count,gaps=sorted(self.gaps),omitted=self.omitted,lost=self.lost))
+            watched=len(self.handles),events=self.count,gaps=sorted(self.gaps),omitted=self.omitted,lost=self.lost,
+            periodic=sorted(self.periodic)))
+
+    def boundary(self,p):
+        # Never escalate an inotify watch. The queued inventory checks this boundary separately.
+        try:
+            info = boundary_stat(p)
+            if category(p,info,self.data) and len(self.periodic)<128:
+                self.periodic.add(token(p,info))
+                return True
+        except OSError:
+            pass
+        return False
 
     def gap(self,reason,path=None):
         if path and len(self.omitted)<24:
@@ -115,14 +129,16 @@ class Observer:
                                 self.queue(p/child.name,kind,parent,True,0)
         except (NotADirectoryError,FileNotFoundError):
             pass
-        except OSError:
-            self.gap('部分目录无权监听',p)
+        except OSError as exc:
+            if not (isinstance(exc, PermissionError) and self.boundary(p)):
+                self.gap('部分目录无权监听',p)
 
     def refresh(self):
         warnings = set()
         self.rebuild = False
         self.gaps.clear()
         self.omitted.clear()
+        self.periodic.clear()
         self.mounts = set(mountpoints())
         try:
             source = read_json(self.state.parent/'source-protection/report.json',32*1024*1024)
@@ -137,7 +153,7 @@ class Observer:
             warnings.add('自定义范围尚未加载')
         self.projects = {Path(k) for k,v in projects.items() if v.get('category')=='project'}
         plan = {}
-        found = discover(self.data,projects,warnings,plan,extra,self.mounts)
+        found = discover(self.data,projects,warnings,plan,extra,self.mounts,self)
         self.gaps.update(warnings)
         verified = set()
         for p,roles in plan.items():

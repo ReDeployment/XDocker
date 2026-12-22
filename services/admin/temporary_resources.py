@@ -164,11 +164,78 @@ def grouped(rows, index):
             matches = scopes.get(area, set())
             if len(matches) == 1 and None not in matches:
                 group = next(iter(matches))
-            elif not matches:
-                group = workspace_names.get(name, workspace_names.get(name+'workspace', '_none'))
+            else:
+                # A shared service directory can include an ungrouped entry. Only infer a
+                # workspace when its exact name agrees with all other registered groups.
+                candidate = workspace_names.get(name, workspace_names.get(name+'workspace', '_none'))
+                if not matches-{None,candidate}:
+                    group = candidate
             inferred = group != '_none'
+        elif not project and projects:
+            matches = {org.get('members', {}).get(k) for k in projects}
+            if len(matches)==1 and None not in matches:
+                group, inferred = next(iter(matches)), True
         row.update(project=project, name=names.get(project, project), group=group, inferred=inferred,
                    workspace=org.get('groups', {}).get(group, {}).get('name', '未分组'))
+
+
+def review_clues(rows, index, projects, directory):
+    """Read-only routing hints. No change to a job, owner, registry or authorization check."""
+    active = {p['id']:p for p in projects or []}
+    org = index.get('org',{})
+    by_group, labels = {}, {}
+    for key,p in active.items():
+        if p['group']!='_none':
+            by_group.setdefault(p['group'],set()).add(key)
+    for label, key in index['links'].items():
+        if key in active:
+            labels.setdefault(label.casefold(),set()).add(key)
+    roots = {}
+    for folder, owners in index['directories'].items():
+        path = Path(folder)
+        # A former home/workspace spelling is a possible match, never a confirmed symlink.
+        if path.parts[1:2]==('home',) and path.parts[3:4]==('workspace',):
+            path = Path('/data',*path.parts[3:])
+        roots.setdefault(path,set()).update(owners)
+    hints = {i['item']:i['hint'] for i in (directory.get('report') or {}).get('items',[])
+             if directory.get('current') and i.get('item') and i.get('hint') and i['hint'].get('project') in active}
+    routes = {}
+    for row in rows:
+        path = Path(row['path'])
+        owner = row['project']
+        hint = hints.get(row['id'])
+        parent = routes.get(row['parent'])
+        possible = next((roots[p] for p in (path,*path.parents) if p in roots),set())
+        scope = path.parts[3] if path.parts[1:3] in (('data','runtime'),('data','worktrees')) and len(path.parts)>3 else ''
+        direct = labels.get(scope.casefold(),set()) if scope and not scope.startswith('home-build-') else set()
+        if owner:
+            keys = {owner} & active.keys()
+            via = ('job' if row.get('job') else 'registered') if keys else 'unregistered'
+            if row.get('job') and owner in active:
+                actual = next((index['directories'][str(p)] for p in (path,*path.parents)
+                               if str(p) in index['directories']),[])
+                if actual and owner not in actual:
+                    keys,via = {owner,*actual} & active.keys(),'conflict'
+        elif possible:
+            keys, via = possible & active.keys(), 'shared'
+        elif hint:
+            keys, via = {hint['project']}, hint['via']
+        elif parent and parent['candidates']:
+            keys, via = set(parent['candidates']), 'parent'
+        elif direct:
+            keys, via = direct, 'name'
+        else:
+            keys, via = by_group.get(row.get('group'),set()), 'group'
+        if not keys and via not in ('unregistered','conflict'):
+            via = 'none'
+        if not owner and row['group']=='_none' and keys:
+            common = {active[k]['group'] for k in keys}
+            if len(common)==1 and '_none' not in common:
+                group = next(iter(common))
+                row.update(group=group,inferred=True,workspace=org.get('groups',{}).get(group,{}).get('name','未分组'))
+        status = ('blocked' if via in ('conflict','unregistered') else 'assigned' if owner else
+                  'missing' if not keys else 'suggested' if len(keys)==1 else 'multiple')
+        row['routing'] = routes[row['id']] = dict(via=via, status=status, candidates=sorted(keys)[:32], total=len(keys))
 
 
 def preview(data, selected):
@@ -385,7 +452,7 @@ def register_temporary(app, state, audit):
                     item['eligible'] = False
             tracking.advise(report,now,fresh and reviews is not None)
             try:
-                tracked = tracking.summary(root)
+                tracked = tracking.summary(root, report)
             except tracking.ERRORS:
                 tracked = dict(ready=False,watch={})
                 warnings.append('历史追踪索引暂不可用，请检查节点权限和容量')
@@ -401,6 +468,10 @@ def register_temporary(app, state, audit):
                 warnings.append('部分资源续租中断，请在「资源登记」核实使用者')
             if any('扫描不完整' in row['risks'] for row in items):
                 warnings.append('部分目录扫描不完整，占用仅供参考')
+            if report.get('directoryCheck'):
+                report['directoryCheck'].pop('settled',None)
+                for entry in report['directoryCheck'].get('items',[]):
+                    entry.pop('signature',None)
             if reviews and any(c['status']=='uncertain' for c in reviews['cases']):
                 warnings.append('回收中断或结果不明，请检查处理记录')
             if any(c.get('issue') for c in leases.get('lifecycle',{}).get('clients',[])):
@@ -423,6 +494,8 @@ def register_temporary(app, state, audit):
                 directory = directory_rules.view(root, report)
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 directory = dict(error='目录体检报告暂不可用，请检查规则和报告存储后重试')
+            if reviews and reviews.get('projects') is not None:
+                review_clues(items, index, reviews['projects'], directory)
             return jsonify(enabled=True, writable=writable, report=report, status=status, coverage=coverage, tracking=tracked,
                            directory=directory,
                            warnings=warnings, interval=INTERVAL, leases=leases, reviews=reviews)

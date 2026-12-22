@@ -63,6 +63,8 @@ static/**
 !temporary_scan.py
 !process_probe.py
 !process_occupancy.py
+!directory_probe.py
+!directory_coverage.py
 !directory_report.py
 !directory_observations.py
 !directory_rules.py

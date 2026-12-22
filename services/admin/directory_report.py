@@ -11,6 +11,7 @@ from directory_observations import Metadata, candidate_owners
 import directory_rules as rules
 from host_metrics import MAX_REPORT
 from resource_leases import ledger_view
+from directory_coverage import PROTECTED, INHERITED, PARTIAL_PARENT
 from review_access import catalog
 from temporary_resources import grouped
 
@@ -98,10 +99,13 @@ def add_item(items, row, scope, rule, status, owner, hint, exceptions, counts):
     path = row['path']
     identity = rules.digest(row['identity'][:3])
     key = rules.digest([path, identity, row.get('historyId'), rule])
-    incomplete = '扫描不完整' in row.get('risks', [])
+    incomplete = bool({'扫描不完整',PARTIAL_PARENT}.intersection(row.get('risks', [])))
+    restricted = bool({PROTECTED,INHERITED}.intersection(row.get('risks', [])))
     entry = dict(key=key, identity=identity, path=path, area=scope, rule=rule, status=status)
     if incomplete:
         entry['incomplete'] = True
+    if restricted:
+        entry['restricted'] = True
     if row.get('id'):
         entry.update(item=row['id'], kind=row['kind'], nested=bool(row['parent']),
                      size=row['size'], origin=row.get('origin', ''))
@@ -115,7 +119,7 @@ def add_item(items, row, scope, rule, status, owner, hint, exceptions, counts):
         entry['workspace'] = row['workspace']
     if row.get('changedDuringScan'):
         entry.update(status='verify', changedDuringScan=True)
-    elif status in PENDING and rule in rules.EXEMPTIBLE and not incomplete:
+    elif status in PENDING and rule in rules.EXEMPTIBLE and not incomplete and not restricted:
         if key in exceptions:
             entry.update(status='exception', exception=exceptions[key])
         else:
@@ -196,6 +200,8 @@ def prepare(state, scanner, result, source, extra, config, previous):
     return dict(at=at, revision=result['revision'], version=rules.VERSION, policy=config['revision'],
                 basis=basis, sourceAt=result.get('sourceAt'), scopes=scopes, checks=checks, extra=roots,
                 previousAt=previous['at'] if previous else None,
+                directoryCheck={k:v for k,v in result.get('directoryCheck',{}).items()
+                                if k in ('measured','protected','unknown','files','bytes','inherited','parentUnknown')},
                 occupancy={k:v for k,v in result.get('occupancy',{}).items()
                            if k in ('at','direct','assisted','unknown','held','gone')},
                 previousPartial=bool(previous and previous['partial']),
