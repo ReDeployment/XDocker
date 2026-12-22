@@ -52,6 +52,7 @@ function tempHandoff(c){
 function tempGuide(){
   const p=tempUI.data.reviews?.policy;
   tempDialog('如何清理临时资源',`<p>${tempEligibility(tempUI.data.report)}</p>
+    ${tempUI.data.report.at?'<button data-occupancy="open">查看进程占用和核验结果</button>':''}
     <h4>手动清理托管目录</h4><p>清理中心 → 可申请隔离 → 勾选 → 回收预览 → 申请隔离托管目录。核验通过后可在回收站恢复。隔离至少 ${p?.isolationHours??24} 小时且满足保留期后，才可再次确认永久移除。</p>
     <h4>处理历史目录和散落文件</h4><p>查看详情里的使用者、保护原因和文件构成。勾选目录或到文件追踪勾选单个文件，点「发起项目复核」。确认责任项目后到「项目复核」查看领取人、回复、清理权限和回执。无人领取时可复制复核单。人工转录不能授权清理。</p>
     <h4>后续自动回收${p?p.automatic?'已开启':'已关闭':'状态未知'}</h4><p>任务用 xdocker-resource allocate 单独分配可丢弃目录。节点维护者另行启用后，仅对启用后新增、到期、无引用且核验完整的托管目录自动隔离和复查移除。历史目录和手工隔离项不会追加入自动移除。项目工具自己的收尾独立执行。</p>

@@ -59,6 +59,22 @@
 .tmp dialog h4{margin-block:20px 6px}
 .tmp .tmp-checklist{display:block;box-sizing:border-box;width:100%;min-width:0;font:inherit;padding:10px;margin:8px 0;line-height:1.55;resize:vertical;overflow-wrap:anywhere}
 .tmp dialog p{line-height:1.65}
+.tmp .tmp-occupancy-entry button.tmp-link{font:inherit;min-height:26px}
+.tmp-oc{font-size:14px;line-height:1.6;padding-top:16px}
+.tmp-oc .tmp-oc-head,.tmp-oc li,.tmp-oc .tmp-oc-tabs{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.tmp-oc .tmp-oc-head,.tmp-oc .tmp-oc-tabs{flex-wrap:wrap}
+.tmp-oc .tmp-oc-tabs{margin:14px 0;justify-content:flex-start;gap:8px}
+.tmp-oc .tmp-oc-tabs button[aria-pressed=true]{background:#edf4ff;color:#154fc8;border-color:#719bee}
+.tmp-oc .tmp-oc-note{background:#fff4e9;color:#823511;border-radius:9px;padding:10px 12px}
+.tmp-oc li>div{min-width:0}
+.tmp-oc li>button{flex-shrink:0}
+.tmp-oc summary{cursor:pointer;color:var(--blue)}
+.tmp-oc details{margin-top:12px}
+@media(max-width:600px){
+ .tmp-oc li{align-items:flex-start;flex-direction:column;gap:6px}
+ .tmp-oc .tmp-oc-tabs button{padding-inline:8px;font-size:13px}
+ .tmp-oc .tmp-oc-head button{width:100%}
+}
 .tmp .vertical-tab-list{max-height:calc(100vh - 40px);overflow:auto}
 @media(max-width:1180px){
  .tmp .tmp-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}

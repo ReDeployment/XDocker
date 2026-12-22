@@ -12,6 +12,7 @@ from build_config import private
 from host_metrics import read_json
 from resource_leases import registry, STORE
 from temporary_scan import directory, extra_mount, fingerprint
+from process_occupancy import matched
 from temporary_scope import file_type, safe_name, summary_group, visible_file
 
 STORE_NAME = 'temporary-history.sqlite3'
@@ -371,7 +372,11 @@ def file_references(scanner):
     matches = {}
     for name,_,_,_,_ in scanner.files:
         path = Path(name)
-        refs = scanner.refs.get(path,())
+        refs = set(scanner.refs.get(path,()))
+        hits = matched(scanner.refs, path)
+        if hits:
+            refs.add('进程引用')
+            refs.update('进程 PID '+str(pid) for pid in hits)
         if refs:
             matches[path_id(path)] = sorted(refs)[:12]
             if len(matches)>=256:

@@ -101,7 +101,7 @@ function directoryPanel(view,data){
   const failed=d.failed&&!archive&&!(st.started||st.requested);
   const covered=new Set(data.warnings||[]);
   if(!archive&&covered.has('部分事件或文件明细不完整，见「文件追踪」'))covered.add('部分文件明细未能完整盘点');
-  const notes=(r?.warnings||[]).filter(w=>!covered.has(w));
+  const notes=(r?.warnings||[]).filter(w=>!covered.has(w)&&!occupancyWarnings.has(w));
   if(failed)notes.unshift('本次盘点已完成，但体检报告未生成。请检查采集服务日志和报告容量后重试。');
   const info=notes.length?`<p class="station-alert" role="alert">${notes.map(esc).join(' · ')}</p>`:'';
   let body;
@@ -162,7 +162,9 @@ function directoryHistory(d,r){
     `<button data-dir-change="${k}" ${c[k]?'':'disabled'}><span>${v}</span><strong>${c[k]}</strong></button>`).join('')}</div>
     <p class="dir-note">对比 ${stationTime(r.previousAt)}。${r.partial||r.previousPartial?'有一轮检查不完整，仅比较可见项，暂不确认整改。':''}原路径消失或身份改变时，单列去向待核实。</p>`:
     '<p class="dir-note">暂无同范围、同版规范的上期报告。首次体检或范围变化后，从本期开始对比。</p>';
-  return panel('存量与新增','按外层目录去重，统计首次发现来源和逐项变化。',history+
+  const o=r.occupancy;
+  const snapshot=archive?`<p class="dir-note">当时的进程核验 · ${o?.at?'同账号已核实 '+(o.direct+o.assisted)+' 个，其中补查 '+o.assisted+' 个，未核实 '+o.unknown+' 个。':'旧报告未记录明细。'}当前占用请看最新报告。</p>`:'';
+  return panel('存量与新增','按外层目录去重，统计首次发现来源和逐项变化。',history+snapshot+
     `<div class="dir-stats dir-origin">
       <button data-dir-origin="baseline" ${t.baseline?'':'disabled'}>历史存量<strong>${t.baseline}</strong><small>首次建档已存在</small></button>
       <button data-dir-origin="arrivals" ${t.later?'':'disabled'}>后续发现<strong>${t.later}</strong><small>事件 ${t.origins.event||0} · 任务 ${t.origins.job||0} · 盘点 ${t.origins.scan||0}</small></button>
@@ -239,6 +241,7 @@ function directoryDetails(d,r,i){
     if(i.changedDuringScan)list.push(['现场变化','盘点期间已变化，先查原任务的追踪记录和回执。路径消失不能确认已回收。']);
     else if(row?.changedSinceScan)list.push(['现场变化','盘点后又有变化，需重新体检再操作。']);
     if(i.item&&!i.origin)list.push(['首次发现','依据不足，请核对该路径的历史记录。']);
+    if(row)list.push(['进程占用',occupancyEvidence(row)]);
     if(row?.risks?.length)list.push(['保留依据',row.risks.join('、')]);
     if(row)list.push(['处理建议',tempDecisions[tempPhase(row)]+' · '+(row.step||'核实用途与保留要求')]);
     if(i.exception)list.push(['已批例外',i.exception.project+' · '+i.exception.owner+' · 至 '+stationTime(i.exception.until)],['理由',i.exception.reason]);
