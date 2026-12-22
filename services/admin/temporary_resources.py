@@ -23,6 +23,7 @@ RETRY = 900
 QUEUE_WAIT = 120
 INSPECTION_WAIT = 900
 SCAN_TIMEOUT = 600
+SCAN_INTERVAL = 60
 ROUTE = '/api/resources/temporary'
 REPO = Path(__file__).resolve().parents[2]
 
@@ -54,6 +55,11 @@ def active(info, now):
 def due(info, now):
     return (info.get('requested') or now >= info.get('next', 0) or
             0 < info.get('inspectionRetry', 0) <= now)
+
+
+def scan_wait(info, now):
+    records = info.get('records')
+    return max(0, records[0]['at']+SCAN_INTERVAL-now) if records else 0
 
 
 def progress(root, info):
@@ -298,6 +304,7 @@ def register_temporary(app, state, audit):
                 changes = tracking.summary(root)
                 return jsonify(revision=records[0]['revision'] if records else None,
                                busy=bool(status.get('started') or status.get('requested')),
+                               scanWait=scan_wait(status,int(time.time())),
                                pending=changes.get('pending'), watching=changes['watch'].get('running'),
                                error=status.get('error'), inspectionRetry=status.get('inspectionRetry'),
                                **progress(root, status))
@@ -353,8 +360,9 @@ def register_temporary(app, state, audit):
                     with control(root) as info:
                         if info.get('requested') or active(info, now):
                             return jsonify(error='已有待执行的盘点'), 409
-                        if info.get('records') and now-info['records'][0]['at'] < 60:
-                            return jsonify(error='刚刚执行过盘点，请稍后重试'), 409
+                        wait = scan_wait(info,now)
+                        if wait:
+                            return jsonify(error=f'刚完成盘点，请在 {wait} 秒后再申请。'), 409
                         inspection = body['action'] == 'directory-scan'
                         info.update(requested=now, inspection=inspection)
                     audit('temporary.'+body['action'], 'workstation', '请求目录体检' if inspection else '请求盘点')
@@ -491,6 +499,7 @@ def register_temporary(app, state, audit):
                     status.get('started') and not active(status, now)):
                 warnings.append('采集进程未响应，请检查原生控制台的 --collect 设置')
             status.update(progress(root, status))
+            status['scanWait'] = scan_wait(status, int(time.time()))
             try:
                 coverage = None if leases.get('error') else task_coverage(root, now)
             except (OSError, sqlite3.Error, ValueError, RuntimeError):

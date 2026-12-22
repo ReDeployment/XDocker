@@ -36,7 +36,7 @@ function cleanupChoices(){
   const {report}=tempUI.data,risk=tempForm().risk;
   const filter=(value,label)=>`<button data-tmp-phase="${value}" aria-pressed="${risk===value}">${label} ${cleanupCount(value)}</button>`;
   return `<div class="tmp-strip tmp-choices"><span>${tempEligibility(report)}</span>
-    ${filter('review','待项目复核')}${filter('ready','可申请隔离')}
+    ${filter('review','待项目复核')}${filter('ready','可申请隔离')}${cleanupCount('unknown')?filter('unknown','核验不足'):''}
     <button class="tmp-link" data-tmp="guide">如何清理</button></div>`;
 }
 function reviewRight(c){

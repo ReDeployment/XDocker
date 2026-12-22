@@ -193,7 +193,7 @@ def scheduler_key(data, path, directory_stat, receipt_stat):
     return scheduled
 
 
-def receipt_metadata(fd, path):
+def receipt_metadata(fd, path, details=None):
     for name in ('.xdocker-receipt.json', '.home-task.json'):
         try:
             file = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
@@ -211,7 +211,12 @@ def receipt_metadata(fd, path):
                 raise ValueError
             location = value.get('destination') if name.startswith('.xdocker') else (
                 value.get('path') or value.get('workspace') or value.get('root'))
-            if location != str(path) or value.get('uid', os.getuid()) != os.getuid():
+            wrong_user = value.get('uid', os.getuid()) != os.getuid()
+            if location != str(path) or wrong_user:
+                if details is not None:
+                    # Keep the policy blocker. Never publish paths from an unverified receipt.
+                    details['receiptMismatch'] = ('both' if wrong_user and location != str(path) else
+                                                  'owner' if wrong_user else 'path')
                 return None, '回执路径或属主不符'
             key = scheduler_key(value, path, os.fstat(fd), st)
             return dict(key=key, project=value.get('project'), framework='xdocker_job_id' in value,
@@ -221,8 +226,8 @@ def receipt_metadata(fd, path):
     return None, ''
 
 
-def receipt(fd, path, jobs):
-    meta, error = receipt_metadata(fd, path)
+def receipt(fd, path, jobs, details=None):
+    meta, error = receipt_metadata(fd, path, details)
     if not meta:
         return None, error
     job = jobs.get(meta['key']) if isinstance(meta['key'], str) else None
@@ -432,10 +437,11 @@ class Inventory:
             key = hashlib.sha256(os.fsencode(p)).hexdigest()[:24]
             info = self.projects.get(str(p), {})
             meta = {k: info.get(k) for k in ('branch','head','changed','ahead','incomplete')} if info else None
-            job, error = receipt(fd, p, self.jobs) if kind in ('artifact', 'job') else (None, '')
+            details = {}
+            job, error = receipt(fd, p, self.jobs, details) if kind in ('artifact', 'job') else (None, '')
             row = dict(id=key, path=str(p), kind=kind, identity=fingerprint(st), size=0,
                        owner=st.st_uid, modified=int(st.st_mtime), job=job, git=meta,
-                       parent=parent['id'] if parent else '', risks=set())
+                       parent=parent['id'] if parent else '', risks=set(), **details)
             if error:
                 row['risks'].add(error)
             self.rows.append(row)

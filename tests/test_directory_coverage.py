@@ -221,6 +221,23 @@ class DirectoryCheck(unittest.TestCase):
         self.assertFalse(data['directoryCheck']['inherited'])
         self.assertEqual(data['directoryCheck']['items'][0]['reasons'],{'mount':1})
 
+    def test_receipt_mismatch_detail_preserves_blocker_and_hides_unverified_path(self):
+        self.base.mkdir(parents=True)
+        for user,wrong,issue,detail in [(self.uid,True,'path','路径与当前目录'),(self.uid+1,False,'owner','账号与执行账号'),
+                                         (self.uid+1,True,'both','路径和账号')]:
+            receipt=dict(uid=user,path='/untrusted/not-for-display' if wrong else str(self.base))
+            (self.base/'.home-task.json').write_text(json.dumps(receipt))
+            report=scan.Inventory(self.data,{}, {},defaultdict(set),set(),set()).run()
+            tracking.advise(report,100)
+            row=report['rows'][0]
+            self.assertEqual(row['receiptMismatch'],issue)
+            self.assertIn('回执路径或属主不符',row['risks'])
+            self.assertEqual(row['status'],'hold')
+            self.assertEqual(row['decision'],'unknown')
+            self.assertIsNone(row['job'])
+            self.assertIn(detail,row['step'])
+            self.assertNotIn('not-for-display',str(report))
+
     def test_unverified_watch_boundary_remains_a_gap(self):
         state=self.data/'state'
         state.mkdir()

@@ -66,7 +66,9 @@ async function exercise(browser,width){
     await page.goto('http://review.test/#temporary/project-review');
     await see('.tmp-review-list','暂无复核单');await layout();
     await click('[data-project-help]');await layout();await close();
-    await click('#view-temporary-cleanup');await $('#tmp-filter input').fill('job.review-sample');
+    await click('#view-temporary-cleanup');
+    if(width<=760)await click('.tmp-filter-toggle');
+    await $('#tmp-filter input').fill('job.review-sample');
     await click('#tmp-filter .primary');
     await click('#tmp-all');
     assert.equal(await $('[data-tmp-item]:checked').count(),2);

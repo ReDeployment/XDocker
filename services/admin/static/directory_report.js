@@ -70,6 +70,7 @@ function directoryAfterRender(view,ui){
         const info=await api('resources/temporary/reports');
         if(!active())return;
         marker.innerHTML=directoryPulse(info,ui.data.directory);
+        tempScanClock(ui,info);
       }catch(e){if(active())marker.textContent='无法核对最新体检状态，请刷新记录。';}
     }
     if(active())ui.directoryTimer=setTimeout(update,30000);

@@ -434,6 +434,10 @@ def advise(report, now, complete=True):
                     'release':'保留运行、回退和保护版本，由项目工具核对并回报'}.get(
                         row['kind'],'核对独有文件、链接和嵌套目录，由项目负责人处理')
             decision = 'protected'
+        elif '回执路径或属主不符' in risks:
+            reason = {'owner':'回执账号与执行账号不符','path':'回执路径与当前目录不符',
+                      'both':'回执路径和账号均不符'}.get(row.get('receiptMismatch'),'回执路径或账号不符')
+            decision,step = 'unknown',reason+'。保留原目录，请项目负责人核对原任务和移交记录'
         elif not complete or row.get('changedSinceScan') or lease.get('uncertain') or risks & doubtful:
             decision,step = 'unknown','补查占用、回执或扫描缺口，重新盘点'
         elif row.get('eligible'):

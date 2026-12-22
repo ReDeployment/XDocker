@@ -324,6 +324,23 @@ class DirectoryTests(unittest.TestCase):
         self.assertTrue(self.snapshot()['directory']['current'])
         self.assertTrue(self.marker.is_file())
 
+    def test_server_reports_same_remaining_wait_for_all_scan_actions(self):
+        path = self.state/'temporary-state.json'
+        now = int(time.time())
+        atomic_json(path, dict(records=[dict(at=now-40)],next=now+7200))
+        with patch.object(api.time,'time',return_value=now):
+            self.assertEqual(self.snapshot()['status']['scanWait'],20)
+            self.assertEqual(self.client.get(api.ROUTE+'/reports').json['scanWait'],20)
+            for action in ('scan','directory-scan'):
+                reply=self.post(api.ROUTE,dict(action=action))
+                self.assertEqual(reply.status_code,409)
+                self.assertIn('20 秒',reply.json['error'])
+            self.assertNotIn('requested',read_json(path))
+        with patch.object(api.time,'time',return_value=now+20):
+            self.assertEqual(self.snapshot()['status']['scanWait'],0)
+            self.assertEqual(self.post(api.ROUTE,dict(action='directory-scan')).status_code,202)
+            self.assertEqual(read_json(path)['next'],now+7200)
+
     def test_queue_timeout_retries_inspection_once_without_advancing_normal_scan(self):
         path = self.state/'temporary-state.json'
         now = int(time.time())
