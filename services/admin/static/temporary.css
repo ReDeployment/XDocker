@@ -143,14 +143,41 @@
 .tmp dialog .tmp-review-warning{color:#8b390e}
 .tmp dialog [data-project-allow]{margin-top:10px}
 .tmp dialog header{z-index:1}
+.tmp dialog:has(.tmp-review-scope,#tmp-reply) header{height:auto}
 .tmp dialog .tmp-help{padding-inline:0}
+.tmp .tmp-review-tools,.tmp .tmp-handoff-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.tmp .tmp-review-tools{flex-direction:column;align-items:stretch}
+.tmp .tmp-review-tools .tmp-handoff-actions{flex-direction:column;align-items:stretch}
+.tmp .tmp-review-tools button{min-height:32px;font-size:13px;padding:7px 12px;margin:0}
+.tmp .tmp-review-tools [data-project-case].tmp-link{margin:0;padding:0}
+.tmp .tmp-handoff h4{margin-top:0}
+.tmp .tmp-handoff .tmp-handoff-actions{margin-block:13px}
+.tmp .tmp-handoff-actions button,.tmp #tmp-reply .tmp-actions button{flex:1;min-height:40px}
+.tmp .tmp-handoff label,.tmp #tmp-reply label{font-size:14px;font-weight:600}
+.tmp #tmp-handoff-text,.tmp #tmp-reply-text,.tmp #tmp-draft-text{border:1px solid #bac8dc;border-radius:9px;color:inherit;font-size:14px;line-height:1.6;padding:12px}
+.tmp #tmp-prompt-preview summary,.tmp #tmp-reply-preview summary{cursor:pointer;color:var(--blue);font-size:14px;line-height:1.6}
+.tmp #tmp-prompt-preview label{margin-top:10px}
+.tmp #tmp-handoff-text{background:#f9fbfe;max-height:32dvh}
+.tmp #tmp-reply-text{max-height:26dvh}
+.tmp #tmp-reply-preview{overflow-wrap:anywhere}
+.tmp #tmp-reply-preview:not(:empty){border-top:1px solid var(--line);margin-block:16px}
+.tmp #tmp-reply-preview ul{margin-top:8px;max-height:180px;overflow:auto}
+.tmp #tmp-copy-status{color:#14684f;font-size:14px;margin:0 0 12px}
+.tmp #tmp-reply-error{color:#943807;font-size:14px;line-height:1.6;margin-block:12px}
+.tmp .tmp-reply-extra{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;margin-top:14px}
+.tmp #tmp-project-open input:not(.tmp-check),.tmp #tmp-project-open select,.tmp #tmp-project-relay input:not(.tmp-check),.tmp #tmp-project-relay select{height:42px;box-sizing:border-box;margin:0}
 @media(max-width:1160px){
  .tmp .tmp-review-list li{grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:14px}
  .tmp .tmp-review-list li>div{grid-column:1/-1}
- .tmp .tmp-review-list li>button{justify-self:start}
+ .tmp .tmp-review-tools,.tmp .tmp-review-tools .tmp-handoff-actions{flex-direction:row;align-items:center}
+ .tmp .tmp-review-tools button{white-space:normal}
 }
 @media(max-width:660px){
  .tmp .tmp-review-list li{grid-template-columns:minmax(0,1fr)}
  .tmp .tmp-review-list button,.tmp .tmp-review-scope .badge{white-space:normal}
  .tmp dialog .tmp-decision button{white-space:normal}
+ .tmp .tmp-handoff-actions button,.tmp #tmp-reply .tmp-actions button{padding:8px;white-space:normal;font-size:14px}
+ .tmp .tmp-review-tools .tmp-handoff-actions{width:100%}
+ .tmp .tmp-review-tools .tmp-handoff-actions button{padding-inline:5px}
+ .tmp #tmp-reply-text{font-size:16px}
 }

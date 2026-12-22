@@ -419,6 +419,10 @@ async function tempRead(scan=false,occupancy=false,boundaries=false){
       }else if(data.status?.error)ui.boundaryRequest=null;
     }
     ui.data=data;ui.journal=null;
+    if(ui.replyDrafts){
+      const available=new Set(reviewCases().filter(handoffOpen).map(handoffKey));
+      for(const key of ui.replyDrafts.keys())if(!available.has(key))ui.replyDrafts.delete(key);
+    }
     ui.awaitingRefresh=false;
   }catch(e){
     if(scan&&e.status===409&&ui===tempUI){
@@ -432,6 +436,18 @@ async function tempRead(scan=false,occupancy=false,boundaries=false){
     }
   }
   finally{ui.busy=false;ui.loaded=true;if(ui===tempUI)renderTemporary(true);}
+  if(ui===tempUI&&current==='temporary'&&!ui.error&&ui.createdReviews){
+    const ids=ui.createdReviews;
+    ui.createdReviews=null;
+    ui.reviewBatch=new Set(ids);
+    ui.forms['project-review']={...tempDefaults(),risk:'batch'};
+    ui.message=`已建 ${ids.length} 张复核单。请逐单复制指令并转发，未授权清理。`;
+    selectViewModule('temporary','project-review');
+    renderTemporary(true);
+    const c=ids.length===1&&reviewByID(ids[0]);
+    if(c)reviewCard(c);
+    else document.querySelector('.tmp-review-list')?.scrollIntoView({block:'nearest'});
+  }
 }
 function tempDialog(title,html){
   const node=$('tmp-dialog');
@@ -524,7 +540,7 @@ async function tempSubmit(ui,body){
   ui.busy=true;
   const lock=e=>e.preventDefault();
   dialog.addEventListener('cancel',lock);
-  const controls=[...dialog.querySelectorAll('button,input,select')].filter(b=>!b.disabled);
+  const controls=[...dialog.querySelectorAll('button,input,select,textarea')].filter(b=>!b.disabled);
   controls.forEach(b=>b.disabled=true);
   dialog.querySelector('[role="alert"]')?.remove();
   try{
@@ -537,22 +553,18 @@ async function tempSubmit(ui,body){
     if(opening){
       const selection=body.action==='review-open'?ui.selection:ui.files;
       body.ids.forEach(id=>selection.delete(id));ui.projectProposal=null;
+      ui.createdReviews=saved.ids;
     }
     if(body.action==='policy')ui.policyDraft=null;
     if(body.action==='directory-policy')ui.directoryDraft=null;
     // A completed write invalidates every action rendered from the previous snapshot.
     ui.pending=null;ui.busy=false;ui.awaitingRefresh=true;
     await tempRead();
-    if(ui!==tempUI)return;
-    ui.message=opening?`已建 ${saved.count} 张复核单，等待项目领取。未授权清理。`:
-      review?({relay:'已保存人工回复，文件继续保留。',withdraw:'复核已撤回，未确认清理。',reopen:'已退回待领取，原授权失效。',authorize:'已登记单项授权，等待原项目工具复查和回执。'})[body.operation]:
+    if(ui!==tempUI||opening)return;
+    ui.message=review?({relay:'已保存人工回复，文件继续保留。',withdraw:'复核已撤回，未确认清理。',reopen:'已退回待领取，原授权失效。',authorize:'已登记单项授权，等待原项目工具复查和回执。'})[body.operation]:
       body.action.startsWith('directory-')?'已保存并申请重新体检。文件、回收权限和自动开关均未改变。':
       body.action==='policy'?'期限已保存，自动开关未变化。':saved.queued?'已排队。可在处理记录中查看核验结果。':
       decision?'已登记 '+saved.count+' 项，文件保持原位。':'已更新处理记录。';
-    if(current==='temporary'&&!ui.error&&opening){
-      ui.forms['project-review']={...tempDefaults(),q:saved.ids.length===1?saved.ids[0]:body.project};
-      selectViewModule('temporary','project-review');
-    }
     if(current==='temporary'&&!ui.error&&decision){ui.forms.reviews=tempDefaults();selectViewModule('temporary',saved.queued?'trash':'reviews');}
     renderTemporary(true);
   }catch(e){

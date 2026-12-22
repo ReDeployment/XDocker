@@ -1,6 +1,7 @@
 """Per-project inbox in the existing review ledger. No filesystem actions on project resources."""
 import json
 from pathlib import Path
+import socket
 import sqlite3
 import time
 import uuid
@@ -25,7 +26,7 @@ ERRORS = (ValueError, TypeError, KeyError, OSError, RuntimeError, sqlite3.Error)
 
 def describe(flow):
     public = {k:flow[k] for k in ('phase','executor','manual','verdict','targets','evidence','issued',
-              'expires','target','receipt','completed','events','workspace','projectName','blocker') if k in flow}
+              'expires','target','receipt','completed','events','workspace','projectName','blocker','notes') if k in flow}
     public['label'] = LABELS[flow['phase']]
     public['items'] = [{k:i[k] for k in ('id','path','size','kind','category','resource')} for i in flow['items']]
     return public
@@ -111,7 +112,8 @@ def choices(flow):
 def display(state, report, reviews, now):
     """UI diagnostics cannot approve anything. Admin and holder each repeat the checks."""
     ctx = Context(state,report,reviews,now)
-    reviews['projects'] = [{k:v for k,v in p.items() if k!='stamp'} for p in ctx.projects.values()]
+    reviews['projects'] = [{k:v for k,v in p.items() if k not in ('stamp','directory')} for p in ctx.projects.values()]
+    reviews['node'] = socket.gethostname()
     cases = {r['id']:r for r in reviews['cases'] if r.get('review') and r['status']=='project'}
     if not cases:
         return
@@ -122,7 +124,12 @@ def display(state, report, reviews, now):
         check(cid in saved and saved[cid]['version']==c['version'], '项目复核记录已变更')
         flow = json.loads(saved[cid]['detail'])
         view = c['review']
-        view['connected'] = bool(ctx.projects.get(c['project'],{}).get('executors'))
+        project = ctx.projects.get(c['project'],{})
+        view['connected'] = bool(project.get('executors'))
+        # Don't send an old assignment to a newly registered directory with the same project ID.
+        view['projectChanged'] = project.get('stamp') != flow['stamp']
+        if not view['projectChanged']:
+            view['directory'] = project['directory']
         view['expired'] = bool(flow.get('expires') and now>=flow['expires'])
         view['checks'] = []
         if flow['items'][0]['kind']!='file':
@@ -200,6 +207,11 @@ def request_case(db, body):
     return c,json.loads(c['detail'])
 
 
+def valid_notes(values, fields):
+    return isinstance(values,dict) and set(values)==fields and all(
+        isinstance(v,str) and v.isprintable() and 2<=len(v.strip())<=180 for v in values.values())
+
+
 def respond(flow, data):
     check(set(data)=={'verdict','targets','evidence'}, '请提供结论、范围和依据')
     verdict, targets, evidence = data['verdict'],data['targets'],data['evidence']
@@ -208,8 +220,7 @@ def respond(flow, data):
           and len(set(targets))==len(targets) and (1<=len(targets)<=20 if verdict=='partial' else not targets),
           '部分回收须指定 1 至 20 个本单子目录，其他结论须留空')
     fields = {'purpose','code','usage','recovery'}
-    check(isinstance(evidence,dict) and set(evidence)==fields and all(
-          isinstance(v,str) and v.isprintable() and 2<=len(v.strip())<=180 for v in evidence.values()),
+    check(valid_notes(evidence, fields),
           '请逐项说明用途、代码状态、占用与回退、可重建依据，每项 2 至 180 字')
     flow.update(phase=verdict,verdict=verdict,evidence=evidence,
                 targets=[flow['items'][0]['id']] if verdict=='all' else targets)
@@ -259,14 +270,22 @@ def admin(state, body, now):
             flow.update(phase='withdrawn')
             return save(db,c,flow,now,actor,'已撤回，未确认回收，继续保留',status='retain')
         if op=='relay':
-            check(phase=='open' and now<c['due'] and data.get('executor') in access.EXECUTORS,
+            check(phase=='open' and now<c['due'] and isinstance(data.get('executor'),str)
+                  and data['executor'] in access.EXECUTORS,
                   '仅未领取且未超期的复核单可转录')
+            projects, _ = access.catalog(state)
+            check(projects.get(c['project'],{}).get('stamp')==flow['stamp'],
+                  '项目登记已变化，请刷新记录后核对归属')
+            if 'notes' in data:
+                check(valid_notes(data['notes'], {'retained','risks'}),
+                      '请说明保留范围和待核实风险，每项 2 至 180 字')
+                flow['notes'] = data['notes']
             flow.update(executor=data['executor'],manual=True)
             detail = '人工转录 · '+access.EXECUTORS[data['executor']]+' · '+respond(
-                flow,{k:v for k,v in data.items() if k!='executor'})
+                flow,{k:v for k,v in data.items() if k not in ('executor','notes')})
         elif op=='reopen':
             check(not data and phase not in ('open','prepared') and now<c['due'],'当前复核单不能退回')
-            for name in ('client','executor','verdict','targets','evidence','manual','target','expires','revision','policy','blocker'):
+            for name in ('client','executor','verdict','targets','evidence','notes','manual','target','expires','revision','policy','blocker'):
                 flow.pop(name,None)
             flow.update(phase='open')
             detail = '已退回待领取，原回复和授权失效'

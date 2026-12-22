@@ -46,11 +46,12 @@ function reviewRight(c){
   if(reviewStopped())return ['暂停处理','复核信息不完整，请刷新后重试。'];
   if(r.phase==='prepared')return ['等待回执',r.expired?'执行时限已到，须核实实际结果。':'项目工具执行前复查已通过，等待实际处理结果。'];
   if(r.phase==='blocked')return ['核验未通过',r.blocker||'执行前核验失败，请重新复核。'];
+  if(r.projectChanged)return ['核验未通过','项目登记已变化，请核对归属，撤回旧单后重新复核。'];
   if(r.stale)return ['核验未通过','原盘点项已变化。请核对现场，撤回旧单后重新复核。'];
   if(c.overdue)return ['已到复查期','超时继续保留，核对现场后重新建单。'];
   if(r.phase==='keep')return ['继续保留','项目建议保留全部内容。'];
   if(r.manual)return ['继续保留','人工转录仅作参考。退回待领取后，由授权项目工具独立回复。'];
-  if(['open','claimed'].includes(r.phase))return ['未授权清理',r.phase==='claimed'?'等待项目结论。':r.connected?'等待项目领取。':'暂无有效复核凭据，可复制复核单交给负责人。'];
+  if(['open','claimed'].includes(r.phase))return ['未授权清理',r.phase==='claimed'?'项目工具已领取，等待项目结论。':r.connected?'可手动转发，或等待项目工具领取。':'手动转发指令，收到回复后粘贴到本单。'];
   const ok=r.checks?.find(x=>!x.reasons.length);
   if(!ok)return ['核验未通过',r.checks?.[0]?.reasons[0]||'核验信息不完整。'];
   if(r.phase==='authorized')return ['限单项复查','仅原领取工具可执行下一步，仍须提交回执。','blue'];
@@ -78,15 +79,16 @@ function reviewRow(r,detail=false){
 
 function reviewInbox(data){
   if(!data)return '<p class="empty">项目复核记录暂不可用。请刷新记录。</p>';
+  const batch=tempUI.reviewBatch;
   const cases=reviewCases().map(c=>{
     const [right,reason,tone]=reviewRight(c);
-    return {...c,right,reason,tone,tags:[c.review.phase,...(c.overdue?['overdue']:[]),
+    return {...c,right,reason,tone,tags:[c.review.phase,...(batch?.has(c.id)?['batch']:[]),...(c.overdue?['overdue']:[]),
       ...(c.status==='project'?['pending']:[]),...(right==='待单独授权'?['ready']:[]),...(right==='核验未通过'?['blocked']:[])],
       search:[c.path,c.owner,c.project,reviewName(c),c.review.workspace,reviewActor(c),c.id,c.resource].join(' ')};
   });
-  const {page,pager,filters}=tempFiltered(cases,{pending:'全部待办',overdue:'已到复查期',blocked:'核验未通过',ready:'待单独授权',...reviewLabels},'项目、Workspace、执行器或复核号');
+  const {page,pager,filters}=tempFiltered(cases,{...(batch?{batch:'本次新建'}:{}),pending:'全部待办',overdue:'已到复查期',blocked:'核验未通过',ready:'待单独授权',...reviewLabels},'项目、Workspace、执行器或复核号');
   const card=(key,label)=>`<button data-project-filter="${key}" aria-pressed="${tempForm().risk===key}">${label}<strong>${cases.filter(c=>c.tags.includes(key)).length}</strong></button>`;
-  return panel('项目复核','核对责任项目，跟进执行器回复和回执。到期或无人回复时继续保留。',`
+  return panel('项目复核','每张单对应一个复核范围。复制指令发给项目会话，再粘贴回复核对。',`
     <div class="tmp-metrics tmp-review-metrics">${card('open','待领取')}${card('claimed','复核中')}${card('blocked','核验未通过')}${card('ready','待单独授权')}</div>
     ${filters}
     <div class="tmp-strip"><span>${reviewPending()} 张待办 · ${reviewPending()?'空闲时每 30 秒刷新':'复核结论与清理权限分开核对'}</span>
@@ -97,13 +99,14 @@ function reviewInbox(data){
       <div>${badge(reviewLabels[c.review.phase],c.status==='closed'?'good':'blue')}<small>${esc(reviewActor(c))}</small>
         <small>${c.status==='project'?'复查 '+stationTime(c.due):stationTime(c.changed)}</small></div>
       <div>${badge(c.right,c.tone||'warn')}<small>${esc(c.reason)}</small></div>
-      <button data-project-case="${esc(c.id)}">查看复核单</button>
+      <div class="tmp-review-tools">${handoffOpen(c)?handoffButtons(c):''}
+        <button class="${handoffOpen(c)?'tmp-link':''}" data-project-case="${esc(c.id)}">查看复核单</button></div>
     </li>`).join('')||`<li class="empty">${cases.length?'没有符合条件的复核单，请调整筛选。':'暂无复核单。到清理中心选择目录，核对归属后发起项目复核。'}</li>`}</ul>${pager}`);
 }
 
 function reviewHelp(){
   tempDialog('项目如何接入',`<p>复核单保存在当前节点。项目工具主动查询，XDocker 不会给其他会话发送消息。</p>
-    <h4>未接入的项目</h4><p>打开待领取的复核单，复制清单交给负责人。收到回复后可录入人工反馈，不能据此授权清理。</p>
+    <h4>手动转发</h4><p>在待领取的复核单点「复制给执行器」，自行选择该项目的 Codex、Claude 或 AGY 会话。把完整回复带回同一张单，点「粘贴复核结果」核对范围后保存。不需要提供会话编号或凭据。人工转录不能授权清理。</p>
     <h4>接入项目工具</h4><p>节点维护者用 <code>xdocker-resource review-grant</code> 为主项目和执行器签发专用凭据。支持 Codex、Claude、AGY 和项目维护者。凭据仅保存在节点私有目录。</p>
     <p>项目工具用 <code>xdocker-resource review --client</code> 查询、领取和回复。收到单项授权后仍须复查、按项目流程处理并提交回执。详见仓库 <code>docs/guides/admin/project-review.md</code>。</p>
     <p>管理员可撤回未执行的单据，原路径消失或复核超时都不能替代回执。</p>`);
@@ -163,11 +166,19 @@ function reviewDraft(result,rows,ids,file){
       <label>跟进人<input name="owner" required maxlength="64" pattern="[a-zA-Z0-9_一-龥.@+\\-]+" placeholder="负责人或团队标识"></label>
       <label>几天后复查<input name="days" type="number" min="1" max="365" required value="7"></label>
       <label class="tmp-wide">复核原因<input name="reason" required maxlength="180" minlength="2" value="请核实原任务、独有代码、运行引用和恢复需要"></label>
+      <details class="tmp-wide" id="tmp-prompt-preview"><summary>预览只读复核指令</summary>
+        <small>以下内容仅供预览。建单后会附上复核单号、版本和回复模板。</small>
+        ${selected.length>1?`<label>预览范围<select id="tmp-draft-scope">
+          ${selected.map((r,i)=>`<option value="${i}">${i+1}. ${esc(r.path)}</option>`).join('')}
+        </select></label>`:''}
+        <textarea id="tmp-draft-text" aria-label="复核指令预览" class="tmp-checklist" readonly rows="6"></textarea>
+      </details>
       <label class="tmp-wide tmp-check-line"><input class="tmp-check" type="checkbox" name="confirmed" required>
         我已核实所选范围归属该项目，仅请求复核。</label>
-      <small class="tmp-wide">复核单保存在本机。不会发外部消息或授权清理。请勿填写凭据和私密内容。</small>
-      <button class="primary">确认建单</button><button type="button" data-tmp="dismiss">取消</button>
+      <small class="tmp-wide">建单后可复制只读指令，由你选择会话并转发。不会自动发消息或清理文件。请勿填写凭据和私密内容。</small>
+      <button class="primary">建单并查看指令</button><button type="button" data-tmp="dismiss">取消</button>
     </form>`}`);
+  if(!error)handoffDraftPreview($('tmp-project-open'),selected,members);
 }
 async function reviewStart(button,ids,file=false){
   const ui=tempUI,d=ui.data,view=tempView();
@@ -191,7 +202,7 @@ async function reviewStart(button,ids,file=false){
 function reviewCard(c){
   const r=c.review;
   const [right,reason,tone]=reviewRight(c);
-  const facts=[['复核范围',c.path],['责任项目',reviewName(c)+' · '+c.project],['跟进人',c.owner],
+  const facts=[['责任项目',reviewName(c)+' · '+c.project],['跟进人',c.owner],
     ['领取与回复',reviewActor(c)],['复查时间',stationTime(c.due)],['复核编号',c.id]];
   const can=tempUI.data.writable&&!reviewStopped()&&c.status==='project';
   const action=(op,title,primary=false)=>`<button data-project-op="${op}" data-id="${esc(c.id)}" class="${primary?'primary':''}">${title}</button>`;
@@ -204,25 +215,25 @@ function reviewCard(c){
       ${r.target===i.id?`<small>原单项授权范围 · ${stationTime(r.expires)} 截止</small>`:''}
       ${approve?`<button class="primary" data-project-allow="${esc(i.id)}" data-id="${esc(c.id)}">核对单项授权</button>`:''}</li>`;
   }).join('');
-  const answer=r.verdict?`<h4>项目结论 · ${reviewLabels[r.verdict]}${r.manual?'（人工转录）':''}</h4>
+  const answer=r.verdict?`<h4>${esc(reviewActors[r.executor]||'项目结论')} · ${reviewLabels[r.verdict]}${r.manual?'（人工转录）':''}</h4>
+    ${r.notes?tempDL([['必须保留',r.notes.retained],['待核实风险',r.notes.risks]]):''}
     ${tempDL(Object.entries(reviewEvidence).map(([k,n])=>[n,r.evidence[k]]))}
     ${r.verdict==='partial'?'<p>父目录和其他内容继续保留。每次只能核准一个子项。</p>':''}
     ${details?`<ul>${details}</ul>`:''}`:'';
   const done=r.phase==='done'?tempDL([['工具回执',r.receipt],['处理时间',stationTime(r.completed)]]):'';
-  const handoff=`<details class="tmp-help"><summary>查看与复制复核单</summary>
-    <textarea class="tmp-checklist" aria-label="项目复核清单" readonly rows="8">${esc(tempHandoff(c)+'\n范围内共 '+r.items.length+' 项。请通过原项目复核凭据领取或由负责人反馈。')}</textarea>
-    <div class="tmp-actions"><button data-project-copy>复制复核单</button><button data-tmp="select-checklist">全选清单</button></div>
-    <small role="status"></small></details>`;
-  const log=`<details class="tmp-help"><summary>本单处理记录（${r.events.length}）</summary>
-    <ul>${[...r.events].reverse().map(e=>`<li>${esc(e.actor)} · ${esc(e.text)}<small>${stationTime(e.at)}</small></li>`).join('')}</ul></details>`;
+  const handoff=handoffOpen(c)?handoffPanel(c):'';
+  const log=`<ul>${[...r.events].reverse().map(e=>`<li>${esc(e.actor)} · ${esc(e.text)}<small>${stationTime(e.at)}</small></li>`).join('')}</ul>`;
   const ops=can?`<div class="tmp-actions">
-    ${r.phase==='open'&&!c.overdue?action('relay','录入人工回复'):''}
     ${!['open','prepared'].includes(r.phase)&&!c.overdue?action('reopen','退回待领取'):''}
     ${r.phase!=='prepared'||r.expired?action('withdraw','撤回并保留'):''}
   </div>`:'';
-  tempDialog('项目复核单',`<div class="tmp-review-scope">${badge(r.label,'blue')} ${badge(right,tone||'warn')}
-    <small>${esc(reason)}</small><small>${esc(c.reason)}</small></div>${tempDL(facts)}${answer}${done}
-    ${c.status==='project'?handoff:''}${log}${ops}`);
+  tempDialog('项目复核单',`<div class="tmp-review-scope">
+    <strong>${esc(reviewName(c))} · ${stationSize(c.size)}</strong> ${badge(r.label,'blue')}
+    <small>${esc(c.path)}</small>
+    ${handoff?'':`${badge(right,tone||'warn')}<small>${esc(reason)}</small>`}</div>
+    ${handoff}${answer}${done}
+    <details class="tmp-help"><summary>复核信息与处理记录（${r.events.length}）</summary>
+      ${tempDL([...facts,['复核原因',c.reason]])}${log}</details>${ops}`);
 }
 function reviewRelay(c){
   const r=c.review;
@@ -257,12 +268,6 @@ document.addEventListener('click',async e=>{
     const ids=file?[...ui.files]:d.projectStart==='batch'?[...ui.selection]:[d.projectStart];
     return reviewStart(b,ids,file);
   }
-  if(d.projectCopy!==undefined){
-    const area=b.closest('details').querySelector('textarea'),status=b.closest('details').querySelector('[role=status]');
-    try{await navigator.clipboard.writeText(area.value);status.textContent='复核单已复制';}
-    catch{area.focus();area.select();status.textContent='复核单已全选，请使用系统复制快捷键。';}
-    return;
-  }
   if(!d.projectOp&&!d.projectAllow)return;
   const c=reviewByID(d.id),op=d.projectOp;
   if(op==='relay')return reviewRelay(c);
@@ -284,8 +289,8 @@ document.addEventListener('change',e=>{
     const p=tempUI.data.reviews.projects.find(x=>x.id===input.value);
     form.elements.confirmed.checked=false;
     $('tmp-project-access').textContent=!p?'请选择已核实的主项目。':p.executors.length?
-      '已授权 '+p.executors.map(k=>reviewActors[k]).join('、')+' · 建单后等待项目主动领取。':
-      '该项目暂无复核凭据。建单后可复制清单交给项目负责人。';
+      '可手动转发，或由已接入的 '+p.executors.map(k=>reviewActors[k]).join('、')+' 工具主动领取。':
+      '可直接复制给项目会话，手动转发无需复核凭据。';
   }
   if(form?.id==='tmp-project-relay'&&input.name==='verdict')$('tmp-project-children').hidden=input.value!=='partial';
 });

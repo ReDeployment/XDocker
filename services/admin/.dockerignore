@@ -86,6 +86,7 @@ static/**
 !static/directory_report.css
 !static/temporary_tracking.js
 !static/temporary_review.js
+!static/temporary_handoff.js
 !static/temporary.css
 !project_identity.py
 !project_groups.py
