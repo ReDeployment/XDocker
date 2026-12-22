@@ -279,6 +279,10 @@ def history(state, args):
     with (registry(state) if registered else index(state)) as db:
         total = db.execute('SELECT count(*)'+sql,params).fetchone()[0]
         page = min(page,max(1,(total+size-1)//size))
+        if scope=='directories' and query.startswith('/'):
+            # A deep link can also match children. Keep the requested directory on page one.
+            order = '(path=?) DESC,'+order
+            params.append(query)
         items = [dict(r) for r in db.execute('SELECT '+cols+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',
                                               (*params,size,(page-1)*size))]
     return dict(items=items,total=total,page=page,size=size,ready=True)

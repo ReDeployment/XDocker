@@ -136,6 +136,20 @@ class DirectoryTests(unittest.TestCase):
             self.assertEqual(record['job'], 'first')
             self.assertEqual(record['scanned'], 0)
 
+    def test_history_link_lists_exact_directory_before_more_recent_children(self):
+        path = str(self.legacy)
+        with tracking.index(self.state, write=True) as db:
+            for i in range(25):
+                name = path+('/child'+str(i) if i else '')
+                tracking.observe(db, name, 'artifact', [4,5+i,6,7], None, 100+i, 'job')
+        query = dict(scope='directories', q=path)
+        first = tracking.history(self.state,query)
+        self.assertEqual(first['items'][0]['path'],path)
+        self.assertEqual(first['total'],25)
+        second = tracking.history(self.state,dict(query,page='2'))
+        self.assertEqual(len({i['path'] for i in first['items']+second['items']}),25)
+        self.assertTrue(tracking.history(self.state,dict(scope='all',q=path))['items'][0]['path'].endswith('child24'))
+
     def test_newer_occupant_does_not_supply_tracking_identity_to_scan(self):
         path = str(self.legacy)
         initial = dict(path=path, identity=[4,5,6,7], kind='job', size=0, risks=[], job=dict(id='original'))

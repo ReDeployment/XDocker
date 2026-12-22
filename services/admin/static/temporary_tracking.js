@@ -148,8 +148,22 @@ function tempTracking(){
   const summary=tempProtectedSummary(ui.journalParents.get(f.parent));
   const folder=f.parent?`<div class="tmp-strip"><span>仅查看 ${esc(ui.journalParents.get(f.parent)?.path||'原目录')} 的文件记录${summary?`<small>仅统计，不列明细 · ${esc(summary)}</small>`:''}</span><button data-tmp="clear">取消限定</button></div>`:'';
   const pager=result?tempPager({...f,page:result.page},Math.max(1,Math.ceil(result.total/f.size)),result.total):'';
-  return panel('文件追踪','按首次发现时间倒序。路径消失可能是移动或改名，回收结果以工具回执为准。',
+  const order=f.scope==='directories'&&f.q.trim().startsWith('/')?'完整路径匹配项在前，其余按首次发现时间倒序。':'按首次发现时间倒序。';
+  return panel('文件追踪',order+'路径消失可能是移动或改名，回收结果以工具回执为准。',
     tempJournalStatus()+folder+filters+bar+(body?`<ul class="tmp-list tmp-traces">${body}</ul>`:empty)+pager);
+}
+function tempDeliveryEvidence(r,lifecycle){
+  if(!r.job||!r.project||r.kind!=='artifact'||!lifecycle?.deliveries?.length)return [];
+  // A path alone cannot link a reused slot or identify the current version.
+  const matches=lifecycle.deliveries.filter(d=>d.owner===r.job&&d.project===r.project&&
+    (r.resource?d.resource===r.resource:d.origin===r.path&&r.origin==='job'));
+  if(matches.length!==1)return [];
+  const d=matches[0],client=lifecycle.clients?.find(c=>c.id===d.client);
+  if(!client||client.project!==r.project)return [];
+  const roles=(d.roles||[]).map(k=>versionLabels[k]).filter(Boolean).join(' · ');
+  const usage=d.removed?'已确认回收':client.issue?'引用待核实，继续保留':roles||'暂无登记引用，仍由项目核实';
+  return [['移交组件',client.component],['移交版本',d.version],['移交位置',d.path],
+    ['移交时间',stationTime(d.transferred)],['版本状态',usage],['引用报告',stationTime(client.reported)]];
 }
 function tempTraceDetails(r){
   const parent=r.file?tempUI.journalParents.get(r.parent):[...tempUI.journalParents.values()].find(o=>o.path===r.path);
@@ -158,6 +172,7 @@ function tempTraceDetails(r){
   if(r.resource)info.push(['资源编号',r.resource],['工具号',r.tool],['归还引用',stationTime(r.released)],['确认回收',stationTime(r.removed)]);
   else info.push(['最近观察',stationTime(r.last)],['最近盘点见到',stationTime(r.scanned)],['最近修改',stationTime(r.modified)],
     ['占用估算',stationSize(r.size)],['离开原路径',stationTime(r.ended)]);
+  info.push(...tempDeliveryEvidence(r,tempUI.data.leases?.lifecycle));
   if(r.protected)info.push(['未完成文件','先确认写入状态和恢复需要，只允许人工复核'],['最早复查',stationTime(r.reviewAt)]);
   if(r.holders?.length)info.push(['文件引用',r.holders.join('、')]);
   if(parent&&!r.ended&&!r.removed)info.push(['当前目录建议',tempDecisions[tempPhase(parent)]],['下一步',parent.step],['使用者',(parent.holders||[]).join('、')||'见目录核验结果']);
