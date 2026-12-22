@@ -53,6 +53,16 @@ async function exercise(browser,width){
         item:n?'':row.id,measured:1,protected:n?0:3,categories:n?{}:{private:2,database:1},files:3,bytes:4096,
         unknown:!n&&failed?1:0,reasons:n||!failed?{}:{unavailable:1},changed:!n}));
       report.directoryCheck={measured:8,protected:3,unknown:failed?1:0,items:outputs,inherited:2,helper:failed?'absent':'ready'};
+      if(failed||occupancy==='changing'){
+        const warning='部分目录扫描不完整，占用仅供参考';
+        reply.json.warnings.push(warning);
+        reply.json.directory.report.warnings.push(warning);
+        if(failed)reply.json.warnings.push('部分目录未能核实，暂停隔离和移除');
+        else{
+          outputs[0].reasons={changed:2};outputs[0].unknown=2;
+          report.directoryCheck.unknown=2;
+        }
+      }
       row.directoryCheck={measured:1,protected:3,unknown:0,bytes:4096};
       // The review shortcut and full list must use the same scope, including nested resources.
       report.rows.find(i=>i.parent===row.id).decision='review';
@@ -105,6 +115,9 @@ async function exercise(browser,width){
     assert.equal(await $('[data-occupancy=check]').isDisabled(),true);await close();queueState=null;
     await click('.tmp-occupancy-entry button');await see('dialog','旧记录没有进程明细');await close();
     occupancy='failed';await reload();await see('.tmp-occupancy-entry','28 / 37');
+    await see('.tmp>.station-alert','只读补查未完成');
+    await see('.tmp>.station-alert','已暂停隔离和移除');
+    assert.equal(await $('.tmp .station-alert').filter({hasText:'部分目录扫描不完整'}).count(),0);
     queueState={scanWait:2};await reload();await click('.tmp-boundary-entry button');
     await see('dialog','未启用目录补查组件');await layout();
     await see('[data-boundary=check]','秒后可复查');
@@ -133,6 +146,18 @@ async function exercise(browser,width){
     await click('[data-occupancy=verified]');await see('dialog','有占用记录');await see('dialog','未匹配本次盘点的目录');
     await click('[data-occupancy=next]');await see('dialog','PID 4329');await layout();
     await click('[data-occupancy=unknown]');await see('dialog','已全部核实');await layout();await close();
+    occupancy='changing';await reload();
+    await see('.tmp>.station-alert','2 处目录在核验期间发生变化');
+    await see('.tmp>.station-alert','请等任务稳定后重新核验');
+    assert.equal(await $('.tmp .station-alert').filter({hasText:'部分目录扫描不完整'}).count(),0);
+    await click('.tmp-boundary-entry button');await see('dialog','核验期间发生变化 2 处');await layout();await close();
+    await click('#view-temporary-changes');await $('#dir-period').selectOption({index:1});
+    await see('.dir-panel','正在查看历史快照');
+    assert.equal(await $('.tmp .station-alert').filter({hasText:'请等任务稳定'}).count(),0);
+    await click('[data-dir-home]');await click('#view-temporary-report');
+    await see('.tmp>.station-alert','2 处目录在核验期间发生变化');
+    occupancy='ok';await reload();
+    assert.equal(await $('.tmp .station-alert').filter({hasText:'请等任务稳定'}).count(),0);
     await click('.tmp-boundary-entry button');await see('dialog','与上次统计有变化');await layout();
     await click('[data-boundary=next]');await see('dialog','2 / 2');await click('[data-boundary=prev]');
     await click('[data-boundary=unknown]');await see('dialog','本次没有待核实');await close();
