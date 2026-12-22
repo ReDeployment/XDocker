@@ -44,6 +44,21 @@ BLOCKED_ERRORS = {
 }
 
 
+# Allow one 100 MiB file plus multipart framing and metadata.
+MEDIA_UPLOAD_BODY = '101m'
+MEDIA_UPLOAD_PATH = (
+    r'^/api/v1/(?:admin/media-library/assets/audio|creation/video-project-sources|'
+    r'creation/video-projects/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/assets)$'
+)
+
+
+def studio_uploads(row, endpoint):
+    return (row['enabled'] and row['tls'] is not None
+            and row['domain'] == 'mediax-studio.home.test'
+            and row['endpoint'] == 'mediax-studio'
+            and endpoint['scheme'] == 'http' and endpoint['host'] == '127.0.0.1')
+
+
 class GatewayRuntime:
     def __init__(self,hub,runner=run_fixed,owner_reader=None,marker_reader=None):
         self.hub=hub;self.root=private_directory(hub.root/'gateway');self.runner=runner
@@ -64,7 +79,11 @@ class GatewayRuntime:
                     path=Path(cert[kind]);require(path.is_file() and path.stat().st_size<=1024*1024,'XD_GATEWAY_CERTIFICATE_UNAVAILABLE')
                     import hashlib
                     certificate_pins[cert[kind]]=hashlib.sha256(path.read_bytes()).hexdigest()
-        plan=fingerprint({'policy':imported,'projects':projects,'certificates':certificate_pins})
+        inputs={'policy':imported,'projects':projects,'certificates':certificate_pins}
+        # A rule change must not reuse the last applied plan for this host.
+        if any(studio_uploads(row, policy['endpoints'][row['endpoint']]) for row in projects):
+            inputs['studio_uploads'] = [MEDIA_UPLOAD_PATH, MEDIA_UPLOAD_BODY]
+        plan=fingerprint(inputs)
         gateway=policy['gateway'];http=listen(gateway['listen'],gateway['http_port'])
         lines=['worker_processes 1;',f'pid {quote(self.root/"nginx.pid")};',f'error_log {quote(self.root/"error.log")} warn;',
             'events { worker_connections 512; }','http {',
@@ -84,7 +103,22 @@ class GatewayRuntime:
                 cert=policy['certificates'][row['tls']]
                 port='' if gateway['https_port']==443 else ':'+str(gateway['https_port'])
                 lines += ['    location / { return 301 https://$host'+port+'$request_uri; }','  }',
-                    f'  server {{ listen {listen(gateway["listen"],gateway["https_port"])} ssl; server_name {row["domain"]};',
+                    f'  server {{ listen {listen(gateway["listen"],gateway["https_port"])} ssl; server_name {row["domain"]};']
+                if studio_uploads(row, endpoint):
+                    lines += [
+                        f'    location ~ "{MEDIA_UPLOAD_PATH}" {{',
+                        f'      client_max_body_size {MEDIA_UPLOAD_BODY};',
+                        f'      proxy_pass http://{address};',
+                        '      proxy_http_version 1.1;',
+                        '      proxy_set_header Host $host;',
+                        '      proxy_set_header X-Real-IP $remote_addr;',
+                        '      proxy_set_header X-Forwarded-For $remote_addr;',
+                        '      proxy_set_header X-Forwarded-Proto $scheme;',
+                        '      proxy_read_timeout 300s;',
+                        f'      add_header X-XDocker-Plan {plan} always;',
+                        '    }',
+                    ]
+                lines += [
                     f'    ssl_certificate {quote(cert["certificate"])};',f'    ssl_certificate_key {quote(cert["key"])};',
                     '    ssl_protocols TLSv1.2 TLSv1.3;']
             lines += ['    location / {',f'      proxy_pass {endpoint["scheme"]}://{address};',
