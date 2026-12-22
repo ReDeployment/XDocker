@@ -62,6 +62,12 @@ def safe_component(name):
             and not summary_group(name) and len(os.fsencode(name)) <= 255)
 
 
+def project_component(name):
+    # A registered repository may itself sit under a docs or examples folder.
+    # Never generalize that exception to discovery of unknown siblings.
+    return safe_component(name) or (safe_name(name) and summary_group(name) == 'source')
+
+
 class Metadata:
     """Inspect only predefined positions. Do not traverse other disks or symlinks."""
     def __init__(self, scanner, scopes, checks, warnings):
@@ -75,7 +81,7 @@ class Metadata:
         self.projects = {Path(k) for k, v in scanner.projects.items() if v.get('category')=='project'
                          and Path(k).is_relative_to(self.data/'workspace') and '..' not in Path(k).parts
                          and Path(k) not in (self.data/'workspace',self.data/'workspace/X')
-                         and all(safe_component(name) for name in Path(k).relative_to(self.data).parts)}
+                         and all(project_component(name) for name in Path(k).relative_to(self.data).parts)}
         self.workspace = self.data/'workspace'
         self.runtime = self.data/'runtime'
         self.build = self.runtime/('home-build-'+str(os.getuid()))
@@ -149,7 +155,8 @@ class Metadata:
         ancestors = {a for p in self.projects | self.known for a in p.parents}
         parents = {self.workspace, self.workspace/'X', *(p.parent for p in self.projects)}
         for parent in sorted(parents):
-            if parent in self.projects or not parent.is_relative_to(self.workspace):
+            if (parent in self.projects or not parent.is_relative_to(self.workspace)
+                    or any(summary_group(n) for n in parent.relative_to(self.workspace).parts)):
                 continue
             for p in self.children(parent):
                 if (p in ancestors or p in self.projects or p.name in ('X','worktrees')

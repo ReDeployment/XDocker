@@ -118,6 +118,7 @@ def add_item(items, row, scope, rule, status, owner, hint, exceptions, counts):
             entry.update(status='exception', exception=exceptions[key])
         else:
             entry['canExcept'] = True
+            entry['observation'] = rules.digest(row['identity'])
     items.append(entry)
 
 

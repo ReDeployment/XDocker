@@ -133,6 +133,16 @@ class DirectoryTests(unittest.TestCase):
         self.assertNotIn('hint', self.item(self.copy))
         self.assertTrue(self.result['partial'])
 
+    def test_catalogued_source_under_docs_does_not_open_arbitrary_siblings(self):
+        project=self.repo/'docs/example-app'
+        project.mkdir(parents=True)
+        (project.parent/'unrelated').mkdir()
+        self.projects.append(dict(dir=str(project),category='project'))
+        self.save_source()
+        self.inspect()
+        self.assertEqual(self.item(project)['rule'],'source')
+        self.assertFalse(any(i['path'].endswith('/unrelated') for i in self.rows))
+
     def test_missing_registry_is_uncertainty_not_violation(self):
         with patch.object(reports,'ledger_view',side_effect=OSError):
             self.inspect()

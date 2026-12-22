@@ -361,7 +361,13 @@ async function tempRead(scan=false){
     }
     ui.data=data;ui.journal=null;
     ui.awaitingRefresh=false;
-  }catch(e){ui.error=e.message;}
+  }catch(e){
+    ui.error=e.message;
+    if(['report','changes','standards'].includes(tempView())&&!scan){
+      ui.error='体检记录暂不可读，请刷新记录重试。'+e.message;
+      if(ui.data?.directory)ui.data.directory.current=false;
+    }
+  }
   finally{ui.busy=false;ui.loaded=true;if(ui===tempUI)renderTemporary(true);}
 }
 function tempDialog(title,html){

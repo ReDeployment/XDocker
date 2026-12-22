@@ -137,7 +137,7 @@ def change(state, body, now=None):
             require(not extra_mount(Path('/data'), Path(row['path']), set(mountpoints())),
                     '原路径有额外挂载，请重新核实')
             with directory(Path(row['path'])) as fd:
-                require(digest(fingerprint(os.fstat(fd))[:3]) == row['identity'], '原目录已变化，请重新体检')
+                require(digest(fingerprint(os.fstat(fd))) == row['observation'], '原目录已变化，请重新体检')
             remaining.append(dict(key=key, path=row['path'], rule=row['rule'], owner=owner, project=project.strip(),
                                   reason=reason.strip(), until=now+days*86400))
         saved['exceptions'] = remaining
