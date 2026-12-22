@@ -72,7 +72,7 @@ function tempRows(rows,view){
     <button data-tmp-detail="${r.id}">详情</button>
   </li>`).join('');
   const pager=tempPager(f,pages,data.length);
-  return tempListPanel(view,filters,sel,full,page,list,pager);
+  return tempListPanel(view,filters,sel,full,page,list,pager,data.length);
 }
 function tempPager(f,pages,count){
   return `<div class="ws-pager"><span role="status">共 ${count} 项 · 第 ${f.page} / ${pages} 页</span><div>
@@ -80,7 +80,7 @@ function tempPager(f,pages,count){
     ${[['首页',1],['上一页',f.page-1],['下一页',f.page+1],['末页',pages]].map(([title,n])=>
        `<button data-tmp-page="${n}" ${n===f.page||n<1||n>pages?'disabled':''}>${title}</button>`).join('')}</div></div>`;
 }
-function tempListPanel(view,filters,sel,full,page,list,pager){
+function tempListPanel(view,filters,sel,full,page,list,pager,count){
   const f=tempForm(),open=!!tempUI.cleanupFilters;
   const workspace=f.group&&tempUI.data.report.rows.find(row=>row.group===f.group)?.workspace;
   const selected=[f.q,workspace,reviewRouteLabels[f.routing],tempDecisions[f.risk],f.period&&tempPeriodOptions[f.period],
