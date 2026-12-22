@@ -11,7 +11,7 @@ import time
 from flask import jsonify, request
 from host_metrics import atomic_json, read_json
 from project_identity import identities
-from workstation import enabled
+from workstation import database, enabled
 from resource_leases import ledger_view, task_coverage
 import retention
 import project_review
@@ -20,6 +20,9 @@ import directory_rules
 
 INTERVAL = 6 * 3600
 RETRY = 900
+QUEUE_WAIT = 120
+INSPECTION_WAIT = 900
+SCAN_TIMEOUT = 600
 ROUTE = '/api/resources/temporary'
 REPO = Path(__file__).resolve().parents[2]
 
@@ -43,21 +46,49 @@ def control(root):
         os.close(fd)
 
 
+def active(info, now):
+    wait = INSPECTION_WAIT if info.get('inspecting') else QUEUE_WAIT
+    return bool(info.get('started') and now-info['started'] < wait+SCAN_TIMEOUT+180)
+
+
+def due(info, now):
+    return (info.get('requested') or now >= info.get('next', 0) or
+            0 < info.get('inspectionRetry', 0) <= now)
+
+
+def progress(root, info):
+    """Read only the current collector's admission state. Never persist it or report other jobs."""
+    if not info.get('started'):
+        return {}
+    try:
+        with database(root) as db:
+            job = db.execute(
+                """SELECT status,reason FROM jobs
+                   WHERE project='XDocker' AND source='inventory' AND kind='build'
+                   AND status IN ('waiting','running') AND created>=?
+                   ORDER BY rowid DESC LIMIT 1""", (info['started'],)).fetchone()
+            if job:
+                return dict(phase=job['status'], reason=job['reason'])
+    except (RuntimeError, OSError, sqlite3.Error):
+        pass
+    return {}
+
+
 def schedule(root, docker, stopping, operations=False):
     """Use the same host admission control as builds and backups. Never run in a web request."""
     with control(root) as info:
         now = int(time.time())
-        if info.get('started') and now-info['started'] < 900:
+        if active(info, now) or not due(info, now):
             return
-        if not info.get('requested') and now < info.get('next', 0):
-            return
-        inspection = bool(info.pop('inspection', False) and info.get('requested'))
         scheduled = info.get('next',0)
-        info.update(started=now, requested=False, error='')
+        retry = bool(info.pop('inspectionRetry', 0) and not info.get('requested') and now < scheduled)
+        inspection = bool(info.pop('inspection', False) and info.get('requested')) or retry
+        info.update(started=now, inspecting=inspection, requested=False, error='')
+    wait = INSPECTION_WAIT if inspection else QUEUE_WAIT
     env = os.environ.copy()
     env.setdefault('XDG_RUNTIME_DIR', '/run/user/'+str(os.getuid()))
     cmd = [sys.executable, '-IB', str(REPO/'scripts/workstation-run.py'), '--state', str(root),
-           '--project', 'XDocker', '--kind', 'build', '--source', 'inventory', '--wait', '120',
+           '--project', 'XDocker', '--kind', 'build', '--source', 'inventory', '--wait', str(wait),
            '--', 'ionice', '-c', '3', sys.executable, '-IB', str(REPO/'services/admin/temporary_scan.py'),
            str(root), 'docker' if docker else 'native']
     if inspection:
@@ -68,7 +99,7 @@ def schedule(root, docker, stopping, operations=False):
     try:
         with subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL) as child:
             while child.poll() is None:
-                if stopping.wait(1) or time.time()-now > 720:
+                if stopping.wait(1) or time.time()-now > wait+SCAN_TIMEOUT:
                     child.terminate()
                     break
             code = child.wait()
@@ -76,10 +107,15 @@ def schedule(root, docker, stopping, operations=False):
         message = {0: '', 124: '等待调度超时，稍后重试'}.get(code, '盘点未完成，请检查采集服务日志')
         with control(root) as info:
             at = int(time.time())
-            records = [dict(start=now, at=at, error=message, inspection=inspection)] + info.get('records', [])
             # On-demand diagnostics never execute or postpone planned reclamation.
-            due = max(at+60, scheduled) if inspection and scheduled else at+(RETRY if code else INTERVAL)
-            info.update(started=0, error=message, records=records[:30], next=due)
+            planned = max(at+60, scheduled) if inspection and scheduled else at+(RETRY if code else INTERVAL)
+            if inspection and code == 124:
+                message = '体检排队超时，可稍后重新申请'
+                if not retry and not info.get('requested') and at+RETRY < planned:
+                    info['inspectionRetry'] = at+RETRY
+                    message = '体检排队超时，已安排一次仅体检重试'
+            records = [dict(start=now, at=at, error=message, inspection=inspection)] + info.get('records', [])
+            info.update(started=0, inspecting=False, error=message, records=records[:30], next=planned)
 
 
 def watch(root, stopping, docker, operations=False):
@@ -87,7 +123,7 @@ def watch(root, stopping, docker, operations=False):
         try:
             if enabled(root) and (root/'usage.sqlite3').is_file():
                 info = read(root/'temporary-state.json')
-                if info.get('requested') or time.time() >= info.get('next', 0):
+                if due(info, time.time()):
                     schedule(root, docker, stopping, operations)
         except Exception as exc:
             print('XD_TEMPORARY_SCAN_FAILED', type(exc).__name__, file=sys.stderr, flush=True)
@@ -191,7 +227,8 @@ def register_temporary(app, state, audit):
                 return jsonify(revision=records[0]['revision'] if records else None,
                                busy=bool(status.get('started') or status.get('requested')),
                                pending=changes.get('pending'), watching=changes['watch'].get('running'),
-                               error=status.get('error'))
+                               error=status.get('error'), inspectionRetry=status.get('inspectionRetry'),
+                               **progress(root, status))
             except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
                 return jsonify(error='体检状态暂不可用，请刷新记录'), 503
         revision = request.args.get('revision', '')
@@ -242,7 +279,7 @@ def register_temporary(app, state, audit):
                     if not writable:
                         return jsonify(error='当前实例无权请求重新盘点'), 403
                     with control(root) as info:
-                        if info.get('requested') or (info.get('started') and now-info['started'] < 900):
+                        if info.get('requested') or active(info, now):
                             return jsonify(error='已有待执行的盘点'), 409
                         if info.get('records') and now-info['records'][0]['at'] < 60:
                             return jsonify(error='刚刚执行过盘点，请稍后重试'), 409
@@ -268,7 +305,7 @@ def register_temporary(app, state, audit):
                 try:
                     if action.startswith('directory-'):
                         with control(root) as info:
-                            if info.get('started') and now-info['started'] < 900:
+                            if active(info, now):
                                 return jsonify(error='正在体检，请在完成后核对新结果再保存'), 409
                             try:
                                 version = directory_rules.change(root,body,now)
@@ -372,11 +409,12 @@ def register_temporary(app, state, audit):
                 warnings.append('项目登记暂不可用')
             if report and now-report['at'] > INTERVAL+RETRY:
                 warnings.append('盘点已过期，需重新盘点后预览')
-            if status.get('error'):
+            if status.get('error') and not status.get('requested'):
                 warnings.append(status['error'])
             if (status.get('requested') and now-status['requested'] > 90) or (
-                    status.get('started') and now-status['started'] > 900):
+                    status.get('started') and not active(status, now)):
                 warnings.append('采集进程未响应，请检查原生控制台的 --collect 设置')
+            status.update(progress(root, status))
             try:
                 coverage = None if leases.get('error') else task_coverage(root, now)
             except (OSError, sqlite3.Error, ValueError, RuntimeError):

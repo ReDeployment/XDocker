@@ -78,8 +78,13 @@ function directoryAfterRender(view,ui){
 }
 function directoryPulse(info,d){
   if(info.revision&&info.revision!==d.report?.revision)return '<button data-tmp="reload">新报告已生成，查看最新结果</button>';
+  if(info.busy){
+    if(info.phase==='waiting')return '排队中 · '+esc(info.reason||'等待工作站调度');
+    if(info.phase==='running')return '正在检查目录，完成后更新报告';
+    return '已申请体检，等待工作站调度';
+  }
+  if(info.inspectionRetry)return '仅体检重试预计 '+stationTime(info.inspectionRetry);
   if(info.error)return esc(info.error);
-  if(info.busy)return '已申请体检，等待完成';
   if(info.pending)return `<button data-tmp-scope="pending">查看 ${Number(info.pending)} 条待盘点变化</button>`;
   return info.watching?'正在追踪已覆盖目录的变化':'实时追踪暂不可用，按周期盘点';
 }
@@ -88,15 +93,15 @@ function directoryPanel(view,data){
   if(!d||d.error)return `<p class="station-alert" role="alert">${esc(d?.error||'节点暂未提供目录体检，请核对节点版本。')}</p>`;
   const archive=view==='changes'?tempUI.directoryArchive:null;
   const r=archive||d.report,st=data.status||{},tracked=data.tracking||{};
-  const pulse=directoryPulse({pending:tracked.pending,watching:tracked.watch?.running,busy:st.started||st.requested},d);
+  const pulse=directoryPulse({...st,pending:tracked.pending,watching:tracked.watch?.running,busy:st.started||st.requested},d);
   const heading=`<div class="dir-meta"><strong>${esc(d.root)} · 规范 v${d.version}</strong>
-    <span>${st.next&&!(st.started||st.requested)?'下次预计 '+stationTime(st.next):'按工作站队列调度'}</span>
+    <span>${st.next&&!(st.started||st.requested)?'下次定期盘点 '+stationTime(st.next):'按工作站队列调度'}</span>
     <span id="directory-live" role="status">${pulse}</span></div>`;
   const stale=!d.current&&d.report&&!archive?`<p role="alert" class="station-alert">显示上次报告（${stationTime(d.report.at)}）。${st.started||st.requested?'正在重新体检。':'报告已过期或与本次盘点、规范不一致，请重新体检。'}暂不提供基于旧报告的操作。</p>`:'';
   const failed=d.failed&&!archive&&!(st.started||st.requested);
   const notes=(r?.warnings||[]).filter(w=>!(data.warnings||[]).includes(w));
-  const info=notes.length?`<p class="station-alert" role="alert">${notes.map(esc).join(' · ')}</p>`:'';
   if(failed)notes.unshift('本次盘点已完成，但体检报告未生成。请检查采集服务日志和报告容量后重试。');
+  const info=notes.length?`<p class="station-alert" role="alert">${notes.map(esc).join(' · ')}</p>`:'';
   let body;
   if(view==='standards')body=directoryStandards(d,data);
   else if(failed&&!r)body='';

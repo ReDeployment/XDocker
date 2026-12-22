@@ -229,6 +229,7 @@ class DirectoryTests(unittest.TestCase):
             self.assertEqual(popen.call_count,1)
             cmd = popen.call_args.args[0]
             self.assertTrue(cmd[2].endswith('workstation-run.py'))
+            self.assertEqual(cmd[cmd.index('--wait')+1], '900')
             self.assertEqual(cmd[-1],'--inspect')
             self.assertNotIn('--operations',cmd)
         info = read_json(self.state/'temporary-state.json')
@@ -242,6 +243,71 @@ class DirectoryTests(unittest.TestCase):
             finish.assert_not_called()
         self.assertTrue(self.snapshot()['directory']['current'])
         self.assertTrue(self.marker.is_file())
+
+    def test_queue_timeout_retries_inspection_once_without_advancing_normal_scan(self):
+        path = self.state/'temporary-state.json'
+        now = int(time.time())
+        atomic_json(path, dict(next=now+7200, requested=now, inspection=True))
+        with patch.object(api.subprocess, 'Popen') as popen, patch.object(api.time, 'time') as clock:
+            proc = popen.return_value.__enter__.return_value
+            proc.poll.return_value = proc.wait.return_value = 124
+            clock.return_value = now
+            api.schedule(self.state, False, None, operations=True)
+            self.assertEqual(self.client.get(api.ROUTE+'/reports').json['inspectionRetry'], now+900)
+            clock.return_value = now+899
+            api.schedule(self.state, False, None, operations=True)
+            self.assertEqual(popen.call_count, 1)
+            clock.return_value = now+900
+            api.schedule(self.state, False, None, operations=True)
+            clock.return_value = now+1800
+            api.schedule(self.state, False, None, operations=True)
+            self.assertEqual(popen.call_count, 2)
+            self.assertTrue(all(c.args[0][-1]=='--inspect' for c in popen.call_args_list))
+            self.assertNotIn('inspectionRetry', read_json(path))
+            self.assertEqual(read_json(path)['next'], now+7200)
+            clock.return_value = now+7200
+            api.schedule(self.state, False, None, operations=True)
+            cmd = popen.call_args.args[0]
+            self.assertEqual(cmd[cmd.index('--wait')+1], '120')
+            self.assertEqual(cmd[-1], '--operations')
+
+    def test_nearer_regular_scan_or_explicit_request_supersedes_inspection_retry(self):
+        path = self.state/'temporary-state.json'
+        now = int(time.time())
+        with patch.object(api.subprocess, 'Popen') as popen:
+            proc = popen.return_value.__enter__.return_value
+            proc.poll.return_value = proc.wait.return_value = 124
+            atomic_json(path, dict(next=now+300, requested=now, inspection=True))
+            api.schedule(self.state, False, None, operations=True)
+            self.assertNotIn('inspectionRetry', read_json(path))
+            self.assertEqual(read_json(path)['next'], now+300)
+            atomic_json(path, dict(next=now+7200, requested=now, inspectionRetry=now-5))
+            proc.poll.return_value = proc.wait.return_value = 0
+            api.schedule(self.state, False, None, operations=True)
+            self.assertEqual(popen.call_args.args[0][-1], '--operations')
+            self.assertNotIn('inspectionRetry', read_json(path))
+
+    def test_slow_inspection_lock_and_feedback_match_only_this_inventory(self):
+        start = int(time.time())-950
+        path = self.state/'temporary-state.json'
+        atomic_json(path, dict(started=start, inspecting=True, requested=False))
+        self.assertEqual(self.post(api.ROUTE, dict(action='directory-scan')).status_code, 409)
+        self.assertFalse(api.active(dict(started=start), int(time.time())))
+        with database(self.state, write=True) as db:
+            db.executemany("""INSERT INTO jobs(id,project,kind,source,status,created,reason)
+                VALUES(?,?,'build',?,'waiting',?,?)""",
+                [('stale','XDocker','inventory',start-1,'stale'), ('active','XDocker','inventory',start,'等待构建、打包或备份完成'),
+                 ('unrelated','XDocker','ssh',start+1,'unrelated'), ('other','Other','inventory',start+2,'other')])
+        status = self.snapshot()['status']
+        self.assertEqual(status['phase'], 'waiting')
+        self.assertEqual(status['reason'], '等待构建、打包或备份完成')
+        self.assertNotIn('phase', read_json(path))
+        with database(self.state, write=True) as db:
+            db.execute("UPDATE jobs SET status='running', reason='' WHERE id='active'")
+        self.assertEqual(self.client.get(api.ROUTE+'/reports').json['phase'], 'running')
+        with database(self.state, write=True) as db:
+            db.execute("UPDATE jobs SET status='done' WHERE id='active'")
+        self.assertNotIn('phase', self.client.get(api.ROUTE+'/reports').json)
 
     def test_normal_job_request_is_not_downgraded_by_config_change(self):
         self.assertEqual(self.post(api.ROUTE,dict(action='scan')).status_code,202)
