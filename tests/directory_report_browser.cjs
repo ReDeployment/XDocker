@@ -29,7 +29,7 @@ async function exercise(browser,width){
     assert.deepEqual(result,[]);
   };
   const reload=async()=>{await click('[data-tmp="reload"]');await $('[data-tmp="reload"]:enabled').waitFor();};
-  let fail=false,empty=false,queueState=null;
+  let fail=false,empty=false,queueState=null,unmatched=false;
   await page.route('**/*',async route=>{
     const r=route.request(),url=new URL(r.url()),path=url.pathname;
     if(path==='/')return route.fulfill({path:base+'index.html'});
@@ -41,6 +41,13 @@ async function exercise(browser,width){
     const reply=await request(msg);
     if(empty&&reply.json.directory){reply.json.directory.report=null;reply.json.directory.current=false;}
     if(queueState&&reply.json.directory)Object.assign(reply.json.status,queueState);
+    if(unmatched&&reply.json.directory){
+      const report=reply.json.directory.report;
+      // The earlier policy edit leaves only the source workspace in scope.
+      const sample=report.items.find(i=>i.rule==='copy'&&i.path.endsWith('/.dataset-build.sample'));
+      sample.origin='';sample.changedDuringScan=true;
+      report.totals.origins.unknown=1;
+    }
     return route.fulfill(reply);
   });
   try{
@@ -122,6 +129,13 @@ async function exercise(browser,width){
     queueState={inspectionRetry:Math.floor(Date.now()/1000)+900};await reload();await see('#directory-live','仅体检重试预计');
     queueState=null;empty=false;await reload();
     await click('[data-tmp=scan]');await see('.tmp','等待工作站调度');await request({rescan:true});await reload();
+    unmatched=true;await reload();await click('#view-temporary-changes');
+    await click('[data-dir-origin=unknown]');await see('.dir-groups','盘点期间已变化');
+    await click('[data-dir-item]');await see('dialog','路径消失不能确认已回收');
+    assert.equal(await $('dialog [data-dir-except],dialog [data-project-start]').count(),0);
+    await click('dialog [data-tmp-scope=directories]');await $('[data-trace-detail]').first().waitFor();
+    assert.ok((await $('#tmp-filter input[name=q]').inputValue()).endsWith('/.dataset-build.sample'));
+    await layout();unmatched=false;await click('#view-temporary-report');
     await request({readOnly:true});await reload();
     assert.equal(await $('[data-tmp=scan]').count(),0);
     await click('[data-dir-rule=copy]');await click('[data-dir-item]');

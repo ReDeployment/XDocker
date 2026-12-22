@@ -17,7 +17,7 @@ const directoryLabels={
   legacy:['源码区的旧迁移目录','核对原有备份、恢复脚本及验收状态。只检查目录位置。','migrations'],
   source:['长期源码位置','已按源码盘点识别长期项目位置。请在源码备份中另行检查双盘快照和恢复验证。','workspace']
 };
-const directoryProblems={registry:'构建区缺少有效登记',tree:'工作树位置需核对',runtime:'运行区责任项目待确认',
+const directoryProblems={registry:'构建区登记需核对',tree:'工作树位置需核对',runtime:'运行区责任项目待确认',
   layout:'构建目录命名偏离规范',archive:'迁移归档命名偏离规范'};
 const directoryPending=item=>['issue','verify'].includes(item.status);
 const directoryPaths=d=>({
@@ -150,7 +150,9 @@ function directoryHistory(d,r){
   const history=`<div class="dir-history"><label>查看报告<select id="dir-period" ${tempUI.directoryLoading?'disabled':''}>
     ${archive&&!d.history.some(h=>h.revision===r.revision)?'<option selected>已轮换的报告</option>':''}${options}</select></label>
     ${archive?'<button data-dir-home>返回最新报告</button>':'<span>最近 30 期 · 北京时间</span>'}</div>`;
-  const note=archive?'正在查看历史快照，仅供查阅。':t.origins.unknown?'有 '+t.origins.unknown+' 个外层目录缺少首次发现依据。':'后续发现包括新生成的目录和此前漏扫的目录。';
+  const note=archive?'正在查看历史快照，仅供查阅。':'后续发现包括新生成的目录和此前漏扫的目录。';
+  const unknown=t.origins.unknown?`<div class="tmp-strip"><span>首次发现依据不足</span>
+    <button data-dir-origin="unknown">核对 ${t.origins.unknown} 个目录</button></div>`:'';
   const changed=directoryLive(d,r)?new Set(tempUI.data.report.rows.filter(i=>i.changedSinceScan).map(i=>i.id)):new Set();
   const count=new Set(r.items.filter(i=>changed.has(i.item)).map(i=>i.item)).size;
   const shift=r.previousAt?`<div class="dir-stats">${Object.entries(directoryChanges).map(([k,v])=>
@@ -161,8 +163,8 @@ function directoryHistory(d,r){
     `<div class="dir-stats dir-origin">
       <button data-dir-origin="baseline" ${t.baseline?'':'disabled'}>历史存量<strong>${t.baseline}</strong><small>首次建档已存在</small></button>
       <button data-dir-origin="arrivals" ${t.later?'':'disabled'}>后续发现<strong>${t.later}</strong><small>事件 ${t.origins.event||0} · 任务 ${t.origins.job||0} · 盘点 ${t.origins.scan||0}</small></button>
-      </div><p class="dir-note">${note}</p>
-      ${count?`<div class="tmp-strip"><span>上次盘点后又有变化，需核对目录身份。</span><button data-dir-change="changed">重查 ${count} 个目录</button></div>`:''}
+      </div><p class="dir-note">${note}</p>${unknown}
+      ${count?`<div class="tmp-strip"><span>盘点期间或之后发生变化，需核对目录身份。</span><button data-dir-change="changed">重查 ${count} 个目录</button></div>`:''}
       <h4>本期与上期对比</h4>${shift}
       <div class="dir-footer"><button data-dir-every>查看本期全部检查项</button>
       ${archive?'':'<button data-tmp-nav="tracking">查看文件追踪</button>'}</div>`);
@@ -178,7 +180,7 @@ function directoryList(d,r){
   if(form.period||form.change==='changed'){
     const keys=new Set();
     source=[...source].sort((a,b)=>Number(b.rule==='registry')-Number(a.rule==='registry')).filter(i=>{
-      if(form.period)return tempMatches(i.origin,form.period)&&unique(i);
+      if(form.period)return (form.period==='unknown'?!i.origin:tempMatches(i.origin,form.period))&&unique(i);
       if(keys.has(i.item))return false;
       keys.add(i.item);return true;
     });
@@ -193,7 +195,8 @@ function directoryList(d,r){
   const pages=Math.max(1,Math.ceil(items.length/f.size));
   f.page=Math.min(f.page,pages);
   const title=form.rule?(directoryProblems[form.rule]||directoryLabels[form.rule][0]):form.status?directoryStatuses[form.status]:
-    form.period?tempPeriodOptions[form.period]:form.change==='changed'?'盘点后又有变化':directoryChanges[form.change]||'本期全部检查项';
+    form.period==='unknown'?'首次发现依据不足':form.period?tempPeriodOptions[form.period]:
+    form.change==='changed'?'盘点期间或之后发生变化':directoryChanges[form.change]||'本期全部检查项';
   const back=tempView()==='changes'?'存量与新增':'体检报告';
   const filters=`<form id="tmp-filter" class="station-form dir-filter">
     <label>筛选项目或目录<input name="q" type="search" value="${esc(draft.q)}" placeholder="可选"></label>
@@ -206,7 +209,8 @@ function directoryList(d,r){
     const label=i.name||i.hint?.name&&i.hint.name+'（待确认）'||i.workspace||directoryAreas[i.area];
     const row=directoryRecord(d,r,i);
     const status=i.since?directoryChanges.unseen:directoryStatuses[i.status];
-    const detail=row?.changedSinceScan?'盘点后已变化':i.change?directoryChanges[i.change]:
+    const detail=i.changedDuringScan?'盘点期间已变化':row?.changedSinceScan?'盘点后已变化':
+      i.item&&!i.origin?'首次发现依据不足':i.change?directoryChanges[i.change]:
       i.origin?tempPeriods[i.origin]:i.since?'自 '+stationTime(i.since):'仅核对目录';
     return `<li><div><strong>${esc(label)} · ${directoryLabels[i.rule][0]}</strong><small>${esc(i.path)}</small>
       <small>${detail}${i.children?' · 内含 '+i.children+' 项':''}${i.nested?' · 已计入上层':''}</small></div>
@@ -229,20 +233,23 @@ function directoryDetails(d,r,i){
   else{
     if(i.item)list.push(['盘点范围',stationSize(i.size)+(i.nested?' · 已计入上层':'')+(i.children?' · 内含 '+i.children+' 项':'')+(i.incomplete?' · 扫描不完整':'')]);
     if(i.hint||i.name||i.item)list.push(['责任项目',directoryHint(i)]);
-    if(row?.changedSinceScan)list.push(['现场变化','盘点后又有变化，需重新体检再操作。']);
+    if(i.changedDuringScan)list.push(['现场变化','盘点期间已变化，先查原任务的追踪记录和回执。路径消失不能确认已回收。']);
+    else if(row?.changedSinceScan)list.push(['现场变化','盘点后又有变化，需重新体检再操作。']);
+    if(i.item&&!i.origin)list.push(['首次发现','依据不足，请核对该路径的历史记录。']);
     if(row?.risks?.length)list.push(['保留依据',row.risks.join('、')]);
     if(row)list.push(['处理建议',tempDecisions[tempPhase(row)]+' · '+(row.step||'核实用途与保留要求')]);
     if(i.exception)list.push(['已批例外',i.exception.project+' · '+i.exception.owner+' · 至 '+stationTime(i.exception.until)],['理由',i.exception.reason]);
     list.push(['下一步',reason]);
   }
-  const allow=row&&!row.changedSinceScan&&!i.since;
+  const allow=!!(row&&i.origin&&!row.changedSinceScan&&!i.since&&!i.changedDuringScan);
   const action=allow&&i.status!=='ok'?reviewRow(row,true):'';
-  const exception=i.canExcept&&directoryLive(d,r)&&!row?.changedSinceScan&&tempUI.data.writable;
+  const exception=i.canExcept&&directoryLive(d,r)&&!row?.changedSinceScan&&(!i.item||allow)&&tempUI.data.writable;
+  const trace=i.since||i.changedDuringScan||row?.changedSinceScan||(i.item&&!i.origin);
   tempDialog(directoryLabels[i.rule][0],tempDL(list)+
     `<div class="dir-review">${action}
       ${row?`<button data-tmp-detail="${esc(row.id)}">查看资源详情</button>`:''}
       ${exception?`<button data-dir-except="${esc(i.key)}">登记位置例外</button>`:''}
-      ${i.since?'<button data-tmp-nav="tracking">打开文件追踪</button>':''}
+      ${trace?`<button data-tmp-scope="directories" data-tmp-reg="${esc(Array.from(i.path).slice(-256).join(''))}">查看该路径的追踪记录</button>`:''}
       ${!row&&!i.since?'<small>只核对目录，不在这里移动或删除文件。</small>':''}
     </div>`);
 }
