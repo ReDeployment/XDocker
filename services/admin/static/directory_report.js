@@ -45,14 +45,20 @@ function directoryRecord(d,r,i){
   if(!i.item||!directoryLive(d,r))return null;
   return tempUI.data.report.rows.find(v=>v.id===i.item&&v.path===i.path);
 }
-function directoryAfterRender(view,ui){
-  clearTimeout(ui.directoryTimer);
+const directoryCompact=matchMedia('(max-width:900px)');
+function directoryTabLayout(){
   const tabs=document.querySelector('.tmp .vertical-tab-list');
-  if(tabs&&matchMedia('(max-width:900px)').matches){
-    tabs.setAttribute('aria-orientation','horizontal');
+  if(!tabs)return;
+  tabs.setAttribute('aria-orientation',directoryCompact.matches?'horizontal':'vertical');
+  if(directoryCompact.matches){
     const active=tabs.querySelector('[aria-selected="true"]');
     if(active)tabs.scrollLeft=active.offsetLeft-tabs.offsetLeft-10;
   }
+}
+directoryCompact.addEventListener('change',directoryTabLayout);
+function directoryAfterRender(view,ui){
+  clearTimeout(ui.directoryTimer);
+  directoryTabLayout();
   if(!['report','changes','standards'].includes(view)||ui.busy||!ui.data?.directory||ui.data.directory.error)return;
   const marker=$('directory-live');
   if(!marker)return;
