@@ -62,7 +62,7 @@
 
 ## 运行与验收
 
-原生控制台在 Linux 启用 --collect 和工作站后，复用 [资源调度](workstation.md) 的重型任务名额，以 XDocker 项目和 inventory 来源执行低 I/O 优先级盘点。首次自动提交，完成后间隔 6 小时。排队最多 120 秒，失败约 15 分钟后重试，保留上次成功结果。没有外部定时器。盘点上限为 2400 项、600 万个文件系统条目和约 420 秒遍历时间。超限时检查服务日志。
+原生控制台在 Linux 启用 --collect 和工作站后，复用 [资源调度](workstation.md) 的重型任务名额，以 XDocker 项目和 inventory 来源执行低 I/O 优先级盘点。首次自动提交，完成后间隔 6 小时。常规盘点排队最多 120 秒，失败约 15 分钟后重试，保留上次成功结果。[手动目录体检](directory-report.md#自动更新和手动检查)最多排队 15 分钟，超时后最多补一次只读体检。两者都遵守节点及项目上限。没有外部定时器。盘点上限为 2400 项、600 万个文件系统条目和约 420 秒遍历时间。超限时检查服务日志。
 
 状态目录下的 workstation/temporary.json 和 workstation/temporary-state.json 分别保存最近结果和盘点状态。GET /api/resources/temporary 读取缓存。POST 允许 scan、preview、decide、file-preview、file-decide、case、policy、review-open、file-review-open、review-action 及[目录报告配置操作](directory-report.md)，使用现有会话、同源和 CSRF 校验。只读实例能预览，不能领取处理凭证或变更数据。请求重新盘点需 --operations，重复请求和刚结束一分钟内的请求会被拒绝。刷新记录会读取最近盘点结果和当前的资源登记。预览重新读取登记，使用中、续租中断或身份不匹配时一律保留，登记读取出错时停止预览。
 

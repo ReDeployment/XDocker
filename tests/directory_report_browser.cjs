@@ -29,7 +29,7 @@ async function exercise(browser,width){
     assert.deepEqual(result,[]);
   };
   const reload=async()=>{await click('[data-tmp="reload"]');await $('[data-tmp="reload"]:enabled').waitFor();};
-  let fail=false,empty=false;
+  let fail=false,empty=false,queueState=null;
   await page.route('**/*',async route=>{
     const r=route.request(),url=new URL(r.url()),path=url.pathname;
     if(path==='/')return route.fulfill({path:base+'index.html'});
@@ -40,6 +40,7 @@ async function exercise(browser,width){
     if(r.method()==='POST'){msg.body=r.postDataJSON();posts.push(msg.body.action);}
     const reply=await request(msg);
     if(empty&&reply.json.directory){reply.json.directory.report=null;reply.json.directory.current=false;}
+    if(queueState&&reply.json.directory)Object.assign(reply.json.status,queueState);
     return route.fulfill(reply);
   });
   try{
@@ -114,7 +115,12 @@ async function exercise(browser,width){
     assert.equal(await $('[data-dir-rule=registry]').count(),0);
     fail=true;await reload();await see('.station-alert','体检记录暂不可读');await reload();
     empty=true;await reload();await see('.dir-panel','等待首次目录体检');
-    empty=false;await reload();
+    queueState={started:1,phase:'waiting',reason:'等待构建、打包或备份完成'};
+    await reload();await see('#directory-live','排队中 · 等待构建、打包或备份完成');
+    assert.equal(await $('[data-tmp=scan]').isDisabled(),true);await layout();
+    queueState={started:1,phase:'running'};await reload();await see('#directory-live','正在检查目录');
+    queueState={inspectionRetry:Math.floor(Date.now()/1000)+900};await reload();await see('#directory-live','仅体检重试预计');
+    queueState=null;empty=false;await reload();
     await click('[data-tmp=scan]');await see('.tmp','等待工作站调度');await request({rescan:true});await reload();
     await request({readOnly:true});await reload();
     assert.equal(await $('[data-tmp=scan]').count(),0);
