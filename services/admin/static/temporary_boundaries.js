@@ -2,7 +2,8 @@
 // Counts refer to directory boundaries, not the number of ancestor and descendant inventory rows.
 const boundaryLabels={unknown:'待核实',measured:'只读补查',protected:'仅保护'};
 const boundaryReasons={unavailable:'只读补查未完成',permission:'没有目录读取权限',error:'目录读取失败',
-  changed:'核验期间发生变化',limit:'超出单次核验上限',depth:'目录层级过深',mount:'独立挂载未进入'};
+  changed:'核验期间发生变化',limit:'超出单次核验上限',depth:'目录层级过深',mount:'独立挂载未进入',
+  unassigned:'需要管理员核对盘点范围'};
 const boundaryTypes={database:'数据库',business:'上传及业务数据',private:'私有配置',logs:'日志',service:'服务专用'};
 const boundaryHelper={absent:'节点未启用目录补查组件，请管理员核对 xdocker-directory-check.socket。',
   permission:'补查账号或本机连接校验未通过，请管理员核对组件权限。',failed:'补查超时或应答无效，请重试或联系节点管理员。',

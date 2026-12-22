@@ -88,7 +88,9 @@ function tempJournalHelp(){
   const t=tempUI.data.tracking||{},w=t.watch||{},s=tempUI.data.report?.tracking||{};
   const fields=[['开始追踪',stationTime(t.started)],['首次完整索引',stationTime(t.baseline)],['最近盘点',stationTime(t.scan)],
     ['监听心跳',stationTime(w.at)],['监听目录',w.watched],['文件记录',t.files],['已离开原路径',t.gone],
-    ['最近监听缺口',stationTime(w.lost)],['任务明细超限',stationTime(t.limited)],['本轮提示',[...(w.gaps||[]),...(s.gaps||[])].join(' · ')||'无额外提示']];
+    ['上次监听缺口',stationTime(w.lost)+(w.lost&&w.lost<=t.scan?' · 此后已盘点':'')],
+    ['上次任务明细超限',stationTime(t.limited)+(t.limited&&t.limited<=t.scan?' · 此后已盘点':'')],
+    ['本轮提示',[...(w.gaps||[]),...(s.gaps||[])].join(' · ')||'无额外提示']];
   const gaps={...w.omitted,...s.omitted};
   tempDialog('追踪范围与缺口',`<p>在当前用户的构建根、工作树、工作区及已识别的项目临时目录查找验证输出。只记录候选文件和目录的元数据，不读取日志正文。邮件附件、文档样例和依赖缓存等仅计入目录统计。跳过私有配置、符号链接和额外挂载。</p>
     ${w.periodicCount?`<p>${w.periodicCount} 处受限位置按盘点核对，不逐文件监听。${w.pendingBoundaries?w.pendingBoundaries+' 处有变化待复查。':''}</p>`:''}

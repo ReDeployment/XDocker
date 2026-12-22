@@ -64,6 +64,8 @@ def children(path, warnings, coverage=None):
     except OSError as exc:
         if not (isinstance(exc, PermissionError) and coverage and coverage.boundary(path)):
             warnings.add('部分目录不可读或路径已变化')
+            if isinstance(coverage, Coverage):
+                coverage.scope_gap(path, exc)
 
 
 def extra_mount(data, path, mounts):
@@ -379,6 +381,7 @@ class Inventory:
                 continue
             except OSError as exc:
                 if not (isinstance(exc, PermissionError) and self.coverage.boundary(p)):
+                    self.coverage.scope_gap(p, exc)
                     self.gap(p,'部分范围无法核对散落文件')
 
     def run(self):
@@ -397,6 +400,7 @@ class Inventory:
                 if isinstance(exc, PermissionError) and self.coverage.boundary(p):
                     continue
                 self.warnings.add('部分资源无权读取或已消失')
+                self.coverage.scope_gap(p, exc)
                 self.gap(p,'目录无权读取或已消失')
         for row in self.rows:
             if row['job'] and row['job']['status'] in ('waiting', 'running'):

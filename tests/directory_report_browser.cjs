@@ -54,6 +54,8 @@ async function exercise(browser,width){
         unknown:!n&&failed?1:0,reasons:n||!failed?{}:{unavailable:1},changed:!n}));
       report.directoryCheck={measured:8,protected:3,unknown:failed?1:0,items:outputs,inherited:2,helper:failed?'absent':'ready'};
       row.directoryCheck={measured:1,protected:3,unknown:0,bytes:4096};
+      // The review shortcut and full list must use the same scope, including nested resources.
+      report.rows.find(i=>i.parent===row.id).decision='review';
       row.processCount=1;row.processes=[{pid:4321,fields:5,program:'node'}];row.risks.push('进程引用');
     }
     if(empty&&reply.json.directory){reply.json.directory.report=null;reply.json.directory.current=false;}
@@ -123,7 +125,16 @@ async function exercise(browser,width){
     await click('.tmp-boundary-entry button');await see('dialog','与上次统计有变化');await layout();
     await click('[data-boundary=next]');await see('dialog','2 / 2');await click('[data-boundary=prev]');
     await click('[data-boundary=unknown]');await see('dialog','本次没有待核实');await close();
-    await click('#view-temporary-cleanup');await see('.tmp-cleanup-filters','项目归属');await layout();
+    const pendingReviews=Number((await $('.dir-actions [data-tmp-phase="review"]').innerText()).match(/\d+/)[0]);
+    await click('.dir-actions [data-tmp-phase="review"]');await see('.tmp-cleanup-filters','项目归属');await layout();
+    assert.equal(await $('#tmp-filter [name=risk]').inputValue(),'review');
+    await see('.ws-pager','共 '+pendingReviews+' 项');
+    await click('#tmp-filter [data-tmp=clear]');
+    const controls=await $('#tmp-filter').evaluate(node=>[...node.querySelectorAll('input,select,button')].map(el=>{
+      const {y,height}=el.getBoundingClientRect();return [y,height];
+    }));
+    assert.ok(controls.every(v=>Math.abs(v[1]-controls[0][1])<1));
+    if(width>=1100)for(const row of [controls.slice(0,4),controls.slice(4)])assert.ok(row.every(v=>Math.abs(v[0]-row[0][0])<1));
     await $('#tmp-filter [name=routing]').selectOption('suggested');await click('#tmp-filter .primary');
     await click('#view-temporary-tracking');await click('[data-tmp=range]');await click('dialog [data-boundary=open]');
     await click('[data-boundary=check]');await see('[data-tmp-message]','已申请重新核验目录');

@@ -17,7 +17,7 @@ SOCKET = '/run/xdocker-directory-check.sock'
 PROTECTED = '含受限目录，整体保留'
 INHERITED = '上层含受限目录，随上层保留'
 PARTIAL_PARENT = '上层核验未完成'
-INCOMPLETE = '受限开发输出未能核实，暂停隔离和移除'
+INCOMPLETE = '部分目录未能核实，暂停隔离和移除'
 LIMIT = 384
 
 
@@ -85,7 +85,14 @@ class Coverage:
     def __init__(self, data, warnings):
         self.data, self.warnings = data, warnings
         self.boundaries, self.issues = {}, {}
+        self.unassociated = {}
         self.helper = 'unused'
+
+    def scope_gap(self, path, exc):
+        # A parent may be visited by discovery, loose-file indexing and the resource walk.
+        # Count it once. No explicit path leaves the scanner if there is no known parent row.
+        self.unassociated[path] = ('permission' if isinstance(exc, PermissionError) else
+                                   'changed' if isinstance(exc, FileNotFoundError) else 'error')
 
     def boundary(self, path, row=None, info=None):
         try:
@@ -151,6 +158,7 @@ class Coverage:
             if not row and (kind!='output' or not all(safe_directory(n) or n=='.runtime'
                     for n in path.relative_to(self.data).parts)):
                 self.warnings.add('有受限目录无法关联到盘点项')
+                self.unassociated[path] = 'unassigned'
                 continue
             entry = group(path,row)
             if row:
@@ -184,6 +192,9 @@ class Coverage:
         for key, reasons in self.issues.items():
             row = by_id[key]
             group(Path(row['path']),row)['reasons'].update(reasons)
+        if self.unassociated:
+            group('未关联到资源的盘点位置', None)['reasons'].update(self.unassociated.values())
+            self.warnings.add(INCOMPLETE)
         for entry in entries.values():
             before = last.get(entry['path'])
             entry['unknown'] = sum(entry['reasons'].values())

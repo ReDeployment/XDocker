@@ -117,9 +117,9 @@ function directoryPanel(view,data){
 function directoryOverview(d,r){
   const t=r.totals, rows=r.items.filter(directoryPending);
   const live=directoryLive(d,r);
-  const ids=new Set(r.items.filter(x=>!x.nested).map(x=>x.item));
-  const available=live?tempUI.data.report.rows.filter(i=>ids.has(i.id)&&tempPhase(i)==='ready').length:0;
-  const review=live?tempUI.data.report.rows.filter(i=>ids.has(i.id)&&tempPhase(i)==='review'&&!i.projectReview&&i.routing?.status!=='blocked').length:0;
+  // These actions navigate to the cleanup center. Use exactly its scope and phase filters.
+  const available=live?cleanupCount('ready'):0;
+  const review=live?cleanupCount('review'):0;
   const action=!live?'':`<div class="dir-actions">${review?`<button class="primary" data-tmp-phase="review">待项目复核 ${review} 项</button>`:''}
     ${available?`<button data-tmp-phase="ready">可申请隔离 ${available} 项</button>`:
     '<button data-tmp="guide">可申请隔离 0 项 · 查看原因</button>'}</div>`;

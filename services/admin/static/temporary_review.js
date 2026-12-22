@@ -29,9 +29,12 @@ function reviewRouteText(r,detail=false){
   const label=names.length===1?names[0]:detail?names.join('、')+(route.total>names.length?' 等 '+route.total+' 个项目':''):route.total+' 个候选项目';
   return (detail?(reviewVia[route.via]||'归属线索')+' · ':'')+label+'（待确认）';
 }
+function cleanupCount(phase){
+  return tempUI.data.report.rows.filter(r=>tempSections.cleanup.includes(r.kind)&&tempPhase(r)===phase).length;
+}
 function cleanupChoices(){
-  const {report}=tempUI.data,rows=report.rows,risk=tempForm().risk;
-  const filter=(value,label)=>`<button data-tmp-phase="${value}" aria-pressed="${risk===value}">${label} ${rows.filter(r=>tempPhase(r)===value).length}</button>`;
+  const {report}=tempUI.data,risk=tempForm().risk;
+  const filter=(value,label)=>`<button data-tmp-phase="${value}" aria-pressed="${risk===value}">${label} ${cleanupCount(value)}</button>`;
   return `<div class="tmp-strip tmp-choices"><span>${tempEligibility(report)}</span>
     ${filter('review','待项目复核')}${filter('ready','可申请隔离')}
     <button class="tmp-link" data-tmp="guide">如何清理</button></div>`;

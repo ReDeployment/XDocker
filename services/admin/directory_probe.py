@@ -24,7 +24,8 @@ EXCLUDED = re.compile(r'(?i)(?:^|[._-])(?:auth|password|passwd|private|secret[s]
                       r'config[s]?|conf|oauth|cert[s]?|certificates|keys?|kms|ssl|env|vault|ssh|gnupg|docker|kube|git|'
                       r'backup[s]?|rollback|restore|archive[s]?|current|previous|uploads?|storage|db|databases?|postgres(?:ql)?|'
                       r'pgdata|mysql|mongo(?:db)?|redis|logs?|volumes?|attachments?|tenants?|users?|customers?|accounts?|'
-                      r'orders?|payments?|billing|userdata|sqlite[3]?|dump|pem|p12|pfx|sql|bak|ini|toml|ya?ml)(?:[._-]|$)')
+                      r'orders?|payments?|billing|userdata|data|media|sqlite[3]?|dump|pem|p12|pfx|sql|bak|ini|toml|ya?ml|'
+                      r'pg_wal|pg_tblspc|pg_version|keystore|keyring|netrc|id_rsa|id_ed25519)(?:[._-]|$)')
 METRICS = ('files', 'directories', 'bytes', 'newest', 'protected')
 STATES = frozenset(('ok', 'changed', 'unavailable', 'limit'))
 
@@ -90,8 +91,8 @@ def pin(parts, uid, expected):
         os.close(fd)
 
 
-def count(fd, base, depth, totals, budget):
-    """Never open a file. Untrusted names, links, devices and data areas are opaque."""
+def count(fd, base, uid, depth, totals, budget):
+    """Use path descriptors only for regular files. Never read their content."""
     before = identity(os.fstat(fd))
     if depth > MAX_DEPTH:
         raise OverflowError
@@ -100,33 +101,31 @@ def count(fd, base, depth, totals, budget):
             budget[0] -= 1
             if budget[0] < 0:
                 raise OverflowError
-            if entry.name.startswith('.') or EXCLUDED.search(entry.name):
+            if (entry.name.startswith('.') or EXCLUDED.search(entry.name)
+                    or entry.name.lower() in ('plugins','runtime','node_modules','source','src','home')):
                 totals['protected'] += 1
                 continue
-            info = entry.stat(follow_symlinks=False)
-            if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
-                totals['files'] += 1
-                totals['bytes'] += info.st_blocks*512
-                totals['newest'] = max(totals['newest'], info.st_mtime_ns)
-            elif stat.S_ISDIR(info.st_mode) and entry.name.lower() not in (
-                    'data','media','config','plugins','runtime','node_modules','source','src','home'):
-                child = os.open(entry.name, FLAGS | os.O_PATH, dir_fd=fd)
-                try:
-                    if mount(child) != base:
-                        totals['protected'] += 1
-                        continue
-                    if identity(os.fstat(child)) != identity(info):
-                        raise FileNotFoundError
+            child = os.open(entry.name, os.O_PATH | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=fd)
+            try:
+                info = os.fstat(child)
+                # File bind mounts can have the same device ID. Check them as well as directories.
+                if info.st_uid not in (0,uid) or mount(child) != base:
+                    totals['protected'] += 1
+                elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                    totals['files'] += 1
+                    totals['bytes'] += info.st_blocks*512
+                    totals['newest'] = max(totals['newest'], info.st_mtime_ns)
+                elif stat.S_ISDIR(info.st_mode):
                     reader = os.open('.', FLAGS | os.O_RDONLY, dir_fd=child)
                     try:
                         totals['directories'] += 1
-                        count(reader, base, depth+1, totals, budget)
+                        count(reader, base, uid, depth+1, totals, budget)
                     finally:
                         os.close(reader)
-                finally:
-                    os.close(child)
-            else:
-                totals['protected'] += 1
+                else:
+                    totals['protected'] += 1
+            finally:
+                os.close(child)
     if identity(os.fstat(fd)) != before:
         raise FileNotFoundError
 
@@ -136,7 +135,7 @@ def measure(parts, uid, expected, budget):
         fd, base = pin(parts, uid, expected)
         try:
             values = dict.fromkeys(METRICS, 0)
-            count(fd, base, 0, values, budget)
+            count(fd, base, uid, 0, values, budget)
             again, _ = pin(parts, uid, expected)
             os.close(again)
             return ['ok', values]

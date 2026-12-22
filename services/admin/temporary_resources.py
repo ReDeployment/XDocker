@@ -236,6 +236,11 @@ def review_clues(rows, index, projects, directory):
         status = ('blocked' if via in ('conflict','unregistered') else 'assigned' if owner else
                   'missing' if not keys else 'suggested' if len(keys)==1 else 'multiple')
         row['routing'] = routes[row['id']] = dict(via=via, status=status, candidates=sorted(keys)[:32], total=len(keys))
+        if row.get('decision')=='review':
+            if row.get('projectReview'):
+                row.update(decision='waiting',step='已发起项目复核，请查看原单')
+            elif status=='blocked':
+                row.update(decision='unknown',step='先核对任务和项目登记，修正后重新体检')
 
 
 def preview(data, selected):

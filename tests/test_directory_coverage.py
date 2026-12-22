@@ -54,6 +54,7 @@ class DirectoryCheck(unittest.TestCase):
         for bad in ('../data','/data/runtime/a/test-results','workspace/project/private/artifacts',
                     'workspace/.test-dir/.git/reports','workspace/.test-dir/postgres/artifacts',
                     'workspace/.test-dir/uploads/reports','workspace/.test-dir/.env/reports',
+                    'workspace/.test-dir/media/reports','workspace/.test-dir/data/artifacts',
                     'runtime/service/../../../reports','backups/migrations/reports','runtime/project',
                     'workspace/Repo/reports','runtime/home-build-111/job.one/output',
                     'runtime/.foo/validation-20230101','runtime/app/backup-test-20230101',
@@ -101,6 +102,34 @@ class DirectoryCheck(unittest.TestCase):
                              ['unavailable',{}])
             with patch.object(probe,'private_root',return_value=False):
                 self.assertNotEqual(probe.measure(self.parts,self.uid,self.expected,[4])[0],'ok')
+
+    def test_file_mount_and_service_area_are_not_measured(self):
+        (self.output/'visible.txt').write_bytes(b'test')
+        (self.output/'data').mkdir()
+        (self.output/'data/evidence.png').write_bytes(b'excluded')
+        ident=probe.identity(self.output.stat())
+        with patch.object(probe,'ROOT',self.data),patch.object(probe,'private_root',return_value=True), \
+                patch.object(probe,'mount',side_effect=lambda fd: 2 if stat.S_ISREG(os.fstat(fd).st_mode) else 1):
+            state,totals=probe.measure(self.parts,self.uid,ident,[20])
+        self.assertEqual(state,'ok')
+        self.assertEqual(totals['protected'],2)
+        self.assertEqual(totals['bytes'],0)
+        self.assertEqual(totals['files'],0)
+
+    def test_denied_top_level_scope_deduplicated_and_unnamed(self):
+        self.base.mkdir(parents=True)
+        real=scan.directory
+        def fake(path):
+            if path==self.base:
+                raise PermissionError
+            return real(path)
+        with patch.object(scan,'directory',side_effect=fake):
+            scan_result=scan.Inventory(self.data,{}, {},defaultdict(set),set(),set(),track=True).run()
+        result=scan_result['directoryCheck']
+        self.assertEqual(result['unknown'],1)
+        self.assertEqual(result['items'][0]['reasons'],{'permission':1})
+        self.assertNotIn('job.test',str(result))
+        self.assertIn(coverage.INCOMPLETE,scan_result['warnings'])
 
     def test_client_rejects_invalid_aggregate_or_socket(self):
         info=SimpleNamespace(st_mode=stat.S_IFSOCK|0o660,st_uid=0)
@@ -233,7 +262,8 @@ class DirectoryCheck(unittest.TestCase):
               '/data/workspace/X/Office/test-results','/data/runtime/sports/services/other',
               '/data/runtime/home-build-1000/job.sports','/data/workspace/Other/name',
               '/data/runtime/sports/services/conflict')]
-        rows[-1]['job']={'project':'beta'}
+        rows[-1].update(job={'project':'beta'},decision='review')
+        rows[-2].update(projectReview='existing',decision='review')
         api.grouped(rows,index)
         api.review_clues(rows,index,projects,dict(current=True,report={'items':[
                     {'item':'name','hint':{'project':'sports','via':'git'}}]}))
@@ -245,4 +275,6 @@ class DirectoryCheck(unittest.TestCase):
         self.assertEqual(rows[4]['routing']['via'],'git')
         self.assertTrue(all(not r['project'] for r in rows[:-1]))
         self.assertEqual(rows[-1]['routing']['status'],'blocked')
+        self.assertEqual(rows[-1]['decision'],'unknown')
+        self.assertEqual(rows[-2]['decision'],'waiting')
         self.assertFalse(any(r.get('eligible') for r in rows))
