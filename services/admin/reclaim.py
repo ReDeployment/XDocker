@@ -17,6 +17,7 @@ from build_config import private
 from resource_leases import STORE, check, current_job, ensure_identity, register, registry
 import retention
 from temporary_scan import DAY, directory, fingerprint, references
+from process_occupancy import matched
 
 EXTENSIONS = {
     'scratch': {'.tmp','.log','.out','.trace'},
@@ -72,7 +73,7 @@ def check_regular(st, root):
 
 
 def mounted(path, refs, mounts):
-    check(not any(p.is_relative_to(path) for p in mounts)
+    check(not matched(refs, path) and not any(p.is_relative_to(path) for p in mounts)
           and not any(p.is_relative_to(path) or (path.is_relative_to(p) and
                   kinds.intersection({'容器挂载','服务引用','外部软链'})) for p,kinds in refs.items()),
           '存在进程、挂载、服务或外部引用')

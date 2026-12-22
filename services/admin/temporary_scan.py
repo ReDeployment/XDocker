@@ -15,6 +15,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from host_metrics import atomic_json, read_json
+from process_occupancy import References, mark_directory
 from workstation import database
 from temporary_scope import (DEPENDENCIES, GROUPS, STAGING, AVOID, file_type, safe_name,
                              RECOVERY_DIRS, boundary_type, summary_group, visible_file)
@@ -233,7 +234,7 @@ def mountpoints():
 
 def references(docker, warnings):
     """Only return local references. Never store process arguments, units or Docker JSON."""
-    refs = defaultdict(set)
+    refs = References()
     mounts = set()
     def mark(value, kind):
         if value and value.startswith('/'):
@@ -244,23 +245,7 @@ def references(docker, warnings):
             mark(str(path), '挂载点')
     except OSError:
         raise RuntimeError('无法核对挂载点')
-    for proc in Path('/proc').iterdir():
-        if not proc.name.isdecimal() or proc.name == str(os.getpid()):
-            continue
-        try:
-            if proc.stat().st_uid != os.getuid():
-                continue
-            for link in (proc/'cwd', proc/'exe', *(proc/'fd').iterdir()):
-                try:
-                    target = os.readlink(link)
-                    mark(target, '进程引用')
-                    mark(target, '进程 PID '+proc.name)
-                except FileNotFoundError:
-                    continue
-        except (FileNotFoundError, ProcessLookupError):
-            continue
-        except OSError:
-            warnings.add('部分同用户进程不可见')
+    refs.scan(warnings)
     if docker:
         try:
             from docker_api import Docker, DockerError
@@ -289,6 +274,8 @@ def references(docker, warnings):
 
 def add_references(rows, refs):
     by_path = {Path(row['path']): row for row in rows}
+    for p, row in by_path.items():
+        mark_directory(refs, p, row)
     for p, reasons in refs.items():
         for ancestor in (p, *p.parents):
             if ancestor in by_path:
@@ -410,7 +397,10 @@ class Inventory:
         now = int(time.time())
         for row in self.rows:
             classify(row, now)
-        return dict(revision=uuid.uuid4().hex, at=now, rows=self.rows, warnings=sorted(self.warnings))
+        result = dict(revision=uuid.uuid4().hex, at=now, rows=self.rows, warnings=sorted(self.warnings))
+        if isinstance(self.refs, References):
+            result['occupancy'] = dict(self.refs.summary, held=sum(bool(r.get('processCount')) for r in self.rows))
+        return result
 
     def walk(self, p, fd, parent, depth, concealed=False, dedicated=False, group=None):
         st = os.fstat(fd)
