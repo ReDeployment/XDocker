@@ -33,6 +33,9 @@ async function exercise(browser,width){
   });
   page.on('pageerror',e=>errors.push(e.message));
   const $=s=>page.locator(s),click=s=>$(s).first().click();
+  const capture=async name=>{
+    if(process.env.REVIEW_SCREENSHOTS)await page.screenshot({path:process.env.REVIEW_SCREENSHOTS+'/'+name+'-'+width+'.jpg',quality:80});
+  };
   const see=async(s,part)=>$(s).filter({hasText:part}).first().waitFor();
   const close=async()=>{await page.keyboard.press('Escape');await $('#tmp-dialog[open]').waitFor({state:'hidden'});};
   const layout=async()=>{
@@ -102,6 +105,7 @@ async function exercise(browser,width){
     assert.match(prompt,/禁止修改、移动、删除/);
     await click('#tmp-dialog [data-handoff-copy]');
     await see('#tmp-copy-status','指令已复制');
+    await capture('prompt');
     assert.equal(await page.evaluate(()=>window.copied),prompt);
     await close();
     await page.evaluate(()=>window.denyCopy=true);
@@ -137,7 +141,7 @@ async function exercise(browser,width){
     await see('#tmp-reply-preview','/source/backend/.cache/go-build');
     assert.equal(await $('#tmp-reply-preview b').count(),0);
     assert.equal(await submit.isEnabled(),true);
-    await layout();
+    await layout();await capture('paste');
     await click('#tmp-reply [data-project-case]');
     await click('#tmp-dialog [data-handoff-paste]');
     await see('#tmp-reply-preview','核实备份');
@@ -152,7 +156,8 @@ async function exercise(browser,width){
     assert.equal(writes[2].data.targets.length,1);
     assert.equal(writes[2].data.notes.retained,'源码仓库');
     assert.ok(!JSON.stringify(writes[2]).includes('复核单号'));
-    await page.reload();await see('.tmp-review-list','人工转录');await click('[data-project-case]');
+    await click('[data-tmp=reload]');await $('[data-tmp=reload]:enabled').waitFor();
+    await see('.tmp-review-list','人工转录');await click('[data-project-case]');
     await see('#tmp-dialog','核实备份');await see('#tmp-dialog','源码仓库');
     assert.equal(await $('[data-project-allow],[data-handoff-paste]').count(),0);
     await click('[data-project-op=reopen]');await click('#tmp-confirm .primary');
@@ -180,6 +185,7 @@ async function exercise(browser,width){
     await see('.tmp-list','随上层复核');await layout();
     await click('[data-tmp=clear]');await $('#tmp-filter input').fill('job.demo');await click('#tmp-filter .primary');
     await start('.tmp-list [data-project-start]');
+    assert.match(await $('#tmp-handoff-text').inputValue(),/本单没有独立子项/);
     await close();
     await tools('claim','claimed');await tools('all','all');
     await see('.tmp-review-list','待单独授权');
