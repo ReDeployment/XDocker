@@ -43,7 +43,8 @@ async function exercise(browser,width){
     if(queueState&&reply.json.directory)Object.assign(reply.json.status,queueState);
     if(unmatched&&reply.json.directory){
       const report=reply.json.directory.report;
-      const sample=report.items.find(i=>i.path.endsWith('/job.browser-03'));
+      // The earlier policy edit leaves only the source workspace in scope.
+      const sample=report.items.find(i=>i.rule==='copy'&&i.path.endsWith('/.dataset-build.sample'));
       sample.origin='';sample.changedDuringScan=true;
       report.totals.origins.unknown=1;
     }
@@ -133,7 +134,7 @@ async function exercise(browser,width){
     await click('[data-dir-item]');await see('dialog','路径消失不能确认已回收');
     assert.equal(await $('dialog [data-dir-except],dialog [data-project-start]').count(),0);
     await click('dialog [data-tmp-scope=directories]');await $('[data-trace-detail]').first().waitFor();
-    assert.ok((await $('#tmp-filter input[name=q]').inputValue()).endsWith('/job.browser-03'));
+    assert.ok((await $('#tmp-filter input[name=q]').inputValue()).endsWith('/.dataset-build.sample'));
     await layout();unmatched=false;await click('#view-temporary-report');
     await request({readOnly:true});await reload();
     assert.equal(await $('[data-tmp=scan]').count(),0);
