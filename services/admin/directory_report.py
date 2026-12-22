@@ -113,7 +113,9 @@ def add_item(items, row, scope, rule, status, owner, hint, exceptions, counts):
         entry['hint'] = hint
     if row.get('workspace') and row['workspace'] != '未分组':
         entry['workspace'] = row['workspace']
-    if status in PENDING and rule in rules.EXEMPTIBLE and not incomplete:
+    if row.get('changedDuringScan'):
+        entry.update(status='verify', changedDuringScan=True)
+    elif status in PENDING and rule in rules.EXEMPTIBLE and not incomplete:
         if key in exceptions:
             entry.update(status='exception', exception=exceptions[key])
         else:

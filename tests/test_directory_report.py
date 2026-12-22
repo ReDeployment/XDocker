@@ -12,6 +12,7 @@ import directory_rules as rules
 import resource_leases as leases
 import temporary_resources as api
 import temporary_scan as scan
+import temporary_tracking as tracking
 from workstation import database
 
 
@@ -102,6 +103,58 @@ class DirectoryTests(unittest.TestCase):
         self.assertFalse(any(r.get('eligible') for r in self.inventory['rows']))
         self.assertEqual(self.marker.read_text(),'Do not disclose fixture contents')
         self.assertFalse(self.snapshot()['reviews']['policy']['automatic'])
+
+    def test_closed_during_inventory_retains_original_evidence_without_reopening(self):
+        original = tracking.reconcile
+        path = str(self.legacy)
+
+        def late(state, scanner, report, started):
+            tracking.start(state)
+            row = next(x for x in report['rows'] if x['path']==path)
+            with tracking.index(state, write=True) as db:
+                tracking.observe(db, path, 'job', row['identity'], None, started-100, 'job', job='first')
+                tracking.ended(db, path, started+10)
+            original(state, scanner, report, started)
+
+        with patch.object(tracking, 'reconcile', side_effect=late):
+            self.inspect()
+        item = self.item(self.legacy, 'layout')
+        self.assertTrue(item['changedDuringScan'])
+        self.assertEqual(item['status'], 'verify')
+        self.assertEqual(item['origin'], 'job')
+        self.assertFalse(item.get('canExcept'))
+        self.assertEqual(self.item(self.legacy, 'registry')['status'], 'verify')
+        row = next(x for x in self.snapshot()['report']['rows'] if x['path']==path)
+        self.assertTrue(row['changedSinceScan'])
+        self.assertFalse(row['eligible'])
+        self.assertEqual(row['decision'], 'unknown')
+        self.assertEqual(self.post(api.ROUTE, self.exception(item)).status_code,409)
+        with tracking.index(self.state) as db:
+            self.assertIsNone(tracking.current(db, path))
+            record = db.execute('SELECT * FROM seen WHERE n=?', (row['historyId'],)).fetchone()
+            self.assertIsNotNone(record['ended'])
+            self.assertEqual(record['job'], 'first')
+            self.assertEqual(record['scanned'], 0)
+
+    def test_newer_occupant_does_not_supply_tracking_identity_to_scan(self):
+        path = str(self.legacy)
+        initial = dict(path=path, identity=[4,5,6,7], kind='job', size=0, risks=[], job=dict(id='original'))
+        with tracking.index(self.state, write=True) as db:
+            old = tracking.observe(db, path, 'job', initial['identity'], None, 100, 'job', job='original')
+            tracking.ended(db, path, 200)
+            new = tracking.observe(db, path, 'job', [4,8,6,7], None, 220, 'event', job='second')
+            row = dict(initial)
+            tracking.link_observation(db, row, 150, 'scan')
+            self.assertEqual(row['historyId'], old['n'])
+            self.assertEqual(tracking.current(db, path)['n'], new['n'])
+            for mismatch in (dict(identity=[4,9,6,7]), dict(job=dict(id='different'))):
+                row = dict(initial, **mismatch)
+                tracking.link_observation(db, row, 150, 'scan')
+                self.assertNotIn('historyId',row)
+                self.assertNotIn('origin',row)
+                self.assertEqual(row['status'],'hold')
+                self.assertTrue(row['changedDuringScan'])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM seen WHERE path=?',(path,)).fetchone()[0],2)
 
     def test_metadata_does_not_walk_mounts_business_volumes_or_private_paths(self):
         for folder in (self.repo/'reports', self.repo.parent/'private', self.repo.parent/'other',

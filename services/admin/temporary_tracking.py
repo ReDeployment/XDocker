@@ -125,6 +125,24 @@ def visit_row(db,row,at,origin):
                    parent=row.get('parent',''),job=job.get('id',''),project=job.get('project',''),scanned=True)
 
 
+def link_observation(db, row, started, origin):
+    """A late scan can cite an earlier lifetime but cannot reopen it or borrow a replacement's ID."""
+    record = visit_row(db, row, started, origin)
+    if not record or record['last'] > started:
+        row.update(changedDuringScan=True, changedSinceScan=True, status='hold', eligible=False)
+        row['risks'] = ['盘点期间已变化，请核对追踪记录']+row.get('risks', [])
+        # Only the directory present at the scan boundary can establish its first observation.
+        # Never use a matching basename or a new task occupying the same slot.
+        if not record or record['first'] > started:
+            record = db.execute("""SELECT * FROM seen WHERE path=? AND file=0 AND first<=? AND ended>?
+                                   ORDER BY n DESC LIMIT 1""", (row['path'], started, started)).fetchone()
+        job = (row.get('job') or {}).get('id')
+        if (not record or record['file'] or record['identity'] != '-'.join(map(str,row['identity'][:3]))
+                or (job and record['job'] and record['job'] != job)):
+            return
+    row.update(firstSeen=record['first']//NS, origin=record['origin'], historyId=record['n'])
+
+
 def start(state):
     """Import the last successful inventory exactly once, without attributing invented creation times."""
     with index(state,write=True) as db:
@@ -176,9 +194,7 @@ def reconcile(state, scanner, report, started):
         for path,result in missing:
             ended(db,path,started,result)
         for row in rows.values():
-            record = visit_row(db,row,started,origin)
-            if record:
-                row.update(firstSeen=record['first']//NS,origin=record['origin'],historyId=record['n'])
+            link_observation(db, row, started, origin)
         db.execute("INSERT OR IGNORE INTO settings VALUES('baseline',?)",(started,))
         db.execute("INSERT OR REPLACE INTO settings VALUES('scan',?)",(started,))
     holders = file_references(scanner)
@@ -386,6 +402,8 @@ def advise(report, now, complete=True):
         case = row.get('case') or {}
         if lease.get('active') or risks & active:
             decision,step = 'active','等待使用者归还，重新盘点后再核对'
+        elif row.get('changedDuringScan'):
+            decision,step = 'unknown','核对该路径的追踪记录和原任务回执，重新盘点'
         elif row.get('backupEvidence') or row.get('partialAt'):
             decision,step = 'protected','核对备份验收、唯一副本和写入状态，由项目归档'
         elif row['kind'] in ('release','tree','copy','dependency') or risks & protected or row.get('reserved'):
