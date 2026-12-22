@@ -16,6 +16,7 @@ from resource_leases import ledger_view, task_coverage
 import retention
 import project_review
 import temporary_tracking as tracking
+import directory_rules
 
 INTERVAL = 6 * 3600
 RETRY = 900
@@ -170,6 +171,34 @@ def after_action(result, action, root, audit):
 def register_temporary(app, state, audit):
     root = Path(state)/'workstation'
 
+    @app.get(ROUTE+'/reports')
+    def directory_snapshot():
+        if not app.config.get('NATIVE_MODE') or not enabled(root):
+            return jsonify(enabled=False)
+        if not request.args:
+            # A visible report may check freshness without reading the inventory, triggering
+            # collection or resetting the operator's forms and scroll position.
+            try:
+                status = read(root/'temporary-state.json')
+                records = directory_rules.index(root)
+                changes = tracking.summary(root)
+                return jsonify(revision=records[0]['revision'] if records else None,
+                               busy=bool(status.get('started') or status.get('requested')),
+                               pending=changes.get('pending'), watching=changes['watch'].get('running'),
+                               error=status.get('error'))
+            except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
+                return jsonify(error='体检状态暂不可用，请刷新记录'), 503
+        revision = request.args.get('revision', '')
+        if set(request.args) != {'revision'} or not directory_rules.KEY.fullmatch(revision):
+            return jsonify(error='请选择留存的体检报告'), 400
+        try:
+            records = directory_rules.index(root)
+            if not any(row['revision'] == revision for row in records):
+                return jsonify(error='该报告已轮换，请刷新记录'), 404
+            return jsonify(report=directory_rules.snapshot(root, records, revision))
+        except (OSError, ValueError, TypeError, KeyError):
+            return jsonify(error='历史报告暂不可用，请刷新记录'), 503
+
     @app.get(ROUTE+'/history')
     def temporary_history():
         if not app.config.get('NATIVE_MODE') or not enabled(root):
@@ -219,6 +248,9 @@ def register_temporary(app, state, audit):
                           'decide': {'action','revision','ids','token','decision','owner','reason','days'},
                           'policy': {'action','previous','values'}, 'case': {'action','operation','id','version'}}
                 fields['review-action'] = {'action','id','version','operation','data'}
+                fields['directory-policy'] = {'action','previous','scopes','checks'}
+                fields['directory-revoke'] = {'action','previous','key'}
+                fields['directory-except'] = {'action','previous','key','revision','project','owner','reason','days'}
                 fields['review-open'] = fields['file-review-open'] = {
                     'action','revision','ids','token','project','confirmed','owner','reason','days'}
                 fields.update({'file-preview':fields['preview'],'file-decide':fields['decide']})
@@ -227,6 +259,17 @@ def register_temporary(app, state, audit):
                 if action not in ('preview','file-preview') and not writable:
                     return jsonify(error='当前实例是只读模式'), 403
                 try:
+                    if action.startswith('directory-'):
+                        with control(root) as info:
+                            if info.get('started') and now-info['started'] < 900:
+                                return jsonify(error='正在体检，请在完成后核对新结果再保存'), 409
+                            try:
+                                version = directory_rules.change(root,body,now)
+                            except OSError:
+                                return jsonify(error='目录或规则文件不可用，请重新体检后核对'), 409
+                            info.update(requested=now)
+                        audit('temporary.'+action, 'workstation', '目录规范已更新至第 '+str(version)+' 版')
+                        return jsonify(queued=True, version=version), 202
                     if action=='policy':
                         policy = retention.change_policy(root,body['previous'],body['values'])
                         return after_action(dict(policy=policy),action,root,audit)
@@ -330,7 +373,12 @@ def register_temporary(app, state, audit):
                 coverage = None if leases.get('error') else task_coverage(root, now)
             except (OSError, sqlite3.Error, ValueError, RuntimeError):
                 coverage = None
+            try:
+                directory = directory_rules.view(root, report)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                directory = dict(error='目录体检报告暂不可用，请检查规则和报告存储后重试')
             return jsonify(enabled=True, writable=writable, report=report, status=status, coverage=coverage, tracking=tracked,
+                           directory=directory,
                            warnings=warnings, interval=INTERVAL, leases=leases, reviews=reviews)
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
             return jsonify(error='无法读取盘点记录，请检查状态目录和权限'), 503

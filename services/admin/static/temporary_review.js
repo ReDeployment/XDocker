@@ -86,10 +86,12 @@ function reviewProjects(rows){
   const projects=tempUI.data.reviews?.projects||[];
   const assigned=[...new Set(rows.map(r=>r.project).filter(Boolean))];
   const scopes=[...new Set(rows.filter(r=>r.group&&r.group!=='_none').map(r=>r.group))];
-  const suggested=projects.filter(p=>assigned.length?p.id===assigned[0]:scopes.length===1&&p.group===scopes[0]);
+  const report=tempUI.data.directory;
+  const hints=report?.current?report.report.items.filter(i=>i.hint&&rows.some(r=>r.id===i.item&&r.path===i.path)):[];
+  const suggested=projects.filter(p=>assigned.length?p.id===assigned[0]:hints.length?hints.some(i=>i.hint.project===p.id):scopes.length===1&&p.group===scopes[0]);
   const rest=projects.filter(p=>!suggested.includes(p));
   const opts=(items)=>items.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.id)}</option>`).join('');
-  const name=assigned.length?'登记匹配':'同一 Workspace 的项目，需核对';
+  const name=assigned.length?'登记匹配':hints.length?'目录体检提供的线索，需核对':'同一 Workspace 的项目，需核对';
   const notice=suggested.length?`<small class="tmp-wide">${name} · ${suggested.map(p=>esc(p.name)+' ('+esc(p.id)+')').join('、')}</small>`:'';
   return `${notice}<label class="tmp-wide">责任项目<select name="project" required>
     <option value="">请选择核实过的主项目</option>

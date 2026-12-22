@@ -596,6 +596,13 @@ def collect(root, data, docker, operations=False):
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
             result['warnings'].append('回收核验未完成，请检查处理记录')
     atomic_json(root/'temporary.json', result)
+    # Publication is independent of reclaim. A failed audit must neither repeat an operation
+    # nor invalidate a successful inventory. The UI only enables actions on a matching version.
+    try:
+        from directory_report import publish
+        publish(root, scanner, result, source, extra)
+    except Exception as exc:
+        print('XD_DIRECTORY_REPORT_FAILED', type(exc).__name__, file=sys.stderr, flush=True)
 
 
 if __name__ == '__main__':
