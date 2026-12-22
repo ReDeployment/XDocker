@@ -49,6 +49,13 @@ async function exercise(browser,width){
     await layout();
     assert.equal(await $('.tmp .vertical-tab-list [aria-selected=true]').getAttribute('data-view-tab'),'report');
     assert.ok((await $('.dir-panel').boundingBox()).y<650);
+    if(width<=720){
+      await click('#sync-nav-toggle');await $('#workspace-navigation').waitFor();await layout();
+      await click('#sync-nav-toggle');await $('#workspace-navigation').waitFor({state:'hidden'});
+      await $('#view-temporary-report').focus();await page.keyboard.press('ArrowRight');
+      await $('#view-temporary-changes[aria-selected=true]').waitFor();
+      await page.keyboard.press('ArrowLeft');await $('#view-temporary-report[aria-selected=true]').waitFor();
+    }
     await reload();assert.equal(posts.length,0);
     await click('[data-dir-rule=copy]');await click('[data-dir-item]');
     await see('dialog','可能归属 alpha');

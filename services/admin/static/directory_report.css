@@ -71,3 +71,16 @@
  .tmp .intro .tmp-actions {flex-wrap:wrap}
  .tmp .intro .tmp-actions button {white-space:normal}
 }
+@media(max-width:720px){
+ .shell:has(.tmp) .sidebar {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:6px 14px}
+ .shell:has(.tmp) #sync-nav-toggle {display:block;min-height:44px;color:white;background:transparent;border:0}
+ .shell:has(.tmp) #workspace-navigation {grid-column:1/-1}
+ .shell:has(.tmp) #sync-nav-toggle[aria-expanded="false"]+nav {display:none}
+ .workspace:has(.tmp)>header {padding:8px 14px;min-height:52px}
+ .workspace:has(.tmp)>header h1 {font-size:19px}
+ .workspace:has(.tmp) main {padding:10px 12px}
+ .workspace:has(.tmp) #shell-runtime {padding:8px 12px;margin:0 12px 6px}
+ .tmp .intro {gap:8px;margin-bottom:10px}
+ .tmp .station-alert {padding:9px 12px;margin:6px 0 10px;font-size:13px}
+ .tmp .dir-meta {gap:4px 12px}
+}
