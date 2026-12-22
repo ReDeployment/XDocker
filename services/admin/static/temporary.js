@@ -77,7 +77,7 @@ function tempPager(f,pages,count){
        `<button data-tmp-page="${n}" ${n===f.page||n<1||n>pages?'disabled':''}>${title}</button>`).join('')}</div></div>`;
 }
 function tempListPanel(view,filters,sel,full,page,list,pager){
-  const hint=view==='cleanup'?`<div class="tmp-strip"><span>${tempEligibility(tempUI.data.report)}</span><button data-tmp="guide">如何清理</button></div>`:'';
+  const hint=view==='cleanup'?`<div class="tmp-strip"><span>${tempEligibility(tempUI.data.report)}</span><button data-tmp-nav="report">查看目录体检</button><button data-tmp="guide">如何清理</button></div>`:'';
   return panel(tempTabs[view],'可跨页选择最多 100 项。项目复核按上层目录合单，隔离和保留需分开选择父子目录。',
     hint+filters+`<div class="tmp-strip"><label><input type="checkbox" class="tmp-check" id="tmp-all" ${full?'checked':''} ${!page.length?'disabled':''}> 本页全选</label>
     <span>${sel.size} 项已选（含其他页与分区）</span><button data-tmp="unselect" ${sel.size?'':'disabled'}>清空</button>
@@ -293,7 +293,7 @@ function tempPolicies(config){
 }
 function tempHistory(status){
   return panel('盘点记录','最近 30 次执行 · 处理和隔离结果见「处理记录」。',`<ul class="station-slots">
-    ${(status.records||[]).map(r=>`<li><strong>${stationTime(r.start)}<small>结束于 ${stationTime(r.at)}</small></strong>
+    ${(status.records||[]).map(r=>`<li><strong>${r.inspection?'仅体检 · ':''}${stationTime(r.start)}<small>结束于 ${stationTime(r.at)}</small></strong>
        ${badge(r.error||'完成',r.error?'warn':'good')}</li>`).join('')||'<li>暂无盘点记录</li>'}</ul>`);
 }
 function renderTemporary(force=false){
@@ -347,13 +347,13 @@ function renderTemporaryTimer(ui){
   },review?30000:10000);
 }
 async function tempRead(scan=false){
-  const ui=tempUI;
+  const ui=tempUI,inspecting=['report','changes','standards'].includes(tempView());
   if(ui.busy||current!=='temporary'||!loggedIn)return;
   clearTimeout(ui.timer);ui.busy=true;ui.error='';ui.message='';renderTemporary(true);
   try{
     if(!scan&&!connection.ready)await checkConnection();
     if(ui!==tempUI)return;
-    if(scan){await api('resources/temporary',{action:'scan'});ui.message='已申请体检，等待工作站调度。';}
+    if(scan){await api('resources/temporary',{action:inspecting?'directory-scan':'scan'});ui.message=inspecting?'已申请体检，等待工作站调度。':'已申请重新盘点。';}
     if(ui!==tempUI)return;
     const data=await api('resources/temporary');
     if(ui.data?.report?.revision!==data.report?.revision&&(ui.selection.size||ui.files.size)){

@@ -1,6 +1,6 @@
 # 3.4.1 制品移交与回收确认接口 v1
 
-用户入口为「开发工作站 → 临时资源管理 → 制品与版本」。主机执行工具使用 `scripts/xdocker-resource`，不依赖 Codex、Claude、AGY 或其他执行器。已有 `register / acquire / renew / release` 的调用保持不变。
+用户入口为「开发工作站 → 目录与资源管理 → 制品与版本」。主机执行工具使用 `scripts/xdocker-resource`，不依赖 Codex、Claude、AGY 或其他执行器。已有 `register / acquire / renew / release` 的调用保持不变。
 
 ## 先确认边界
 

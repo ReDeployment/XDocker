@@ -211,6 +211,48 @@ class DirectoryTests(unittest.TestCase):
         self.assertEqual(self.post(api.ROUTE,dict(change,previous=1,checks=[])).status_code,409)
         self.assertEqual(stat.S_IMODE((self.state/rules.POLICY).stat().st_mode),0o600)
 
+    def test_on_demand_inspection_runs_through_scheduler_without_operations(self):
+        when = int(time.time())+1800
+        atomic_json(self.state/'temporary-state.json',dict(next=when))
+        action = dict(action='directory-scan')
+        self.assertEqual(self.post(api.ROUTE,action,csrf=False).status_code,403)
+        self.app.config.update(NATIVE_OPERATIONS_ENABLED=False)
+        self.assertEqual(self.post(api.ROUTE,action).status_code,403)
+        self.app.config.update(NATIVE_OPERATIONS_ENABLED=True)
+        self.assertEqual(self.post(api.ROUTE,action).status_code,202)
+        self.assertEqual(self.post(api.ROUTE,action).status_code,409)
+        with patch.object(api.subprocess,'Popen') as popen:
+            proc = popen.return_value.__enter__.return_value
+            proc.poll.return_value = proc.wait.return_value = 0
+            api.schedule(self.state, False, None, operations=True)
+            api.schedule(self.state, False, None, operations=True)
+            self.assertEqual(popen.call_count,1)
+            cmd = popen.call_args.args[0]
+            self.assertTrue(cmd[2].endswith('workstation-run.py'))
+            self.assertEqual(cmd[-1],'--inspect')
+            self.assertNotIn('--operations',cmd)
+        info = read_json(self.state/'temporary-state.json')
+        self.assertEqual(info['next'],when)
+        self.assertTrue(info['records'][0]['inspection'])
+        with patch.object(scan,'references',return_value=({},set())), patch('reclaim.process') as reclaim, \
+                patch('powerx_evidence.collect_registered') as sync, patch('resource_leases.finish_jobs') as finish:
+            scan.collect(self.state,self.data,False,operations=True,inspection=True)
+            reclaim.assert_not_called()
+            sync.assert_not_called()
+            finish.assert_not_called()
+        self.assertTrue(self.snapshot()['directory']['current'])
+        self.assertTrue(self.marker.is_file())
+
+    def test_normal_job_request_is_not_downgraded_by_config_change(self):
+        self.assertEqual(self.post(api.ROUTE,dict(action='scan')).status_code,202)
+        self.assertEqual(self.post(api.ROUTE,dict(action='directory-policy',previous=0,
+                                                 scopes=['build'],checks=[])).status_code,202)
+        with patch.object(api.subprocess,'Popen') as popen:
+            proc = popen.return_value.__enter__.return_value
+            proc.poll.return_value = proc.wait.return_value = 0
+            api.schedule(self.state,False,None,operations=True)
+            self.assertEqual(popen.call_args.args[0][-1],'--operations')
+
     def test_exceptions_exact_identity_only_and_expiry(self):
         self.inspect()
         invalid=self.exception(self.item(self.legacy,'registry'))
@@ -268,4 +310,5 @@ class DirectoryTests(unittest.TestCase):
             with patch.object(scan,'references',return_value=({},set())):
                 scan.collect(self.state,self.data,False)
         self.assertFalse(self.snapshot()['directory']['current'])
+        self.assertTrue(self.snapshot()['directory']['failed'])
         self.assertTrue(self.file.is_file())

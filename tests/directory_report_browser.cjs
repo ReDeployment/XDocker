@@ -122,7 +122,7 @@ async function exercise(browser,width){
     assert.equal(await $('dialog [data-dir-except],dialog [data-project-start]').count(),0);
     await close();await click('#view-temporary-standards');assert.equal(await $('[data-dir-config]').count(),0);
     await page.reload();await see('.dir-panel','规范与范围');await layout();
-    assert.deepEqual(posts,['preview','directory-except','directory-revoke','directory-policy','scan']);
+    assert.deepEqual(posts,['preview','directory-except','directory-revoke','directory-policy','directory-scan']);
     assert.deepEqual(errors,[]);
     console.log('Directory report browser and Flask OK',width);
   }catch(e){

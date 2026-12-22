@@ -94,7 +94,9 @@ def view(state, inventory):
                    and report['version'] == VERSION and report['policy'] == saved['revision']
                    and 0 <= now-report['at'] <= 6*3600+900
                    and not any(report['at'] < e['until'] <= now for e in saved['exceptions']))
-    return dict(report=report, current=current, settings=saved, history=records,
+    failed = bool(inventory.get('directoryExpected') and
+                  (not report or report['revision'] != inventory.get('revision')))
+    return dict(report=report, current=current, failed=failed, settings=saved, history=records,
                 root='/data', build='home-build-'+str(os.getuid()), version=VERSION)
 
 

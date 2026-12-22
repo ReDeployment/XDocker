@@ -87,10 +87,13 @@ function directoryPanel(view,data){
     <span>${st.next&&!(st.started||st.requested)?'下次预计 '+stationTime(st.next):'按工作站队列调度'}</span>
     <span id="directory-live" role="status">${pulse}</span></div>`;
   const stale=!d.current&&d.report&&!archive?`<p role="alert" class="station-alert">显示上次报告（${stationTime(d.report.at)}）。${st.started||st.requested?'正在重新体检。':'报告已过期或与本次盘点、规范不一致，请重新体检。'}暂不提供基于旧报告的操作。</p>`:'';
+  const failed=d.failed&&!archive&&!(st.started||st.requested);
   const notes=(r?.warnings||[]).filter(w=>!(data.warnings||[]).includes(w));
   const info=notes.length?`<p class="station-alert" role="alert">${notes.map(esc).join(' · ')}</p>`:'';
+  if(failed)notes.unshift('本次盘点已完成，但体检报告未生成。请检查采集服务日志和报告容量后重试。');
   let body;
   if(view==='standards')body=directoryStandards(d,data);
+  else if(failed&&!r)body='';
   else if(!r)body=panel('等待首次目录体检','已启用的采集节点会在下一次盘点生成报告。',
     `<p class="dir-note">${st.started||st.requested?'正在排队或执行，完成后自动显示结果。':data.writable?'可点上方「立即体检」提前检查。刷新记录只读取已有结果。':'当前为只读模式，请等待自动盘点。'}</p>`);
   else if(tempForm().list)body=directoryList(d,r);

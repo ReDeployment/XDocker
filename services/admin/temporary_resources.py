@@ -51,6 +51,8 @@ def schedule(root, docker, stopping, operations=False):
             return
         if not info.get('requested') and now < info.get('next', 0):
             return
+        inspection = bool(info.pop('inspection', False) and info.get('requested'))
+        scheduled = info.get('next',0)
         info.update(started=now, requested=False, error='')
     env = os.environ.copy()
     env.setdefault('XDG_RUNTIME_DIR', '/run/user/'+str(os.getuid()))
@@ -58,7 +60,9 @@ def schedule(root, docker, stopping, operations=False):
            '--project', 'XDocker', '--kind', 'build', '--source', 'inventory', '--wait', '120',
            '--', 'ionice', '-c', '3', sys.executable, '-IB', str(REPO/'services/admin/temporary_scan.py'),
            str(root), 'docker' if docker else 'native']
-    if operations:
+    if inspection:
+        cmd.append('--inspect')
+    elif operations:
         cmd.append('--operations')
     code = 125
     try:
@@ -72,8 +76,10 @@ def schedule(root, docker, stopping, operations=False):
         message = {0: '', 124: '等待调度超时，稍后重试'}.get(code, '盘点未完成，请检查采集服务日志')
         with control(root) as info:
             at = int(time.time())
-            records = [dict(start=now, at=at, error=message)] + info.get('records', [])
-            info.update(started=0, error=message, records=records[:30], next=at+(RETRY if code else INTERVAL))
+            records = [dict(start=now, at=at, error=message, inspection=inspection)] + info.get('records', [])
+            # On-demand diagnostics never execute or postpone planned reclamation.
+            due = max(at+60, scheduled) if inspection and scheduled else at+(RETRY if code else INTERVAL)
+            info.update(started=0, error=message, records=records[:30], next=due)
 
 
 def watch(root, stopping, docker, operations=False):
@@ -163,7 +169,7 @@ def preview(data, selected):
 def after_action(result, action, root, audit):
     if result.get('queued'):
         with control(root) as info:
-            info.update(requested=int(time.time()))
+            info.update(requested=int(time.time()), inspection=False)
     audit('temporary.'+action,'workstation','处理 '+str(result.get('count',1))+' 项')
     return jsonify(result), 202 if result.get('queued') else 200
 
@@ -232,7 +238,7 @@ def register_temporary(app, state, audit):
                 body = request.get_json()
                 if not isinstance(body, dict):
                     return jsonify(error='请求格式无效'), 400
-                if body == {'action': 'scan'}:
+                if body in ({'action': 'scan'}, {'action': 'directory-scan'}):
                     if not writable:
                         return jsonify(error='当前实例无权请求重新盘点'), 403
                     with control(root) as info:
@@ -240,8 +246,9 @@ def register_temporary(app, state, audit):
                             return jsonify(error='已有待执行的盘点'), 409
                         if info.get('records') and now-info['records'][0]['at'] < 60:
                             return jsonify(error='刚刚执行过盘点，请稍后重试'), 409
-                        info.update(requested=now)
-                    audit('temporary.scan', 'workstation', '请求盘点')
+                        inspection = body['action'] == 'directory-scan'
+                        info.update(requested=now, inspection=inspection)
+                    audit('temporary.'+body['action'], 'workstation', '请求目录体检' if inspection else '请求盘点')
                     return jsonify(queued=True), 202
                 action = body.get('action')
                 fields = {'preview': {'action','revision','ids'},
@@ -267,7 +274,8 @@ def register_temporary(app, state, audit):
                                 version = directory_rules.change(root,body,now)
                             except OSError:
                                 return jsonify(error='目录或规则文件不可用，请重新体检后核对'), 409
-                            info.update(requested=now)
+                            if not info.get('requested'):
+                                info.update(requested=now, inspection=True)
                         audit('temporary.'+action, 'workstation', '目录规范已更新至第 '+str(version)+' 版')
                         return jsonify(queued=True, version=version), 202
                     if action=='policy':
