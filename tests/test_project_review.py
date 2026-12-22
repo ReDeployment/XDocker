@@ -188,6 +188,36 @@ class ProjectReviewTests(unittest.TestCase):
         self.assertEqual(self.case()['status'],'retain')
         self.assertTrue(self.file.exists())
 
+    def test_relay_preserves_retention_and_risks_without_authority(self):
+        with self.store.connection(write=True) as db:
+            db.execute("UPDATE projects SET directory=? WHERE id='alpha'", (str(self.data/'alpha'),))
+        case = self.open()
+        self.assertEqual(case['review']['directory'],str(self.data/'alpha'))
+        self.assertTrue(self.snapshot()['reviews']['node'])
+        self.assertNotIn('directory',self.snapshot()['reviews']['projects'][0])
+        notes = dict(retained='keep source',risks='verify backups')
+        reply = dict(executor='claude',verdict='all',targets=[],evidence=NOTES)
+        for malformed in (None,{},['keep'],dict(notes,action='remove'),dict(notes,risks=''),
+                          dict(notes,risks='x'*181),dict(notes,retained='two\nlines')):
+            self.assertEqual(self.admin('relay',notes=malformed,**reply).status_code,409)
+        self.assertEqual(self.admin('relay',notes=notes,manual=False,**reply).status_code,409)
+        self.assertEqual(self.case()['version'],case['version'])
+        self.assertEqual(self.admin('relay',notes=notes,**reply).status_code,200)
+        self.assertEqual(self.case()['review']['notes'],notes)
+        self.assertTrue(self.case()['review']['manual'])
+        self.assertEqual(self.authorize().status_code,409)
+        self.assertEqual(self.admin('reopen').status_code,200)
+        self.assertNotIn('notes',self.case()['review'])
+        retry = dict(action='review-action',operation='relay',id=case['id'],version=case['version'],data=reply)
+        self.assertEqual(self.post(api.ROUTE,retry).status_code,409)
+        with self.store.connection(write=True) as db:
+            db.execute("UPDATE projects SET directory=? WHERE id='alpha'", (str(self.data/'new'),))
+        changed = self.case()['review']
+        self.assertTrue(changed['projectChanged'])
+        self.assertNotIn('directory',changed)
+        self.assertTrue(self.file.exists())
+        self.assertFalse(self.snapshot()['reviews']['policy']['automatic'])
+
     def test_signed_reply_does_not_bypass_project_or_evidence_changes(self):
         self.open()
         self.reply()

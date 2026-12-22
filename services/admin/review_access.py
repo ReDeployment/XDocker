@@ -35,7 +35,7 @@ def catalog(state):
             if project not in index['names']:
                 continue
             group = org['members'].get(project, '_none')
-            projects[project] = dict(id=project, name=r['name'], group=group,
+            projects[project] = dict(id=project, name=r['name'], group=group, directory=r['directory'],
                                      workspace=org['groups'].get(group, {}).get('name', '未分组'),
                                      stamp=digest(encode(list(r)).encode()), executors=[])
     return projects, index
