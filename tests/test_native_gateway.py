@@ -5,6 +5,7 @@ import json
 import errno
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -54,6 +55,37 @@ class GatewayTests(unittest.TestCase):
             self.assertIn(name+'_temp_path "'+str(self.gateway.root)+'/',text)
         self.assertNotIn('127.0.0.11',text);self.assertEqual(self.calls,[])
         with self.assertRaises(ServiceError):self.gateway.apply({'fingerprint':plan['fingerprint'],'confirmation':'xdocker-gateway'})
+
+    def test_studio_body_limit_only_applies_to_tls_media_uploads(self):
+        domain = 'mediax-studio.home.test'
+        value = self.hub.policy()
+        value['revision'] += 1
+        value['endpoints']['mediax-studio'] = {**value['endpoints']['example'], 'port':3031}
+        cert = self.root / 'studio.pem'
+        cert.write_text('fixture')
+        value['certificates']['studio'] = {'certificate':str(cert), 'key':str(cert), 'domains':[domain]}
+        self.hub.import_policy(value)
+        studio = project(id='mediax-studio', endpoint='mediax-studio', domain=domain, tls='studio')
+        self.hub.save(studio)
+        plan = self.gateway.preview()
+        config = plan['configuration']
+        self.assertEqual(config.count('client_max_body_size'), 1)
+        block = config.split('ssl; server_name ' + domain + ';', 1)[1].split('\n  }', 1)[0]
+        rule = re.search(r'location ~ "([^"]+)" \{([^}]+)\}', block)
+        self.assertIsNotNone(rule)
+        self.assertIn('client_max_body_size 101m;', rule[2])
+        self.assertIn('proxy_pass http://127.0.0.1:3031;', rule[2])
+        for path in ('/api/v1/admin/media-library/assets/audio', '/api/v1/creation/video-project-sources',
+                     '/api/v1/creation/video-projects/12345678-abcd-4321-8012-123456789abc/assets'):
+            self.assertRegex(path, rule[1])
+            self.assertNotRegex(path + '/other', rule[1])
+        for path in ('/api/v1/creation/video-projects/invalid/assets', '/api/v1/admin/media-library/assets'):
+            self.assertNotRegex(path, rule[1])
+        self.assertEqual(self.gateway.preview()['fingerprint'], plan['fingerprint'])
+        with patch('gateway_runtime.MEDIA_UPLOAD_BODY', '102m'):
+            self.assertNotEqual(self.gateway.preview()['fingerprint'], plan['fingerprint'])
+        self.hub.save({**studio, 'revision':2, 'tls':None})
+        self.assertNotIn('client_max_body_size', self.gateway.preview()['configuration'])
 
     def test_exact_plan_test_before_start_and_ownership_checks(self):
         self.enable();plan=self.gateway.preview()
