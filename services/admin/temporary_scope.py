@@ -38,6 +38,7 @@ TEMP_OUTPUT = re.compile(r'(?i)(?:^|[-_.])(?:test|screenshot|snapshot|e2e|trace|
 # These folders often live *inside* a scratch directory. A report-looking filename there
 # does not establish that it is a generated report. Preserve counts without listing names.
 SUMMARY_GROUPS = {
+    'delivery': frozenset({'dist','.output'}),
     'source': frozenset({'testdata','test-data','test_data','fixtures','__fixtures__','__snapshots__',
                          'docs','examples','samples','mockdata','assets','static','public'}),
     'environment': frozenset({'gomodcache','gomod','go-mod','gopath','go-cache','go-build','gocache',

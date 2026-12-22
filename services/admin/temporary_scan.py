@@ -456,9 +456,11 @@ class Inventory:
             risks.add('含源码、文档或样例资源')
         elif group=='environment':
             risks.add('含依赖缓存或浏览器环境')
+        elif group=='delivery':
+            risks.add('含构建交付文件')
         concealed = (concealed or bool(group) or lower in AVOID-STAGING or lower in DEPENDENCIES or lower in
-                     {'backups','backup','rollback','snapshots','keys','.git','vendor','dist','bin','plugins',
-                      '.cache','media','database','image','images','.output','build-cache','official-registry-blobs'}
+                     {'backups','backup','rollback','snapshots','keys','.git','vendor','bin','plugins',
+                      '.cache','media','database','image','images','build-cache','official-registry-blobs'}
                      or not safe_name(p.name))
         # Only a dedicated output area may classify a generic JSON or document as a report.
         # Business and imported service logs are counted without exposing individual filenames.

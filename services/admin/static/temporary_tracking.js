@@ -7,7 +7,7 @@ const tempBadge=r=>badge(tempDecisions[tempPhase(r)],({ready:'good',review:'blue
 const tempMatches=(origin,period)=>!period||(period==='arrivals'?origin&&origin!=='baseline':origin===period);
 const tempPeriodOptions={'':'全部时间来源',baseline:'历史存量',arrivals:'后续发现',event:'实时发现',job:'任务留痕',scan:'后续盘点发现'};
 function tempProtectedSummary(row){
-  const labels={business:'业务或附件暂存',source:'源码、文档与样例',environment:'依赖缓存与浏览器环境'};
+  const labels={business:'业务或附件暂存',source:'源码、文档与样例',environment:'依赖缓存与浏览器环境',delivery:'构建交付文件'};
   return Object.entries(row?.protectedGroups||{}).map(([key,[n,size]])=>(labels[key]||'受保护内容')+' '+n+' 项（'+stationSize(size)+'）').join('、');
 }
 function tempActions(rows){
