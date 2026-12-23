@@ -204,6 +204,9 @@ async function exercise(browser,width){
     await see('[data-tmp-message]','目录核验已完成');
     await click('#view-temporary-report');assert.equal(await $('#tmp-filter [name=routing]').inputValue(),'suggested');
     await open('issues');
+    const groupNav=await $('.ws-settings a').evaluateAll(links=>links.map(a=>a.getBoundingClientRect().top));
+    assert.equal(groupNav.length,3);
+    assert.ok(Math.max(...groupNav)-Math.min(...groupNav)<1,JSON.stringify({width,groupNav}));
     await click('[data-dir-rule=copy]');await click('[data-dir-item]');
     await see('dialog','可能归属 alpha');
     await see('dialog','内含 2 项');

@@ -88,7 +88,8 @@
 
 /* Settings are subordinate links within a single selected workstation tab. */
 .ws-settings,.ws-live button{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
-.ws-settings{margin-bottom:14px;gap:6px}
+/* The outer sidebar uses column navigation. Keep these contextual links in a row. */
+.station .ws-settings{flex-flow:row wrap;justify-content:flex-start;gap:6px;margin:0 0 14px;overflow:visible}
 .ws-settings a{color:#415675;padding:10px 14px;border-radius:8px;font-size:14px;line-height:1.4}
 .ws-settings a:hover,.ws-settings a[aria-current]{background:#e6efff;color:#154fc8}
 .ws-settings a[aria-current]{font-weight:650}

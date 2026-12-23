@@ -86,6 +86,9 @@ for(const w of [1440,390,320]){
  assert.match(await $('.station .panel-head').last().innerText(),/筛选尚未应用/);
  await click('[data-station-reset]');await wait('#station-queue');
  await tab('policy');
+ const sectionLinks=await $('.ws-settings a').evaluateAll(links=>links.map(a=>a.getBoundingClientRect().top));
+ assert.equal(sectionLinks.length,4);
+ assert.ok(Math.max(...sectionLinks)-Math.min(...sectionLinks)<1,JSON.stringify({w,sectionLinks}));
  await $('#station-policy [name=tests]').fill('3');
  await click('[href="#workstation/nodes"]');await wait('[data-build=node]');await layout('node settings');
  assert.ok(await $('#view-workstation-policy').getAttribute('aria-selected')==='true');
