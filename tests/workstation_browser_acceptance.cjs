@@ -90,9 +90,10 @@ for(const w of [1440,390,320]){
  const pager=()=>$('.ws-pager span').innerText();
  await click('.ws-pager button:last-child');await wait('#station-queue');
  assert.match(await pager(), /8 \/ 8/);
+ const sourceId=await $('.station tbody tr').first().locator('small[title]').getAttribute('title');
  await click('td a[href^="#workstation/queue/"]');await wait('.ws-detail');
- assert.match(await $('.ws-detail').innerText(),/fixture010/);
- assert.equal(await $('.station-actions a').getAttribute('href'),'#temporary/report/fixture010');
+ assert.equal(await $('.ws-detail dd').nth(1).innerText(),sourceId);
+ assert.equal(await $('.station-actions a').getAttribute('href'),'#temporary/report/'+sourceId);
  await layout('task-detail');
  await click('a[href="#workstation/queue"]');await wait('#station-queue');assert.match(await pager(), /8 \/ 8/);
  await $('[data-station-size]').selectOption('50');await wait('#station-queue');assert.equal(await $('.station tbody tr').count(),50);

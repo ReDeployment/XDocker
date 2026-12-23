@@ -51,7 +51,7 @@ function reviewRight(c){
 function reviewRow(r,detail=false,compact=false){
   const c=r.projectReview&&reviewByID(r.projectReview);
   if(c){
-    if(compact)return `<button class="tmp-link" data-project-case="${esc(c.id)}">查看复核单</button>`;
+    if(compact)return `${c.path!==r.path?'<small>随上层复核</small>':''}<button class="tmp-link" data-project-case="${esc(c.id)}">查看复核单</button>`;
     const [right]=reviewRight(c);
     return `<small class="tmp-case-line">${esc(reviewName(c))} · ${esc(reviewActor(c))}</small><small>${esc(reviewLabels[c.review.phase])} · ${esc(right)}${c.path!==r.path?' · 随上层复核':''}</small>
       <button class="tmp-link" data-project-case="${esc(c.id)}">查看复核单</button>`;
