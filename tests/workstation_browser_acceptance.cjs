@@ -149,7 +149,13 @@ for(const w of [1440,390,320]){
    // This fixture deliberately registers a source project outside /data/workspace.
    if(key==='directory')assert.equal(state,'待整改');
    await click(selector);await wait('.pc-summary-checks [data-check="'+key+'"][aria-current]');
-   assert.equal(await $('.pc-evidence h4').textContent(),name+' · '+state);
+   assert.equal(await $('.pc-evidence').getAttribute('aria-label'),name+'检查依据');
+   assert.equal(await $('.pc-summary-checks [aria-current] strong').textContent(),state);
+   assert.equal(await $('.pc-fields').count(),0);
+   assert.equal(await $('.pc-identity').count(),1);
+   assert.equal(await $('.pc-sections a').count(),4);
+   assert.equal(await $('.pc-sections [href$="/health"]').count(),0);
+   assert.equal(await $('.pc-evidence .pc-progress').count(),1);
    assert.equal(await $('.pc-sections').evaluate(el=>getComputedStyle(el).flexDirection),'row');
    if(key==='directory')assert.match(await $('.pc-evidence').innerText(),/目录用途与规范不符/);
    await layout('check-'+key);
@@ -157,11 +163,23 @@ for(const w of [1440,390,320]){
    assert.equal(await $('#pc-search').inputValue(),'court');
  }
  await click('#project-court');await wait('#pc-detail-title');await layout('project-detail');
- await click('.pc-sections [href$="/health"]');await click('[data-pc-prompt]');
+ await p.evaluate(()=>location.hash='projects/detail/court/health');
+ await p.waitForFunction(()=>location.hash==='#projects/detail/court/summary');
+ await click('.pc-summary-checks [data-check="directory"]');
+ await wait('[data-dimension="directory"]');
+ assert.equal(await $('.pc-evidence a[href$="/source"]').count(),1);
+ await click('[data-pc-prompt]');
  await wait('#project-prompt[open]');assert.match(await $('#project-prompt textarea').inputValue(),/court/);
+ assert.match(await $('#project-prompt textarea').inputValue(),/只核对「目录规范」/);
+ assert.doesNotMatch(await $('#project-prompt textarea').inputValue(),/连接检查已过期|未读取备份记录/);
  await click('#project-prompt button');
+ await click('.pc-sections [href$="/source"]');await wait('.pc-fields');
+ await click('.pc-sections [href$="/summary"]');await wait('[data-check="directory"][aria-current]');
  await click('.pc-progress summary');
  await $('#pc-stage').selectOption('reported');
+ await click('.pc-summary-checks [data-check="protection"]');
+ await wait('[data-check="protection"][aria-current]');
+ assert.equal(await $('#pc-stage').inputValue(),'reported');
  await click('#pc-progress button');
  await wait('#pc-progress[data-number="'+(1440===w?1:390===w?2:3)+'"]');
  assert.match(await $('.pc-progress summary').textContent(),/已处理/);
@@ -200,6 +218,12 @@ for(const w of [1440,390,320]){
    assert.equal(await $('.wa-item[data-member="craft"]').count(),1);
  }
  await click('.wa-back');await wait('[data-station-team][href$=queue]');
+ await p.evaluate(()=>location.hash='projects/list');await wait('#pc-search');
+ await $('#pc-search').fill('craft');await click('#pc-filters .primary');
+ await click('#project-craft');await click('#pc-workspace');await click('.wa-back');
+ await wait('#pc-detail-title');await click('.pc-back');await wait('#pc-search');
+ assert.equal(await $('#pc-search').inputValue(),'craft');
+ await p.evaluate(()=>location.hash='projects/groups');await wait('[data-station-team][href$=queue]');
  await click('[data-station-team][href$=queue]');await wait('#station-queue');
  assert.match(await pager(),/共 77 项/);
  await $('[name=team]').selectOption('_none');await click('#station-queue .primary');await wait('#station-queue');

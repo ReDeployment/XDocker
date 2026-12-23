@@ -108,8 +108,22 @@
 .pc-summary-checks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:var(--pc-pad);padding-bottom:12px}
 #project-catalog .pc-summary-checks .pc-status{border-radius:9px;border:1px solid var(--line);padding:11px;width:100%;box-sizing:border-box;justify-content:space-between;color:var(--ink);font-weight:500}
 #project-catalog .pc-summary-checks .pc-status[aria-current]{background:#f3f7ff;border-color:#6595fb;box-shadow:inset 0 0 0 1px #6595fb}
-.pc-evidence{margin:0 var(--pc-pad) 8px;padding:14px 16px;border-radius:9px;background:#f6f9fe;color:#283c57;font-size:13px;line-height:1.65}
-.pc-evidence h4{margin:0 0 8px;font-size:14px;color:var(--ink)}
+.pc-evidence{min-width:0;margin:0 var(--pc-pad) var(--pc-pad);padding:14px 16px;border-radius:9px;background:#f6f9fe;color:#283c57;font-size:13px;line-height:1.65}
+.pc-identity{display:inline-flex;gap:7px 12px;align-items:center;flex-wrap:wrap;max-width:100%;font-size:13px}
+.pc-identity>span,.pc-identity>a{min-width:0}
+.pc-identity>span+span,.pc-identity>a,.pc-identity>a+span{border-left:1px solid var(--line);padding-left:12px}
+#project-catalog .pc-identity button{padding:5px 10px;font-size:12px}
+.pc-evidence .pc-progress{background:transparent;padding:12px 0 0;margin-top:14px}
+.pc-evidence .pc-progress li{display:list-item}
+.pc-evidence .pc-progress form{align-items:end}
+.pc-evidence .pc-progress form select{width:100%}
+.pc-evidence .pc-progress form label{flex:0 1 240px}
+.pc-evidence .pc-actions button{background:white}
+@container projects (max-width:520px){
+  #project-catalog .pc-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:10px var(--pc-pad);text-align:center}
+  .pc-identity>span+span,.pc-identity>a,.pc-identity>a+span{padding:0;border:0}
+  .pc-evidence .pc-progress form label,.pc-evidence .pc-progress form button{flex:1 1 100%}
+}
 .pc-evidence p{margin:6px 0}
 .pc-evidence ul{margin:6px 0 0;padding:0;list-style:none}
 .pc-evidence li{display:grid;grid-template-columns:minmax(90px,18%) minmax(0,1fr);gap:8px;padding-block:3px}
