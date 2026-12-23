@@ -220,7 +220,10 @@ async function login(f){f.element('token').value='fixture-token';await f.handler
   await assert.rejects(z.run("api('github/action',{action:'sync',project:'all'})"));await assert.rejects(z.run("api('github/action',{action:'consume-webhooks'})"));assert.equal(z.state.posts,gitControlPosts);
   assert(!z.run("githubLink('javascript:alert(1)','unsafe')").includes('href='));
   const tabKeys=['projects','hooks','inbox'];const keyboardTabs=tabKeys.map(viewTab=>({dataset:{view:'github',viewTab}}));
-  const keyboardList={querySelectorAll(){return keyboardTabs;}};keyboardTabs.forEach(tab=>tab.closest=()=>keyboardList);
+  const keyboardList={
+    getAttribute(name){return name==='aria-orientation'?'vertical':null;},
+    querySelectorAll(){return keyboardTabs;}
+  };keyboardTabs.forEach(tab=>tab.closest=()=>keyboardList);
   z.context.navigator.onLine=true;let prevented=false;const viewPosts=z.state.posts;
   z.handlers['document:keydown']({target:{closest(){return keyboardTabs[0];}},key:'ArrowDown',preventDefault(){prevented=true;}});
   assert(prevented);assert.equal(z.run('moduleViews.github'),'hooks');assert.equal(z.state.posts,viewPosts);

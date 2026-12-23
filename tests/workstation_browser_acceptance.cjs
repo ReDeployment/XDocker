@@ -184,6 +184,14 @@ for(const w of [1440,390,320]){
  await click(followup);await wait('#pc-stage');
  assert.equal(await $('.pc-evidence').count(),0);
  await layout('followup');
+ const readOnly=await p.evaluate(()=>{
+   const data=serviceHubUI.data, model=projectModels(data).find(m=>m.id==='court');
+   const view=projectProgress({...data,operations_enabled:false},model);
+   const failed=projectProgress({...data,assessment:null},model);
+   return {view,failed};
+ });
+ assert.match(readOnly.view,/只能查看/);assert.doesNotMatch(readOnly.view,/<form/);
+ assert.match(readOnly.failed,/读取失败.*刷新/);assert.doesNotMatch(readOnly.failed,/<form/);
  await $('#pc-stage').selectOption('reported');
  await click('.pc-sections [href$="/summary"]');await wait('[data-check="directory"][aria-current]');
  await click('.pc-summary-checks [data-check="protection"]');
@@ -194,6 +202,7 @@ for(const w of [1440,390,320]){
  await click('#pc-progress button');
  await wait('#pc-progress[data-number="'+(1440===w?1:390===w?2:3)+'"]');
  assert.match(await $('.pc-progress li').first().textContent(),/已处理/);
+ await wait('.pc-progress [role=status]');
  await click('[data-pc-check=court]');await wait('[data-pc-check=court]:enabled');
  assert.match(await $('.pc-message').textContent(),/已检查 1 个入口/);
  await click('.pc-back');
