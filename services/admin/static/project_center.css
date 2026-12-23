@@ -132,7 +132,7 @@
 
 /* Keep the workspace in view while inspecting one dimension at a time. */
 .wa-index{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:8px;padding:0 var(--pc-pad) 14px}
-.wa-index a,.wa-group,.wa-grid nav a,.wa-item header{display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:13px}
+.wa-index a,.wa-group,.wa-grid nav a,.wa-title{display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:13px}
 .wa-index a{border:1px solid var(--line);border-radius:8px;padding:12px}
 .wa-index .badge,.wa-grid .pc-state{flex:none;white-space:nowrap}
 .wa-group{background:#f2f6fc;border-top:1px solid var(--line);padding-right:var(--pc-pad)}
@@ -145,7 +145,7 @@
 .wa-item,.wa-rule{padding:16px var(--pc-pad)}
 .wa-rule{background:#f6f9fd}
 .wa-item{border-top:1px solid var(--line)}
-.wa-item header{justify-content:flex-start;flex-wrap:wrap;font-size:15px}
+.wa-title{justify-content:flex-start;flex-wrap:wrap;font-size:15px}
 .wa-grid p{margin:6px 0;color:#415876}
 .wa-grid dl{display:grid;grid-template-columns:minmax(100px,29%) minmax(0,1fr);gap:10px 16px;font-size:13px}
 .wa-grid dt{color:#526681}

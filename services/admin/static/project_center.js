@@ -87,7 +87,7 @@ function projectModels(data){
       add('group','attention','工作区名称需规范','按产品命名并使用 Workspace 后缀。');
     if(a?.hints?.[id]?.length)add('identity','unknown','发现未关联的同名任务',a.hints[id].map(h=>h.label+' · '+h.total+' 项').join('、')+'。请先确认任务来源。','links');
     if(location.runtime&&!location.source)add('path','unknown','运行实例或开发源码尚未确认','请核实 Home 实例指向及标准源码目录。','source');
-    if(treeReview({backup}).length)add('path','unknown','额外工作树需核实用途','旧位置或长期服务树需逐一核对。不会自动迁移或清理。','source');
+    if(treeReview({backup}).length)add('resources','unknown','额外工作树需核实用途','旧位置或长期服务树需逐一核对。不会自动迁移或清理。','source');
     if(conflicts.length)add('shared','unknown','多个项目共用目录','与 '+conflicts.join('、')+' 共用目录。核实是否属于同一项目，共用运行目录的独立项目应保留。','shared');
     if(location.state==='unavailable')add('path','critical','登记目录无法访问',p.directory+' · 请核实目录是否存在及读取权限。','source');
     if(location.state==='unset')add('path','unknown','未登记项目目录','请先确认项目交付方式和目录用途。','edit');
@@ -104,7 +104,7 @@ function projectModels(data){
     else if(invalid)add('connection','critical','接入绑定失效','请核实网站目标、服务授权和监控分组。','services');
     else if(down)add('connection','critical','入口连接异常','查看各入口的检查时间和结果。','services');
     else if(missing.length)add('connection','unknown',connection,'仅检查已启用的网站目标。历史记录无法证明当前可用。','check');
-    const source=p.delivery==='source'||!!location.runtime;
+    const source=p.delivery==='source'||!!location.runtime||!!location.candidate;
     const disks=['backup1','backup2'];
     const fresh=disks.filter((d,i)=>backup?.snapshots[d]&&a.at>=backup.snapshots[d]&&a.at-backup.snapshots[d]<=(i?90000:4500));
     const backupLabel=!a?.backup?'未读取备份记录':!backup?'未匹配登记目录':backup.off?'已暂停或排除':
@@ -589,8 +589,13 @@ function workspaceItem(data,m,key){
     if(loc.runtime)facts.push(['运行目录',loc.runtime,loc.linked?'实例指向此部署':'未核实实例指向']);
     if(loc.source&&loc.source!==m.p.directory)facts.push(['开发源码',loc.source,'按 Home 标准布局核对']);
     if(loc.candidate)facts.push(['候选仓库',loc.candidate,'尚未确认']);
-    if(m.dirs)facts.push(['目录体检','已关联 '+m.dirs.confirmed+' 项 · 可能相关 '+m.dirs.possible+' 项']);
-    next=c.problems.map(p=>p.title).join('、');
+    if(m.dirs){
+      facts.push(['目录体检','已关联 '+m.dirs.confirmed+' 项 · 可能相关 '+m.dirs.possible+' 项']);
+      for(const r of m.dirs.examples||[])facts.push([r.assigned?'已关联':'归属待确认',r.path,directoryLabels[r.rule]?.[0]]);
+      if(m.dirs.confirmed+m.dirs.possible>5)facts.push(['更多目录','这里只列前 5 项，完整清单见目录体检。']);
+    }
+    next=c.problems.filter(p=>p.title!=='额外工作树需核实用途').map(p=>p.title).join('、');
+    if(!next&&treeReview(m).length)next='在「分支与工作树」核实额外工作树。';
     if(loc.candidate)next+='。比对仓库远端、部署脚本和挂载后，仅在原登记有误时编辑。';
     else if(m.dirs)next+='。请项目负责人核实独有文件和使用者，保留仍被引用的目录。';
     if(c.problems.some(p=>p.category==='path'))buttons.push(edit());
@@ -615,11 +620,13 @@ function workspaceItem(data,m,key){
     buttons.push(aliases());
   }else if(key==='identity'){
     facts=[['项目标识',m.id],['工作区',m.workspace]];
-    next=c.problems.map(p=>p.title).join('、');
-    if(c.problems.some(p=>p.action==='links'))buttons.push(aliases());
+    const registration=c.problems.filter(p=>p.action!=='links');
+    level=registration[0]?.level||'ok';
+    next=registration.map(p=>p.title+'。'+p.explain).join(' ');
     if(c.problems.some(p=>p.action==='edit'))buttons.push(edit());
     buttons.push(pgButton('assign','调整归属',m.id,!data.operations_enabled));
   }else if(key==='protection'){
+    if(loc.candidate)facts.push(['候选仓库',loc.candidate,'先核实登记路径，再判断保护范围']);
     if(loc.source)facts.push(['源码',loc.source]);
     if(b&&!b.off)for(const [i,d] of ['backup1','backup2'].entries()){
       facts.push(['盘 '+(i+1),pcTime(b.snapshots[d])+' · '+(m.fresh.includes(d)?'有效':'缺失或过期'),b.verified?.[d]?'已验证恢复':'未见本次恢复演练']);
@@ -636,7 +643,7 @@ function workspaceItem(data,m,key){
   return {m,key,level,facts,next,buttons};
 }
 function cannotVerifySource(m,a){
-  return m.p.delivery==='source'||m.location.runtime||!a?.backup;
+  return m.p.delivery==='source'||m.location.runtime||m.location.candidate||!a?.backup;
 }
 function workspaceAudit(data,id,models){
   const rows=models.filter(m=>m.group===id);
@@ -671,7 +678,7 @@ function workspacePage(data,id,key){
   const time=({trees:a?.backup?.scanned,protection:a?.backup?.scanned,directory:a?.directory?.at})[active.key];
   const note=active.key==='trees'?'Git 盘点 '+pcTime(time)+' · 本地记录，未拉取远端':active.key==='directory'?'目录盘点 '+pcTime(time):active.key==='protection'?'源码盘点 '+pcTime(time):'读取于 '+pcTime(a?.at);
   const body=active.items.map(({m,level,facts,next,buttons})=>`<article class="wa-item" data-member="${esc(m.id)}">
-    <header><strong>${esc(m.p.name)}</strong>${pcAuditBadge(level)}<small>${esc(m.id)}</small></header>
+    <div class="wa-title"><strong>${esc(m.p.name)}</strong>${pcAuditBadge(level)}<small>${esc(m.id)}</small></div>
     <dl>${facts.map(([label,value,other])=>`<dt>${esc(label)}</dt><dd>${esc(value)}${other?`<small>${esc(other)}</small>`:''}</dd>`).join('')}</dl>
     ${next?`<p>${esc(next)}</p>`:''}${buttons.length?`<div class="pc-actions">${buttons.join('')}</div>`:''}</article>`).join('');
   return back+panel(esc(group.name)+' · 体检',active.items.length+' 个项目 · '+checks.filter(c=>c.issues.length).length+' / '+checks.length+' 项规范需核对',
@@ -684,7 +691,7 @@ function workspacePage(data,id,key){
 }
 function pcAuditBadge(level,n){
   const label=level==='na'?(n===undefined?'不适用':'无适用项'):projectLevels[level];
-  return `<strong class="pc-state pc-state-${level}">${n?n+' 项需核对':label}</strong>`;
+  return `<strong class="pc-state pc-state-${level}">${n?n+' '+label:label}</strong>`;
 }
 async function refreshWorkspace(){
   const ui=projectUI;

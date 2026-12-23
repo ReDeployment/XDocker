@@ -104,7 +104,7 @@ class ProjectHistoryTests(unittest.TestCase):
         instance = deployment/'instances/powerx-home'
         instance.mkdir(parents=True)
         runtime.mkdir()
-        source.mkdir()
+        (source/'.git').mkdir(parents=True)
         marker = runtime/'instance.path'
         project = dict(id='powerx-home', delivery='image')
         paths = {'powerx-home': dict(path=str(deployment))}

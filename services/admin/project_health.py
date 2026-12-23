@@ -70,7 +70,7 @@ def source_locations(projects, paths):
             if host_directory(expected) != Path(expected):
                 continue
             loc['linked'] = True
-            if host_directory(CORE_REPO) == Path(CORE_REPO):
+            if host_directory(CORE_REPO) == Path(CORE_REPO) and (Path(CORE_REPO)/'.git').is_dir():
                 loc['source'] = CORE_REPO
         except OSError:
             continue
@@ -92,8 +92,9 @@ def bind_inventory(backup, paths):
         info = {k: v for k, v in root.items() if k != 'common'}
         backup['projects'][key] = info
         common = root.get('common')
-        if not common or not common.endswith('/.git') or path not in by_common[common]:
+        if not isinstance(common, str) or not common.endswith('/.git') or path not in by_common[common]:
             continue
+        loc['source'] = path
         trees = []
         for directory in by_common[common]:
             r = rows[directory]
@@ -182,14 +183,18 @@ def directory_findings(root, index, projects):
     paths = {r['id']: r['path'] for r in rows}
     report['items'] = [i for i in report['items'] if i.get('item') and paths.get(i['item']) == i['path']]
     review_clues(rows, index, active, view)
-    pending = {i['item'] for i in report['items'] if i['status'] in ('issue', 'verify')}
-    found = defaultdict(lambda: dict(confirmed=0, possible=0))
+    pending = {i['item']: i['rule'] for i in report['items'] if i['status'] in ('issue', 'verify')}
+    found = defaultdict(lambda: dict(confirmed=0, possible=0, examples=[]))
     for row in rows:
         if row['id'] not in pending:
             continue
         route = row['routing']
         for project in route['candidates']:
-            found[project]['confirmed' if route['status'] == 'assigned' else 'possible'] += 1
+            assigned = route['status'] == 'assigned'
+            found[project]['confirmed' if assigned else 'possible'] += 1
+            examples = found[project]['examples']
+            if len(examples) < 5:
+                examples.append(dict(path=row['path'], rule=pending[row['id']], assigned=assigned))
     return dict(rows=dict(found), at=report['at'])
 
 
