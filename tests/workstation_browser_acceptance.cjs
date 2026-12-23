@@ -31,7 +31,7 @@ try:
     f.hub.probe = lambda _: dict(state='healthy', at=f.now, status=200, elapsed_ms=1)
     for line in sys.stdin:
         path, body = json.loads(line)
-        response = f.post(path,body) if body else f.client.get(path)
+        response = f.post(path,body) if body is not None else f.client.get(path)
         print(json.dumps([response.status_code,response.json]))
 finally:
     f.doCleanups()
