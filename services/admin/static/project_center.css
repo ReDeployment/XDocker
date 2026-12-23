@@ -79,10 +79,15 @@
  .pc-problem{grid-template-columns:minmax(0,1fr);justify-items:start}
  .pc-problem .pc-actions{grid-column:1}
 }
-.pc-progress{padding:16px var(--pc-pad);border-top:1px solid var(--line);background:#f8faff;line-height:1.7;font-size:13px}
-.pc-progress summary{cursor:pointer;color:#2054c9}
+.pc-progress{padding:var(--pc-pad);line-height:1.7;font-size:13px}
+.pc-progress ol{margin:16px 0 0;padding:0}
+.pc-progress li{display:flex;gap:4px 16px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}
+.pc-progress li span,.pc-progress p{color:#536783}
+.pc-progress li:first-child strong{color:#2054c9}
+.pc-progress li:first-child strong::before{content:"最新 · "}
 .pc-progress form{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
-.pc-progress label{display:grid;gap:6px;margin:0;min-width:0}
+.pc-progress label{display:grid;gap:6px;margin:0;min-width:0;flex:0 1 240px}
+.pc-progress select{width:100%}
 .pc-progress select,.pc-progress button{height:40px;border:1px solid #d5dfef;border-radius:8px;padding:8px 10px;background:white;font:inherit;color:inherit}
 
 /* Shared grid keeps status columns aligned across Workspace sections. */
@@ -113,16 +118,13 @@
 .pc-identity>span,.pc-identity>a{min-width:0}
 .pc-identity>span+span,.pc-identity>a,.pc-identity>a+span{border-left:1px solid var(--line);padding-left:12px}
 #project-catalog .pc-identity button{padding:5px 10px;font-size:12px}
-.pc-evidence .pc-progress{background:transparent;padding:12px 0 0;margin-top:14px}
-.pc-evidence .pc-progress li{display:list-item}
-.pc-evidence .pc-progress form{align-items:end}
-.pc-evidence .pc-progress form select{width:100%}
-.pc-evidence .pc-progress form label{flex:0 1 240px}
 .pc-evidence .pc-actions button{background:white}
 @container projects (max-width:520px){
-  #project-catalog .pc-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:10px var(--pc-pad);text-align:center}
+  #project-catalog .pc-sections{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:10px var(--pc-pad);text-align:center}
+  .pc-sections a{grid-column:span 2;padding:9px 2px;font-size:12px}
+  .pc-sections a:nth-child(-n+2){grid-column:span 3}
   .pc-identity>span+span,.pc-identity>a,.pc-identity>a+span{padding:0;border:0}
-  .pc-evidence .pc-progress form label,.pc-evidence .pc-progress form button{flex:1 1 100%}
+  .pc-progress form label,.pc-progress form button{flex:1 1 100%}
 }
 .pc-evidence p{margin:6px 0}
 .pc-evidence ul{margin:6px 0 0;padding:0;list-style:none}
