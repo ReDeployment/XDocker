@@ -51,6 +51,18 @@ class ProjectHistoryTests(unittest.TestCase):
                 for i in range(151)])
             db.execute("INSERT INTO jobs(id,project,source,kind,status,created) VALUES('a','craft','cli','test','waiting',?)", (self.now,))
 
+    def test_source_task_requires_full_id_and_failure_count_is_global(self):
+        self.prepare()
+        data = self.client.get(self.url+'?id=fixture102').json
+        self.assertEqual([j['id'] for j in data['jobs']], ['fixture102'])
+        self.assertEqual(data['failed_24h'],75)
+        self.assertEqual(self.client.get(self.url+'?id=fixture10').json['jobs'],[])
+        self.assertEqual(self.client.get(self.url+'?id=craft').json['jobs'],[])
+        self.assertEqual(self.client.get(self.url+'?id='+'x'*81).status_code,400)
+        with ws.database(self.root,write=True) as db:
+            db.execute("UPDATE jobs SET created=? WHERE id='fixture101'",(self.now-90000,))
+        self.assertEqual(self.client.get(self.url+'?status=waiting').json['failed_24h'],74)
+
     def test_queue_past_100_and_multi_filter(self):
         self.prepare()
         first = self.client.get(self.url).json

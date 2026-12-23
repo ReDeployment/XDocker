@@ -57,9 +57,9 @@ function groupsPanel(data,org){
       <small>构建 · ${esc(describePolicy(g.rule))}</small>
       <div class="pg-links">
         <a data-station-team="${id}" href="#workstation/queue">任务队列</a>
-        <a data-station-team="${id}" href="#workstation/history">读写历史</a>
+        <a data-station-team="${id}" href="#workstation/history">资源用量</a>
         <a data-team-link="${id}" href="#service-hub/services">系统服务</a>
-        <a data-team-link="${id}" href="#build-config/projects">构建策略</a>
+        <a data-team-link="${id}" href="#workstation/projects">项目策略</a>
         <a data-team-link="${id}" href="#source-protection/scope">备份覆盖</a>
       </div>
       <footer>${pgButton('save','编辑成员和名称',id,disabled)}${!members.length?pgButton('delete','删除空组',id,disabled):''}</footer>
@@ -169,7 +169,7 @@ function groupDialog(button, data){
       <label>接收方式<select name="mode">${pgOptions({inherit:'跟随节点',limit:'限制类型和排队时间',pause:'暂停接收'},!rule?'inherit':rule.enabled?'limit':'pause')}</select></label>
       <fieldset class="pg-members"><legend>允许的任务类型</legend>${data.kinds.map(k=>`<label><input type="checkbox" name="kind" value="${k}" ${!rule||rule.kinds.includes(k)?'checked':''}>${stationKinds[k]}</label>`).join('')}</fieldset>
       <label>排队上限（秒）<input type="number" name="wait" min="0" max="86400" value="${rule?.wait??''}" placeholder="留空沿用原限制，0 表示不排队"></label>
-      <p>适用于组内项目和已关联标识的新快照任务，以及已单独纳入构建管理的本机任务。节点、组、项目同时生效，按最严格的限制执行。已排队和运行中的任务不受影响。</p>`;
+      <p>适用于组内项目和已关联标识的新快照任务，以及已单独纳入调度的本机任务。节点、组、项目同时生效，按最严格的限制执行。已排队和运行中的任务不受影响。</p>`;
     payload=f=>{
       const mode=f.get('mode'),kinds=f.getAll('kind');
       if(mode==='limit'&&!kinds.length)throw Error('请至少选择一种任务类型。');
@@ -266,7 +266,7 @@ document.addEventListener('click',event=>{
     const team=link.dataset.teamLink;
     if(link.hash.startsWith('#service-hub')){
       serviceHubUI.serviceProject='';serviceHubUI.serviceFilter='all';serviceHubUI.serviceTeam=team;
-    }else if(link.hash.startsWith('#build-config')){
+    }else if(link.hash==='#workstation/projects'){
       buildUI.team=team;buildUI.owner='';buildUI.data=null;
     }else setScopeTeam(team);
   }

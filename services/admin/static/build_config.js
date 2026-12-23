@@ -35,15 +35,13 @@ async function loadBuildConfig(){
 
 function buildNodes(d){
   const rule=d.config.node;
-  const total=key=>d.projects.reduce((sum,r)=>sum+r[key],0);
-  const metric=(title,value)=>`<div><small>${title}</small><strong>${esc(value)}</strong></div>`;
   const kinds=d.kinds.map(k=>{
     const reason=!rule.enabled?'节点暂停':!rule.kinds.includes(k)?'未开放':d.blocked[k];
     return `<li><strong>${stationKinds[k]}</strong>${reason?badge(reason,'warn'):badge('允许排队','good')}</li>`;
   }).join('');
   return panel(esc(d.hostname)+' '+(rule.enabled?badge('接收新任务','good'):badge('已暂停','warn')),
     `当前节点 · ${buildWait(rule.wait)} · 资源采样 ${stationTime(d.sample_at)}`,
-    `<div class="station-stats">${metric('工作站执行中',total('running'))}${metric('排队中',total('waiting'))}${metric('构建目录可用',stationSize(d.available))}</div>
+    `<div class="bc-foot">构建目录可用 ${stationSize(d.available)}</div>
     <ul class="station-slots">${kinds}</ul>
     <div class="bc-foot"><div>构建目录 <code>${esc(d.runtime)}</code></div>
     <a href="#workstation/queue">查看工作站队列 →</a></div>`,
@@ -85,8 +83,8 @@ function buildProjects(d){
 }
 
 function renderBuildConfig(force=false){
-  if(!loggedIn||current!=='build-config')return;
-  const view=moduleViews['build-config'],ui=buildUI,d=ui.data;
+  if(!loggedIn||current!=='workstation'||!['nodes','projects'].includes(moduleViews.workstation))return;
+  const view=moduleViews.workstation,ui=buildUI,d=ui.data;
   if(!force&&$('build-ui')?.dataset.view===view)return;
   if(!ui.busy&&!ui.error&&(!d||(!$('build-ui')&&Date.now()/1000-d.at>15)))return loadBuildConfig();
   const messages=[];
@@ -100,21 +98,21 @@ function renderBuildConfig(force=false){
     if(!d.config.node.enabled)messages.push('节点已暂停接收快照和已纳入管理的本机任务。已排队和执行中的任务不受影响。');
     body=view==='nodes'?buildNodes(d):buildProjects(d);
   }
-  const tabs=[{key:'nodes',label:'构建节点'},{key:'projects',label:'项目构建策略'}];
   const focus=document.activeElement;
   $('content').innerHTML=`<div class="station" id="build-ui" data-view="${view}">
     <div class="intro"><p class="muted">xdocker-build · ${d?.at?'北京时间 '+stationTime(d.at):'节点配置'}</p>
     ${buildAction('refresh',ui.busy?'读取中…':'刷新状态','',ui.busy)}</div>
     ${messages.map(m=>`<p class="station-alert" role="alert">${esc(m)}</p>`).join('')}
     ${ui.message?`<p class="bc-success" role="status">${esc(ui.message)}</p>`:''}
-    ${verticalTabs('build-config','构建管理',tabs,view,body)}</div>`;
-  if(focus?.dataset.view==='build-config')$(focus.id)?.focus({preventScroll:true});
+    ${stationFrame(view,body)}</div>`;
+  stationOrientation();
+  if(focus?.dataset.view==='workstation')$(focus.id)?.focus({preventScroll:true});
   if(focus?.dataset.build)restoreBuildFocus(focus);
 }
 function restoreBuildFocus(button){
   const target=[...document.querySelectorAll('#build-ui [data-build]')].find(b=>
     b.dataset.build===button.dataset.build&&b.dataset.project===button.dataset.project&&!b.disabled);
-  (target||$('view-build-config-'+moduleViews['build-config']))?.focus({preventScroll:true});
+  (target||$('view-workstation-policy'))?.focus({preventScroll:true});
 }
 
 function buildDialog(button,title,content){
@@ -133,7 +131,7 @@ function buildDialog(button,title,content){
   dlg.onclose=()=>{
     dlg.remove();
     ui.dialog=null;
-    if(ui===buildUI&&current==='build-config')restoreBuildFocus(button);
+    if(ui===buildUI&&current==='workstation')restoreBuildFocus(button);
   };
   dlg.showModal();
   return dlg;

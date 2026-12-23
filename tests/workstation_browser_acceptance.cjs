@@ -60,7 +60,7 @@ for(const w of [1440,390,320]){
    const identity=hub.identity,org=identity.org;
    if(path==='/api/resources/build-config'){
      const kinds=['build','pack','test','backup'];
-     return route.fulfill({json:{identity,org,enabled:true,writable:true,kinds,at:Date.now()/1000,projects:[],
+     return route.fulfill({json:{identity,org,enabled:true,writable:true,kinds,hostname:'build-node',blocked:{},at:Date.now()/1000,projects:[],
        config:{node:{enabled:true,kinds,wait:null},projects:{},direct:[]}}});
    }
    const projects=hub.projects.map(row=>({dir:row.directory,category:'development',head:'b'.repeat(40),branch:'main',registered_projects:[row]}));
@@ -68,12 +68,33 @@ for(const w of [1440,390,320]){
  }
  return route.fulfill({json:fallback})
  });
- await p.goto('http://workstation.test/#workstation/queue');
+ await p.goto('http://workstation.test/#workstation');
+ await wait('#station-queue');
+ assert.deepEqual(await $('[data-nav-group=workstation] [data-tab]').evaluateAll(list=>list.map(b=>b.dataset.tab)),['workstation','temporary','source-protection']);
+ assert.deepEqual(await $('.station [role=tab] span').allTextContents(),['任务队列','资源用量','调度设置']);
+ await click('[data-queue-status=failed]');await wait('#station-queue');
+ assert.equal(await $('[name=status]').inputValue(),'failed');
+ assert.equal(await $('[name=period]').inputValue(),'24h');
+ await click('[data-station-reset]');await wait('#station-queue');
+ await tab('policy');
+ await $('#station-policy [name=tests]').fill('3');
+ await click('[href="#workstation/nodes"]');await wait('[data-build=node]');await layout('node settings');
+ assert.ok(await $('#view-workstation-policy').getAttribute('aria-selected')==='true');
+ await click('[href="#workstation/policy"]');await wait('#station-policy');
+ assert.equal(await $('#station-policy [name=tests]').inputValue(),'3');
+ await p.evaluate(()=>location.hash='build-config/nodes');await wait('[data-build=node]');
+ assert.ok(p.url().endsWith('#workstation/nodes'));
+ await p.evaluate(()=>location.hash='workstation/overview');
  await wait('#station-queue');await layout('queue');
  assert.equal(await $('.station tbody tr').count(),20);
  const pager=()=>$('.ws-pager span').innerText();
  await click('.ws-pager button:last-child');await wait('#station-queue');
  assert.match(await pager(), /8 \/ 8/);
+ await click('td a[href^="#workstation/queue/"]');await wait('.ws-detail');
+ assert.match(await $('.ws-detail').innerText(),/fixture010/);
+ assert.equal(await $('.station-actions a').getAttribute('href'),'#temporary/report/fixture010');
+ await layout('task-detail');
+ await click('a[href="#workstation/queue"]');await wait('#station-queue');assert.match(await pager(), /8 \/ 8/);
  await $('[data-station-size]').selectOption('50');await wait('#station-queue');assert.equal(await $('.station tbody tr').count(),50);
  await click('.ws-choose summary');await layout('multiselect');
  await $('[name=project][value=craft]').check();await $('[name=project][value=court]').check();await click('[data-choose-done]');
@@ -140,8 +161,8 @@ for(const w of [1440,390,320]){
  await click('[data-team-link][href$=services]');await wait('#service-team');
  assert.equal(await $('[data-service-project]').count(),1);
  await p.evaluate(()=>location.hash='projects/groups');
- await wait('[data-team-link][href$="config/projects"]');
- await click('[data-team-link][href$="config/projects"]');await wait('[data-pg=policy]');
+ await wait('[data-team-link][href$="station/projects"]');
+ await click('[data-team-link][href$="station/projects"]');await wait('[data-pg=policy]');
  await click('[data-pg=policy]');await wait('#pg-dialog');await layout('group policy');
  await $('#pg-dialog [name=mode]').selectOption('limit');
  await $('#pg-dialog [name=wait]').fill('42');await modalSave();

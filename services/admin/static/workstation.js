@@ -7,7 +7,37 @@ function resetStation(){
 }
 
 const stationKinds={test:'普通测试',build:'重型编译',pack:'打包',backup:'备份和恢复'};
-const stationTabs={overview:'运行概览',queue:'任务队列',history:'读写历史',policy:'资源策略'};
+const stationTabs={queue:'任务队列',history:'资源用量',policy:'调度设置'};
+const stationSettings={policy:'全局限制',nodes:'构建节点',projects:'项目策略',coverage:'接入核对'};
+const stationNarrow=window.matchMedia('(max-width:900px)');
+function stationOrientation(){
+  document.querySelector('.station [role=tablist]')?.setAttribute('aria-orientation',stationNarrow.matches?'horizontal':'vertical');
+}
+stationNarrow.addEventListener('change',stationOrientation);
+function stationFrame(view,body){
+  const active=Object.hasOwn(stationSettings,view)?'policy':view;
+  const settings=active==='policy'?`<nav class="ws-settings" aria-label="调度设置">${Object.entries(stationSettings).map(([key,label])=>
+    `<a href="#workstation/${key}" ${view===key?'aria-current="page"':''}>${label}</a>`).join('')}</nav>`:'';
+  return verticalTabs('workstation','任务调度',Object.entries(stationTabs).map(([key,label])=>({key,label})),active,
+    `<div data-station-screen="${view}">${settings}${body}</div>`);
+}
+// Detail routes use an exact scheduler id. The normal list's filters and page remain intact.
+function stationLinkedJob(){
+  return /^#(?:workstation\/queue|temporary\/report)\/([a-zA-Z0-9_.-]{1,80})$/.exec(location.hash)?.[1]||'';
+}
+function stationDetail(d,id){
+  const j=d.jobs.find(job=>job.id===id);
+  const back='<a href="#workstation/queue">← 返回任务队列</a>';
+  if(!j)return panel('找不到来源任务',esc(id),`<p class="station-note">历史任务可能已过期，请核对任务编号。</p>`,back);
+  const facts=[['项目组',teamName(d.org,j.project_id)],['任务编号',j.id],['类型与来源',stationKinds[j.kind]+' · '+j.source],
+    ['提交时间',stationTime(j.created)],['开始时间',stationTime(j.started)],['结束时间',stationTime(j.ended)],
+    ['退出码',j.code??'—'],['写入 / 读取',stationSize(j.wr)+' / '+stationSize(j.rd)],
+    ['CPU 用时',j.cpu==null?'—':j.cpu.toFixed(2)+' 秒'],['单进程内存峰值',stationSize(j.peak)]];
+  return panel(esc(stationProject(d.names,j.project_id)),stationStates[j.status],`
+    ${j.reason?`<p class="station-note">${j.status==='waiting'?'等待原因':'任务说明'} · ${esc(j.reason)}</p>`:''}
+    <dl class="ws-detail">${facts.map(([label,value])=>`<dt>${label}</dt><dd>${esc(String(value))}</dd>`).join('')}</dl>
+    <div class="station-actions"><a href="#temporary/report/${esc(id)}">查看关联目录 →</a></div>`,back);
+}
 const stationLabels={tests:'普通测试并发数',low:'暂停重型任务 · GiB',stop:'暂停全部任务 · GiB',warn:'磁盘响应告警 · ms',
   build:'暂停编译和打包 · ms',heavy:'暂停重型任务 · ms',pressure:'磁盘完全阻塞 · %',usage:'分区使用告警 · %'};
 const stationTime=t=>t?new Date(t*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—';
@@ -22,11 +52,10 @@ function stationStats(r){
 }
 function stationOverview(d){
   const s=d.sample;
-  if(!s.coverage)return '<p class="empty">等候首次采样</p>';
   const metric=(label,value,more)=>`<div><small>${label}</small><strong>${value}</strong><small>${more}</small></div>`;
   const count=(status,kind)=>d.live.filter(r=>r.status===status&&(!kind||r.kind===kind)).reduce((n,r)=>n+r.n,0);
   const running=count('running'), waiting=count('waiting');
-  const stat=panel('主机负载',`每 10 秒采样 · ${esc(s.device)} · ${stationTime(s.at)}`,`<div class="station-stats">
+  const stat=!s?.coverage?'<p class="empty">等候首次采样</p>':panel('主机负载',`每 10 秒采样 · ${esc(s.device)} · ${stationTime(s.at)}`,`<div class="station-stats">
     ${metric('可用内存',stationSize(s.free),`CPU 使用率 ${s.cpu}%`)}
     ${metric('平均磁盘响应',s.ready?s.latency.toFixed(2)+' ms':'计算中',`近一分钟完全阻塞 ${s.psi}%`)}
     ${metric('磁盘写入',s.seconds?stationSize(s.wr/s.seconds)+'/s':'计算中','待写回 '+stationSize(s.dirty))}
@@ -34,10 +63,15 @@ function stationOverview(d){
   const slots=Object.entries(stationKinds).map(([key,label])=>{
     const live=count('running',key);
     const full=key==='test'?live>=d.policy.tests:running>count('running','test');
-    return `<li><strong>${label}</strong><span>${live} 执行中</span>${d.blocked[key]?badge(esc(d.blocked[key]),'warn'):full?badge('新任务排队','blue'):badge('可接收','good')}</li>`;
+    return `<li><strong>${label}</strong><span>${live} 执行中</span>${d.blocked?.[key]?badge(esc(d.blocked[key]),'warn'):full?badge('新任务排队','blue'):badge('有空位','good')}</li>`;
   });
-  return stat+panel('任务调度',`正在执行 ${running} 项 · 等待 ${waiting} 项 · 编译、打包和备份共用一个名额`,
-    `<ul class="station-slots">${slots.join('')}</ul>`)+`<p class="muted">本次可读取 ${s.coverage.visible} / ${s.coverage.total} 个进程，另有 ${s.coverage.services} 个服务控制组。只限制已接入队列的任务。</p>`;
+  const shortcut=(key,label,value)=>`<button data-queue-status="${key}" type="button">${label}<strong>${value??'—'}</strong></button>`;
+  return `<div class="ws-live" aria-label="全站任务">
+    ${shortcut('running','执行中',running)}${shortcut('waiting','排队中',waiting)}${shortcut('failed','近 24 小时提交并失败',d.failed_24h)}
+    <details><summary>主机负载与并发</summary><div>${stat}
+      <p class="station-note">编译、打包和备份共用一个名额。新任务还需满足节点和项目策略。</p>
+      <ul class="station-slots">${slots.join('')}</ul>
+      ${s?.coverage?`<p class="station-note">读取到 ${s.coverage.visible} / ${s.coverage.total} 个进程和 ${s.coverage.services} 个服务控制组。只限制已接入的任务。</p>`:''}</div></details></div>`;
 }
 const stationStates={running:'执行中',waiting:'排队中',interrupted:'已中断',failed:'失败',done:'完成'};
 const stationDefaults=view=>view==='queue'
@@ -80,12 +114,13 @@ function stationQueue(d){
     ${stationActions}</form>`;
   const rows=d.jobs.map(j=>`<tr>
     <td><strong>${esc(stationProject(d.names,j.project_id))}</strong>${j.project_id!==j.project?`<small>原标识 · ${esc(j.project)}</small>`:''}
-      <small>${esc(teamName(d.org,j.project_id))} · ${stationKinds[j.kind]} · ${esc(j.source)}</small><small title="${esc(j.id)}">${esc(j.id.slice(0,10))}</small></td>
+      <small>${esc(teamName(d.org,j.project_id))} · ${stationKinds[j.kind]} · ${esc(j.source)}</small><small title="${esc(j.id)}">${esc(j.id.slice(0,10))}</small>
+      <a href="#workstation/queue/${esc(j.id)}">任务详情</a></td>
     <td>${badge(stationStates[j.status],j.status==='done'?'good':j.status==='running'?'blue':j.status==='failed'?'bad':'warn')} ${esc(j.reason)}
       <small>提交 ${stationTime(j.created)}</small>${j.started?`<small>开始 ${stationTime(j.started)}</small>`:''}
       ${j.ended?`<small>结束 ${stationTime(j.ended)} · 退出码 ${j.code??'未知'}</small>`:''}</td>
     ${stationStats(j)}</tr>`);
-  return panel('任务队列',`共 ${p.total} 项 · 执行中与排队中的任务优先显示，资源用量在任务结束后记录。`,
+  return stationOverview(d)+panel('任务队列',`共 ${p.total} 项 · 执行中与排队中的任务优先显示，资源用量在任务结束后记录。`,
     filters+(rows.length?table(['项目 / 来源','进度 / 时间','写入 / 读取','CPU / 内存'],rows):'<p class="empty">没有匹配的任务，请调整筛选条件。</p>')+stationPager(p));
 }
 function stationHistory(d){
@@ -121,14 +156,14 @@ function stationHistory(d){
       `<button class="ws-link" data-history-focus="${esc(r.project)}">${name} →</button>`;
     return `<tr><td>${label}${r.id?`<small title="${esc(r.id)}">${esc(r.id.slice(0,10))} · ${stationTime(r.at)}</small>`:''}</td>${stationStats(r)}</tr>`;
   })):'<p class="empty">没有匹配的读写记录，请调整时间或筛选条件。</p>';
-  return panel('读写历史',`共 ${h.paging.total} 项 · 最早采样 ${stationTime(d.since)} · 最多保留 7 天`,filters+focus+head+list+stationPager(h.paging));
+  return panel('资源用量',`共 ${h.paging.total} 项 · 最早采样 ${stationTime(d.since)} · 最多保留 7 天`,filters+focus+head+list+stationPager(h.paging));
 }
 function stationPolicy(d){
   const controls=Object.entries(stationLabels).map(([key,label])=>{
     const [min,max]=d.limits[key];
     return `<label>${label}<input name="${key}" type="number" required min="${min}" max="${max}" value="${esc((station.draft||d.policy)[key])}"></label>`;
   });
-  return panel('资源策略','开发任务合计上限为 32 GiB 内存、全机 70% CPU。重型任务同时最多一个。Go 默认使用 4 核、并行度 4。',
+  return panel('全局限制','开发任务合计上限为 32 GiB 内存、全机 70% CPU。重型任务同时最多一个。Go 默认使用 4 核、并行度 4。',
     `<form id="station-policy"><fieldset class="station-form" ${d.writable&&!station.saving?'':'disabled'}>${controls.join('')}</fieldset>
     <div class="station-note">内存按当前可用量判断。磁盘响应连续三次超限才触发保护，完全阻塞按最近一分钟判断。分区超限仅告警。调整只影响新任务和排队中的任务。</div>
     <div class="station-actions">${d.writable?`<button type="button" data-station-discard ${station.saving?'disabled':''}>重新读取</button>
@@ -137,13 +172,16 @@ function stationPolicy(d){
 function renderStation(force=false){
   if(!loggedIn||current!=='workstation')return;
   const view=moduleViews.workstation,d=station.data;
-  if(view!==station.view&&!station.saving)return loadStation();
+  if(view==='nodes'||view==='projects')return renderBuildConfig(force);
+  if(view==='coverage')return renderTemporary(force);
+  const job=stationLinkedJob();
+  if((view!==station.view||job!==station.job)&&!station.saving)return loadStation();
   // The shell refreshes every five seconds. Leave live filters and open menus intact.
-  if(!force&&d&&$('view-workstation-panel')?.getAttribute('aria-labelledby')==='view-workstation-'+view)return;
+  if(!force&&d&&document.querySelector('[data-station-screen]')?.dataset.stationScreen===view)return;
   const alerts=[station.error,...(d?.alerts||[])].filter(Boolean);
   let body='<p class="empty">正在读取工作站状态…</p>';
-  if(d?.enabled===false)body='<p class="empty">当前主机未启用资源调度</p>';
-  else if(d&&station.view===view)body=({overview:stationOverview,queue:stationQueue,history:stationHistory,policy:stationPolicy})[view](d);
+  if(d?.enabled===false)body='<p class="empty">当前主机未启用任务调度</p>';
+  else if(d&&station.view===view&&job===station.job)body=job?stationDetail(d,job):({queue:stationQueue,history:stationHistory,policy:stationPolicy})[view](d);
   else if(station.error)body='<div class="empty">请检查采集状态后重试。'+
     (['history','queue'].includes(view)?'<button data-station-reset>重置筛选</button>':'')+'</div>';
   const selected=document.activeElement?.id;
@@ -151,7 +189,8 @@ function renderStation(force=false){
     <button data-station-refresh ${station.busy||station.saving?'disabled':''}>${station.busy?'读取中…':'刷新记录'}</button></div>
     ${alerts.length?`<p class="station-alert" role="alert">${alerts.map(esc).join(' · ')}</p>`:''}
     ${station.message?`<p role="status">${esc(station.message)}</p>`:''}
-    ${verticalTabs('workstation','资源调度',Object.entries(stationTabs).map(([key,label])=>({key,label})),view,body)}</div>`;
+    ${stationFrame(view,body)}</div>`;
+  stationOrientation();
   if(selected?.startsWith('view-workstation-'))$(selected)?.focus({preventScroll:true});
   if(!station.timer&&!station.busy)station.timer=setTimeout(stationTick,15000);
 }
@@ -159,6 +198,7 @@ function stationParams(view){
   const params=new URLSearchParams();
   const beijing=value=>Math.floor(Date.parse(value+'+08:00')/1000);
   if(view==='queue'){
+    if(station.job)return new URLSearchParams({id:station.job});
     const f=station.queue;
     for(const key of ['page','size','status','kind','source','search','period','anchor','team'])if(f[key])params.set(key,f[key]);
     for(const id of f.projects)params.append('project',id);
@@ -178,7 +218,10 @@ function stationParams(view){
 async function loadStation(quiet=false){
   if(!loggedIn||current!=='workstation'||station.saving)return;
   const view=moduleViews.workstation;
-  if(station.busy&&station.view===view)return;
+  if(!Object.hasOwn(stationTabs,view))return renderStation(true);
+  const job=stationLinkedJob();
+  if(station.busy&&station.view===view&&job===station.job)return;
+  station.job=job;
   const epoch=++stationEpoch;
   clearTimeout(station.timer);
   station.timer=null;
@@ -191,7 +234,7 @@ async function loadStation(quiet=false){
     if(epoch!==stationEpoch)return;
     if(quiet&&station.pending[view])return;
     station.data=data;
-    if(data.enabled&&view==='queue')Object.assign(station.queue,{anchor:data.queue.anchor,page:data.queue.page});
+    if(data.enabled&&view==='queue'&&!job)Object.assign(station.queue,{anchor:data.queue.anchor,page:data.queue.page});
     if(data.enabled&&view==='history')Object.assign(station.history,{anchor:data.history.end,snapshot:data.history.snapshot,page:data.history.paging.page});
   }catch(error){if(epoch===stationEpoch)station.error=error.message;}
   finally{
@@ -207,10 +250,11 @@ function stationTick(){
   station.timer=null;
   if(current!=='workstation'||!loggedIn)return;
   const view=moduleViews.workstation;
-  if(!document.hidden&&(view==='overview'||(view==='queue'&&station.queue.page===1&&!station.pending.queue))&&
+  if(view!=='queue')return;
+  if(!document.hidden&&(station.job||station.queue.page===1&&!station.pending.queue)&&
      !document.activeElement?.closest('.station input,.station select,.station button,.station summary')&&
      !document.querySelector('.station details[open]')){
-    if(view==='queue')delete station.queue.anchor;
+    if(!station.job)delete station.queue.anchor;
     loadStation(true);
   }else station.timer=setTimeout(stationTick,15000);
 }
@@ -315,8 +359,14 @@ document.addEventListener('click',e=>{
     station.view=null;
     if(current==='workstation'&&view===target)loadStation();
   }
+  if(d.queueStatus&&!station.busy){
+    delete station.pending.queue;
+    station.queue={...stationDefaults('queue'),status:d.queueStatus,period:d.queueStatus==='failed'?'24h':'all'};
+    loadStation();
+  }
   if('stationDiscard' in d){station.draft=null;station.previous=null;station.message='';loadStation();}
   if('stationRefresh' in d){
+    if(station.job)return loadStation();
     if(view==='history'||view==='queue'){
       const form=$(view==='queue'?'station-queue':'station-filter');
       if(form&&!form.reportValidity())return;

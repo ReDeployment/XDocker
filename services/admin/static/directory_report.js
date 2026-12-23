@@ -59,7 +59,7 @@ directoryCompact.addEventListener('change',directoryTabLayout);
 function directoryAfterRender(view,ui){
   clearTimeout(ui.directoryTimer);
   directoryTabLayout();
-  if(!['report','changes','standards'].includes(view)||ui.busy||!ui.data?.directory||ui.data.directory.error)return;
+  if(!['report','issues','changes','standards'].includes(view)||ui.busy||!ui.data?.directory||ui.data.directory.error)return;
   const marker=$('directory-live');
   if(!marker)return;
   const active=()=>ui===tempUI&&current==='temporary'&&marker.isConnected&&!ui.busy&&loggedIn;
@@ -91,14 +91,15 @@ function directoryPulse(info,d){
 }
 function directoryPanel(view,data){
   const d=data.directory;
-  if(!d||d.error)return `<p class="station-alert" role="alert">${esc(d?.error||'节点暂未提供目录体检，请核对节点版本。')}</p>`;
+  if(!d||d.error)return `<p class="station-alert" role="alert">${esc(d?.error||'节点暂未提供规范检查，只显示盘点记录。')}</p>`+
+    (view==='report'&&data.report?.at?tempRows(data.report.rows,view):'');
   const archive=view==='changes'?tempUI.directoryArchive:null;
   const r=archive||d.report,st=data.status||{},tracked=data.tracking||{};
   const pulse=directoryPulse({...st,pending:tracked.pending,watching:tracked.watch?.running,busy:st.started||st.requested},d);
   const heading=`<div class="dir-meta"><strong>${esc(d.root)} · 规范 v${d.version}</strong>
     <span>${st.next&&!(st.started||st.requested)?'下次定期盘点 '+stationTime(st.next):'按工作站队列调度'}</span>
     <span id="directory-live" role="status">${pulse}</span></div>`;
-  const stale=!d.current&&d.report&&!archive?`<p role="alert" class="station-alert">显示上次报告（${stationTime(d.report.at)}）。${st.started||st.requested?'正在重新体检。':'报告已过期或与本次盘点、规范不一致，请重新体检。'}暂不提供基于旧报告的操作。</p>`:'';
+  const stale=d.report&&!archive&&!directoryLive(d,r)?`<p role="alert" class="station-alert">显示上次报告（${stationTime(d.report.at)}）。${st.started||st.requested?'正在重新体检。':'报告已过期或与本次盘点、规范不一致，请重新体检。'}暂不提供基于旧报告的操作。</p>`:'';
   const failed=d.failed&&!archive&&!(st.started||st.requested);
   const covered=new Set(archive?[]:data.warnings||[]);
   if(!archive&&covered.has('部分事件或文件明细不完整，见「文件追踪」'))covered.add('部分文件明细未能完整盘点');
@@ -111,6 +112,7 @@ function directoryPanel(view,data){
   else if(failed&&!r)body='';
   else if(!r)body=panel('等待首次目录体检','已启用的采集节点会在下一次盘点生成报告。',
     `<p class="dir-note">${st.started||st.requested?'正在排队或执行，完成后自动显示结果。':data.writable?'可点上方「立即体检」提前检查。刷新记录只读取已有结果。':'当前为只读模式，请等待自动盘点。'}</p>`);
+  else if(view==='report'&&directoryLive(d,r))body=tempRows(data.report.rows,view,r);
   else if(tempForm().list)body=directoryList(d,r);
   else if(view==='changes')body=directoryHistory(d,r);
   else body=directoryOverview(d,r);
@@ -118,13 +120,7 @@ function directoryPanel(view,data){
 }
 function directoryOverview(d,r){
   const t=r.totals, rows=r.items.filter(directoryPending);
-  const live=directoryLive(d,r);
-  // These actions navigate to the cleanup center. Use exactly its scope and phase filters.
-  const available=live?cleanupCount('ready'):0;
-  const review=live?cleanupCount('review'):0;
-  const action=!live?'':`<div class="dir-actions">${review?`<button class="primary" data-tmp-phase="review">待项目复核 ${review} 项</button>`:''}
-    ${available?`<button data-tmp-phase="ready">可申请隔离 ${available} 项</button>`:
-    '<button data-tmp="guide">可申请隔离 0 项 · 查看原因</button>'}</div>`;
+  const action='<a href="#temporary/report">返回目录清单</a>';
   const counts=Object.entries(directoryStatuses).map(([s,label])=>`<button data-dir-status="${s}" ${(t.outcomes[s]||0)?'':'disabled'}>
     <span>${label}</span><strong>${t.outcomes[s]||0}</strong></button>`).join('');
   const grouped=Object.keys(directoryLabels).map(rule=>{
@@ -261,6 +257,7 @@ function directoryDetails(d,r,i){
   tempDialog(directoryLabels[i.rule][0],tempDL(list)+
     `<div class="dir-review">${action}
       ${row&&boundaryEvidence(row)?'<button data-boundary="open">查看目录核验</button>':''}
+      ${row?tempJobLink(row.job?.id):''}
       ${row?`<button data-tmp-detail="${esc(row.id)}">查看资源详情</button>`:''}
       ${exception?`<button data-dir-except="${esc(i.key)}">登记位置例外</button>`:''}
       ${trace?`<button data-tmp-scope="directories" data-tmp-reg="${esc(Array.from(i.path).slice(-256).join(''))}">查看该路径的追踪记录</button>`:''}

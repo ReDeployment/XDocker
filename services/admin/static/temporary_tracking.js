@@ -1,5 +1,5 @@
 'use strict';
-const tempDecisions={ready:'可申请隔离',review:'项目复核',waiting:'等待到期或处理',active:'有使用引用',protected:'受保护',unknown:'核验不足'};
+const tempDecisions={ready:'可申请隔离',review:'待项目确认',waiting:'等待到期或处理',active:'正在使用',protected:'受保护',unknown:'核验不足'};
 const tempPeriods={baseline:'历史存量',event:'实时发现',job:'任务留痕',scan:'后续盘点发现',registry:'工具登记'};
 const tempFileKinds={media:'截图与录像',report:'报告候选',scratch:'日志与临时文件',partial:'未完成文件'};
 const tempPhase=r=>r.decision||(r.eligible?'ready':r.status==='review'?'review':'unknown');
@@ -9,28 +9,6 @@ const tempPeriodOptions={'':'全部时间来源',baseline:'历史存量',arrival
 function tempProtectedSummary(row){
   const labels={business:'业务或附件暂存',source:'源码、文档与样例',environment:'依赖缓存与浏览器环境',delivery:'构建交付文件'};
   return Object.entries(row?.protectedGroups||{}).map(([key,[n,size]])=>(labels[key]||'受保护内容')+' '+n+' 项（'+stationSize(size)+'）').join('、');
-}
-function tempActions(rows){
-  const count=k=>rows.filter(r=>tempPhase(r)===k).length;
-  const tracked=tempUI.data.tracking,policy=tempUI.data.reviews?.policy;
-  const cases=tempUI.data.reviews?.cases||[];
-  const n=cases.filter(c=>c.status==='isolated').length;
-  const ready=count('ready');
-  return panel('清理与追踪','先看能否处理，再核对目录和文件。各项数量包含独立登记的子目录。',`
-    <div class="tmp-metrics">
-      <button data-tmp-phase="ready"><span>可申请隔离</span><strong>${ready}</strong><small>先隔离，保留恢复期</small></button>
-      <button data-tmp-phase="review"><span>项目复核</span><strong>${count('review')}</strong><small>确认归属后由项目处理</small></button>
-      <button data-tmp-period="arrivals"><span>后续发现</span><strong>${tracked?.arrivals??'—'}</strong><small>含短任务和已消失路径</small></button>
-      <button data-tmp-nav="trash"><span>回收站</span><strong>${n}</strong><small>隔离期间可以恢复</small></button>
-    </div>
-    <div class="tmp-strip"><span>${!ready?tempEligibility(tempUI.data.report):'勾选后预览，提交后由队列重新核验。'}</span>
-      <button class="primary" data-tmp-nav="cleanup">打开清理中心</button>
-      <button data-tmp="guide">如何清理</button></div>
-    <div class="tmp-summary-note">自动回收${policy?policy.automatic?'仅对开启后新托管的目录生效':'已关闭':'状态未知'} ·
-      ${tracked?.watch?.running?'实时追踪中':'实时追踪待核实'} · 历史存量 ${tracked?.baselineCount??'—'} 项 ·
-      <button data-tmp-nav="project-review" class="tmp-link">项目待办 ${reviewPending()} 张</button> ·
-      <button data-tmp-nav="reviews" class="tmp-link">到期复查 ${cases.filter(c=>c.overdue).length} 项</button> ·
-      <button data-tmp-nav="tracking" class="tmp-link">查看文件追踪</button></div>`);
 }
 function tempHandoff(c){
   const specific={
@@ -54,10 +32,10 @@ function tempGuide(){
   tempDialog('如何清理临时资源',`<p>${tempEligibility(tempUI.data.report)}</p>
     ${tempUI.data.report.at?'<button data-occupancy="open">查看进程占用和核验结果</button>':''}
     ${tempUI.data.report.directoryCheck?'<button data-boundary="open">查看目录核验</button>':''}
-    <h4>手动清理托管目录</h4><p>清理中心 → 可申请隔离 → 勾选 → 回收预览 → 申请隔离托管目录。核验通过后可在回收站恢复。隔离至少 ${p?.isolationHours??24} 小时且满足保留期后，才可再次确认永久移除。</p>
+    <h4>手动清理托管目录</h4><p>目录体检 → 可申请隔离 → 勾选 → 回收预览 → 申请隔离托管目录。核验通过后可在回收站恢复。隔离至少 ${p?.isolationHours??24} 小时且满足保留期后，才可再次确认永久移除。</p>
     <h4>处理历史目录和散落文件</h4><p>勾选目录或在文件追踪中选择文件，点「发起项目复核」。核实责任项目后建单，点「复制给执行器」并转发到对应的项目会话。收到回复后在「项目复核」点「粘贴复核结果」，核对范围和风险再保存。人工转录不能授权清理。</p>
     <h4>后续自动回收${p?p.automatic?'已开启':'已关闭':'状态未知'}</h4><p>任务用 xdocker-resource allocate 单独分配可丢弃目录。节点维护者另行启用后，仅对启用后新增、到期、无引用且核验完整的托管目录自动隔离和复查移除。历史目录和手工隔离项不会追加入自动移除。项目工具自己的收尾独立执行。</p>
-    <div class="tmp-actions"><button data-tmp-nav="cleanup">清理中心</button><button data-tmp-nav="project-review">项目复核</button><button data-tmp-nav="tracking">文件追踪</button><button data-tmp-nav="policy">回收策略</button></div>`);
+    <div class="tmp-actions"><button data-tmp-nav="report">目录体检</button><button data-tmp-nav="project-review">项目复核</button><button data-tmp-nav="tracking">文件追踪</button><button data-tmp-nav="policy">回收策略</button></div>`);
 }
 function tempJournalQuery(f){
   const scope=f.scope||'all';
@@ -100,7 +78,7 @@ function tempJournalHelp(){
     ${s.paths?.length?`<details><summary>已核对散落文件的目录（${s.paths.length} / ${s.roots}）</summary><ul>${s.paths.map(p=>`<li>${esc(p)}</li>`).join('')}</ul></details>`:''}
     <p>历史存量来自上一份盘点和首次补查。后续发现可能是新文件，也可能是后来补查到的旧文件。首次发现时间不能代表创建时间。</p>
     <p>迁移归档只核对未完成文件，正式备份不在清理范围。未接入工具的目录、超出监听范围或停机期间产生又消失的文件可能遗漏。实时事件只留线索，等待盘点核对。工具登记可查过往任务及回收回执。</p>
-    <div class="tmp-actions"><button data-tmp-scope="registry">查工具登记</button><button data-tmp-nav="coverage">核对项目接入</button></div>`);
+    <div class="tmp-actions"><button data-tmp-scope="registry">查工具登记</button><a href="#workstation/coverage">核对项目接入</a></div>`);
 }
 function tempTraceStatus(r){
   if(r.origin==='registry')return r.removed?badge('已确认回收','good'):badge(r.released?'已归还引用':'登记未归还','blue');

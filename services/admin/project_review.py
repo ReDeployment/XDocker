@@ -26,7 +26,7 @@ ERRORS = (ValueError, TypeError, KeyError, OSError, RuntimeError, sqlite3.Error)
 
 def describe(flow):
     public = {k:flow[k] for k in ('phase','executor','manual','verdict','targets','evidence','issued',
-              'expires','target','receipt','completed','events','workspace','projectName','blocker','notes') if k in flow}
+              'expires','target','receipt','completed','events','workspace','projectName','blocker','notes','forwarded') if k in flow}
     public['label'] = LABELS[flow['phase']]
     public['items'] = [{k:i[k] for k in ('id','path','size','kind','category','resource')} for i in flow['items']]
     return public
@@ -265,6 +265,21 @@ def admin(state, body, now):
         c,flow = request_case(db,body)
         phase = flow['phase']
         actor = '控制台管理员'
+        if op=='forwarded':
+            # A local delivery note leaves the already copied prompt and claim version valid.
+            check(not data and phase=='open' and now<c['due'], '仅未领取且未超期的复核单可标记转发')
+            projects, _ = access.catalog(state)
+            check(projects.get(c['project'],{}).get('stamp')==flow['stamp'],
+                  '项目登记已变化，请刷新记录后核对归属')
+            if not flow.get('forwarded'):
+                detail = '管理员确认已转发，只等待回复'
+                flow['forwarded'] = now
+                event(flow,now,actor,detail)
+                check(db.execute("""UPDATE review_cases SET detail=?,changed=?
+                      WHERE id=? AND version=? AND status='project'""",
+                      (encode(flow),now,c['id'],c['version'])).rowcount, '复核单已变化')
+                retention.log(db,now,c['id'],'project',flow['project']+' · '+detail,actor,'handoff')
+            return dict(count=1,id=c['id'],version=c['version'],phase=phase)
         if op=='withdraw':
             check(not data and (phase!='prepared' or now>=flow['expires']), '项目正在处理，须等待回执或执行时限结束')
             flow.update(phase='withdrawn')
@@ -285,7 +300,7 @@ def admin(state, body, now):
                 flow,{k:v for k,v in data.items() if k not in ('executor','notes')})
         elif op=='reopen':
             check(not data and phase not in ('open','prepared') and now<c['due'],'当前复核单不能退回')
-            for name in ('client','executor','verdict','targets','evidence','notes','manual','target','expires','revision','policy','blocker'):
+            for name in ('client','executor','verdict','targets','evidence','notes','forwarded','manual','target','expires','revision','policy','blocker'):
                 flow.pop(name,None)
             flow.update(phase='open')
             detail = '已退回待领取，原回复和授权失效'
