@@ -147,3 +147,7 @@
  .station [data-queue-filters]{width:100%}
  .station .ws-live button{padding:8px;gap:3px}
 }
+@media(max-width:380px){
+ .station .ws-settings{gap:2px}
+ .station .ws-settings a{padding:11px 4px}
+}
