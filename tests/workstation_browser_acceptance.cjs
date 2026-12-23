@@ -218,6 +218,12 @@ for(const w of [1440,390,320]){
    assert.equal(await $('.wa-item[data-member="craft"]').count(),1);
  }
  await click('.wa-back');await wait('[data-station-team][href$=queue]');
+ await p.evaluate(()=>location.hash='projects/list');await wait('#pc-search');
+ await $('#pc-search').fill('craft');await click('#pc-filters .primary');
+ await click('#project-craft');await click('#pc-workspace');await click('.wa-back');
+ await wait('#pc-detail-title');await click('.pc-back');await wait('#pc-search');
+ assert.equal(await $('#pc-search').inputValue(),'craft');
+ await p.evaluate(()=>location.hash='projects/groups');await wait('[data-station-team][href$=queue]');
  await click('[data-station-team][href$=queue]');await wait('#station-queue');
  assert.match(await pager(),/共 77 项/);
  await $('[name=team]').selectOption('_none');await click('#station-queue .primary');await wait('#station-queue');

@@ -171,7 +171,8 @@ function pcEvidence(data,m,c){
       if(a?.backup?.errors?.includes(d))fact('盘 '+(i+1)+' 告警','最近一次整盘备份异常，已有快照仍按时间及保护范围核对。');
     }
     fact('判断依据','盘 1 核对最近 75 分钟，盘 2 核对最近 25 小时。恢复验证单独列出。');
-    if(m.enabled&&m.path&&c.label!=='不适用')actions.add(pcAction(data,m,{action:'backup'}));
+    if(b&&!b.off&&m.fresh.length===2)actions.add('<a href="#source-protection/verify">查看恢复验证 →</a>');
+    else if(m.enabled&&m.path&&c.label!=='不适用')actions.add(pcAction(data,m,{action:'backup'}));
   }else{
     fact('检查范围','只检查已启用的网站入口，连接结果有效期为 30 秒。');
     for(const e of m.sites.filter(e=>e.enabled)){
@@ -511,7 +512,7 @@ document.addEventListener('click',event=>{
   if(el.matches('.wa-link')){
     projectUI.auditBack={href:location.hash||'#projects',title:view==='detail'?'项目详情':view==='groups'?'工作区管理':groupTabs[view]||'项目管理',top:window.scrollY,id:el.id};
   }
-  if(el.hash?.startsWith('#projects/detail/')&&view!=='detail'){
+  if(el.hash?.startsWith('#projects/detail/')&&view!=='detail'&&!el.matches('.wa-back')){
     projectUI.restore={view,id:el.id,top:window.scrollY};
   }
   if('pcDirectory' in d)tempUI.forms.report={...tempDefaults(),project:d.pcDirectory,range:'issues'};

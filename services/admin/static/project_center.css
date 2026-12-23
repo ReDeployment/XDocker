@@ -120,6 +120,7 @@
 .pc-evidence .pc-progress form label{flex:0 1 240px}
 .pc-evidence .pc-actions button{background:white}
 @container projects (max-width:520px){
+  #project-catalog .pc-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:10px var(--pc-pad);text-align:center}
   .pc-identity>span+span,.pc-identity>a,.pc-identity>a+span{padding:0;border:0}
   .pc-evidence .pc-progress form label,.pc-evidence .pc-progress form button{flex:1 1 100%}
 }
