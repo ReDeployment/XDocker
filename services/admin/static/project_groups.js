@@ -51,7 +51,7 @@ function groupsPanel(data,org){
         <a data-team-link="${id}" href="#workstation/projects">项目策略</a>
         <a data-team-link="${id}" href="#source-protection/scope">备份覆盖</a>
       </div>
-      <footer>${pgButton('save','编辑成员和名称',id,disabled)}${!members.length?pgButton('delete','删除空组',id,disabled):''}</footer>
+      <footer>${auditLink(id,'工作区体检')}${pgButton('save','编辑成员和名称',id,disabled)}${!members.length?pgButton('delete','删除空组',id,disabled):''}</footer>
     </article>`;
   }).join('');
   const intro=`<div class="pg-bar">${pgButton('members','查看未分组项目','_none')}${pgButton('assign','批量归组','',disabled)}<a href="#projects/suggestions">查找关联项目 →</a></div>`;
@@ -80,6 +80,8 @@ function projectSection(data){
     return registeredProjectsPanel(data);
   }
   if(!org&&['groups','suggestions','rules'].includes(view))return '<p class="empty">暂未读取到项目组。</p>';
+  const [, ,workspace,dimension]=location.hash.split('/');
+  if(view==='groups'&&workspace)return workspacePage(data,workspace,dimension);
   if(view==='groups')return '<a class="pc-back" href="#projects/list">← 返回项目列表</a>'+groupsPanel(data,org);
   if(view==='suggestions')return '<a class="pc-back" href="#projects/issues">← 返回待整改</a>'+suggestionPanel(data,org);
   if(view!=='rules')return projectScreen(data,view);
@@ -94,7 +96,7 @@ function renderProjectSection(body,alerts){
   const tabs=Object.entries(groupTabs).map(([key,label])=>({key,label}));
   const notes=serviceHubUI.data?pcNotices(serviceHubUI.data):'';
   const content='<div id="project-catalog">'+notes+body+'</div>';
-  const viewBody=view==='detail'?content:verticalTabs('projects','项目管理',tabs,active,content);
+  const viewBody=view==='detail'||(view==='groups'&&location.hash.split('/')[2])?content:verticalTabs('projects','项目管理',tabs,active,content);
   const html='<div class="hub-workspace project-center">'+alerts+viewBody+'</div>';
   if($('content').firstElementChild?.classList.contains('project-center')&&groupUI.html===html)return;
   const open=[...document.querySelectorAll('.project-center details[open][id]')].map(el=>el.id);
