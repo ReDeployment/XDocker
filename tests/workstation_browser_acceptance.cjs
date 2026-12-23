@@ -9,7 +9,7 @@ async function controls(page, width) {
   page.on("pageerror",e=>{errors.push(e.message);console.warn("ERROR",e.stack || e.message)});
   await page.setViewportSize({width,height:900});
   const $=s=>page.locator(s);
-  const wait=s=>page.waitForSelector(s).catch(async e=>{console.log("failure",s,await page.title(),await page.locator('#page-title').innerText(),await page.locator('#notice,.station-alert').allTextContents());throw e});
+  const wait=s=>page.waitForSelector(s,{state:s==='#station-queue'?'attached':'visible'}).catch(async e=>{console.log("failure",s,await page.title(),await page.locator('#page-title').innerText(),await page.locator('#notice,.station-alert').allTextContents());throw e});
   const click=s=>$(s).first().click();
   const tab=async key=>{await click('#view-workstation-'+key);await wait(key==='history'?'#station-filter':key==='queue'?'#station-queue':'#station-policy')};
   async function layout(label){
@@ -72,6 +72,8 @@ for(const w of [1440,390,320]){
  await wait('#station-queue');
  assert.deepEqual(await $('[data-nav-group=workstation] [data-tab]').evaluateAll(list=>list.map(b=>b.dataset.tab)),['workstation','temporary','source-protection']);
  assert.deepEqual(await $('.station [role=tab] span').allTextContents(),['任务队列','资源用量','调度设置']);
+ assert.equal(await $('#station-queue').isVisible(),false);
+ await click('[data-queue-filters]');await wait('#station-queue:visible');
  await click('[data-queue-status=failed]');await wait('#station-queue');
  assert.equal(await $('[name=status]').inputValue(),'failed');
  assert.equal(await $('[name=period]').inputValue(),'24h');

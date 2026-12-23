@@ -67,7 +67,7 @@ function stationOverview(d){
   });
   const shortcut=(key,label,value)=>`<button data-queue-status="${key}" type="button">${label}<strong>${value??'—'}</strong></button>`;
   return `<div class="ws-live" aria-label="全站任务">
-    ${shortcut('running','执行中',running)}${shortcut('waiting','排队中',waiting)}${shortcut('failed','近 24 小时提交并失败',d.failed_24h)}
+    ${shortcut('running','执行中',running)}${shortcut('waiting','排队中',waiting)}${shortcut('failed','近 24 小时失败',d.failed_24h)}
     <details><summary>主机负载与并发</summary><div>${stat}
       <p class="station-note">编译、打包和备份共用一个名额。新任务还需满足节点和项目策略。</p>
       <ul class="station-slots">${slots.join('')}</ul>
@@ -98,7 +98,11 @@ function stationQueue(d){
   const p=d.queue, f=station.pending.queue||station.queue;
   const select=(key,label,options)=>stationSelect(key,label,{'':'全部'+label,...options},f[key]);
   const options=[...new Set([...p.projects,...f.projects])].filter(id=>matchesTeam(d.org,id,f.team));
-  const filters=`<form id="station-queue" class="station-form ws-filters">
+  const applied=station.queue;
+  const scope=[applied.search,applied.team&&teamOptions(d.org)[applied.team],applied.projects.map(id=>d.names[id]||id).join('、'),
+    stationStates[applied.status],stationKinds[applied.kind],applied.source,({today:'今天','24h':'近 24 小时提交','7d':'近 7 天提交',custom:'自定义时间'})[applied.period]].filter(Boolean);
+  const toggle=`<button data-queue-filters aria-controls="station-queue" aria-expanded="${!!station.queueFilters}">${station.queueFilters?'收起筛选':'筛选任务'}</button>`;
+  const filters=`<form id="station-queue" class="station-form ws-filters" ${station.queueFilters?'':'hidden'}>
     <label class="ws-wide">查找<input type="search" name="search" value="${esc(f.search)}" maxlength="100" placeholder="项目名称、标识或任务编号"></label>
     ${stationSelect('team','项目组',teamOptions(d.org),f.team)}
     <div class="ws-choose"><span>项目</span><details><summary>${f.projects.length?f.projects.length===1?esc(stationProject(d.names,f.projects[0])):'已选 '+f.projects.length+' 个项目':'全部项目'}</summary>
@@ -120,8 +124,9 @@ function stationQueue(d){
       <small>提交 ${stationTime(j.created)}</small>${j.started?`<small>开始 ${stationTime(j.started)}</small>`:''}
       ${j.ended?`<small>结束 ${stationTime(j.ended)} · 退出码 ${j.code??'未知'}</small>`:''}</td>
     ${stationStats(j)}</tr>`);
-  return stationOverview(d)+panel('任务队列',`共 ${p.total} 项 · 执行中与排队中的任务优先显示，资源用量在任务结束后记录。`,
-    filters+(rows.length?table(['项目 / 来源','进度 / 时间','写入 / 读取','CPU / 内存'],rows):'<p class="empty">没有匹配的任务，请调整筛选条件。</p>')+stationPager(p));
+  const context=scope.length?esc(scope.join(' · ')):'执行中与排队中优先，任务结束后记录用量';
+  return stationOverview(d)+panel('任务队列',`共 ${p.total} 项 · ${context}${station.pending.queue?'（筛选尚未应用）':''}`,
+    filters+(rows.length?table(['项目 / 来源','进度 / 时间','写入 / 读取','CPU / 内存'],rows):'<p class="empty">没有匹配的任务，请调整筛选条件。</p>')+stationPager(p),toggle);
 }
 function stationHistory(d){
   const f=station.pending.history||station.history,active=station.history,h=d.history;
@@ -358,6 +363,12 @@ document.addEventListener('click',e=>{
     }
     station.view=null;
     if(current==='workstation'&&view===target)loadStation();
+  }
+  if('queueFilters' in d){
+    station.queueFilters=!station.queueFilters;
+    renderStation(true);
+    document.querySelector('[data-queue-filters]')?.focus({preventScroll:true});
+    return;
   }
   if(d.queueStatus&&!station.busy){
     delete station.pending.queue;

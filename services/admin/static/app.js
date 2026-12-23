@@ -135,6 +135,7 @@ function render(){
   document.querySelectorAll('.sidebar [data-tab]').forEach(b=>{const active=b.dataset.tab===current;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   document.querySelectorAll('.nav-group').forEach(group=>{const active=!!group.querySelector(`[data-tab="${current}"]`);group.classList.toggle('active-group',active);if(active)group.open=true;});
   $('page-title').textContent=titles[current];
+  if(current==='workstation'||current==='temporary')$('sync-status-toggle').textContent='连接状态';
   if(current==='workstation'){renderStation();return;}
   if(current==='temporary'){renderTemporary();return;}
   if(current==='source-protection'){if(typeof renderProtection==='function')renderProtection();return;}

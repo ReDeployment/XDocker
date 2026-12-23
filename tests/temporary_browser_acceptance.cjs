@@ -4,7 +4,8 @@ const {chromium}=require('playwright-core'), assert=require('node:assert/strict'
 const base='services/admin/static/';
 const rows=Array.from({length:47},(_,i)=>({
   id:'item-'+i, path:'/data/runtime/example/job.'+i+'-a-long-name-for-a-very-narrow-screen',
-  project:'app',name:'示例项目',group:'a',workspace:'DemoWorkspace',size:100000-i,
+  job:i===0?{id:'task-0',status:'done'}:null,
+  project:i===1?'':'app',routing:i===1?{status:'suggested',candidates:['beta']}:null,name:'示例项目',group:'a',workspace:'DemoWorkspace',size:100000-i,
   modified:1720000000,firstSeen:1720000001,origin:i?'event':'baseline',decision:i?'review':'active',
   holders:i?[]:['容器 demo（运行中）'],step:i?'核实归属':'等待使用者归还',files:{media:[1,4096],protected:[6,24576]},
   protectedGroups:{business:[1,4096],source:[2,8192],environment:[3,12288]},risks:['核实任务'],status:'review',kind:i===46?'tree':'job'
@@ -113,10 +114,22 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await click('#tmp-dialog [data-tmp-nav="report"]');
   await click('.tmp-filter-toggle');
   await $('#tmp-filter').waitFor();await layout();
+  const check=await page.evaluate(()=>{
+    const a={path:'/data/test',size:1024};
+    const [item]=tempInspection([],{items:[{status:'issue',path:'/data/test',rule:'output',key:'x'}]});
+    return [tempMeasured([a,a,{path:'/data/test/a/b',size:900}]),tempInspectionRow(item,new Set(),{})];
+  });
+  assert.equal(check[0],'1.0 KiB');assert.match(check[1],/查看依据/);
+  assert.doesNotMatch(check[1],/data-tmp-item|data-project-start|data-tmp-single/);
+  await $('#tmp-filter [name=project]').selectOption('beta');await click('#tmp-filter .primary');
+  assert.equal(await $('[data-tmp-item]').count(),1);
+  assert.match(await $('.tmp-inspection').innerText(),/beta（待确认）/);
+  await click('#tmp-filter [data-tmp=clear]');
   await $('#tmp-filter select[name=period]').selectOption('baseline');await click('#tmp-filter .primary');
   assert.equal(await $('[data-tmp-item]').count(),1);
   await click('[data-tmp-detail]');await layout();
   assert.match(await $('#tmp-dialog').innerText(),/容器 demo/);
+  assert.equal(await $('#tmp-dialog a[href="#workstation/queue/task-0"]').count(),1);
   assert.match(await $('#tmp-dialog').innerText(),/业务或附件暂存 1 项.*源码、文档与样例 2 项.*依赖缓存与浏览器环境 3 项/);
   await click('[data-tmp-files]');await $('[data-tmp=retry-history]').waitFor();await click('[data-tmp=retry-history]');
   await $('[data-file-check="1"]').waitFor();await layout();
@@ -127,6 +140,13 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await click('[data-file-check="21"]');await click('[data-tmp=file-preview]');
   await $('#tmp-dialog[open]').waitFor();assert.equal(await $('#tmp-decision').count(),0);
   await page.keyboard.press('Escape');
+  await routeTo('report');
+  await page.evaluate(()=>location.hash='temporary/report/task-0');
+  await $('.tmp[data-temp-view="task-task-0"]').waitFor();
+  assert.equal(await $('[data-tmp-item]').count(),1);
+  assert.equal(await $('[data-tmp-item="item-0"]').count(),1);
+  await click('.tmp-inspect-links a[href="#temporary/report"]');await $('.tmp[data-temp-view="report"]').waitFor();
+  assert.equal(await $('#tmp-filter [name=period]').inputValue(),'baseline');
   await routeTo('overview');await click('[data-tmp-group]');await $('#tmp-filter').waitFor();
   assert.equal(await $('[data-tmp-item]').count(),20);await layout();
   await click('#tmp-all');await click('[data-tmp-page="2"]');

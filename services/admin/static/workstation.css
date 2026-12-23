@@ -122,3 +122,26 @@
  .station .panel-head{flex-wrap:wrap}
  .station .ws-filters label{display:grid;align-content:end}
 }
+
+/* Only fold a healthy connection. Failed reads keep the shell's retry action. */
+.workspace:has(.station)>header{height:auto;min-height:68px;padding-block:12px}
+.workspace:has(.station)>header .eyebrow,.workspace:has(.station) #last-update{display:none}
+.workspace:has(.station)>header h1{margin:0;font-size:23px}
+.workspace:has(.station) main{padding-top:16px}
+.workspace:has(.station):has(#shell-connection[data-state="connected"]) #sync-status-toggle{display:inline-block}
+.workspace:has(.station):has(#shell-connection[data-state="connected"]) #refresh{display:none}
+.workspace:has(.station):has(#sync-status-toggle[aria-expanded="false"]) #shell-runtime:has(#shell-connection[data-state="connected"]){display:none}
+.station .ws-filters[hidden]{display:none}
+.station .panel-head{padding-block:16px;gap:12px}
+.station [data-queue-filters]{flex-shrink:0}
+.station .intro{font-size:13px;color:#435775;gap:10px}
+.station .intro .muted{margin:0}
+@media(max-width:720px){
+ .workspace:has(.station)>header{flex-direction:row;align-items:center;justify-content:space-between;min-height:50px}
+ .workspace:has(.station) #sync-status-toggle{font-size:12px;padding:8px}
+ .station .intro{flex-direction:row;justify-content:space-between;align-items:center;margin-bottom:10px}
+ .station .intro .muted{font-size:12px}
+ .station .panel-head{padding:12px;align-items:flex-start;gap:8px}
+ .station [data-queue-filters]{width:100%}
+ .station .ws-live button{padding:8px;gap:3px}
+}

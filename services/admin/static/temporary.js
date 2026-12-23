@@ -71,16 +71,15 @@ function tempInspection(rows,report){
 }
 function tempMeasured(rows){
   // Use ancestors present in this subset, even when an intermediate child is filtered out.
-  const paths=new Set(rows.filter(r=>Number.isFinite(r.size)).map(r=>r.path));
+  const paths=new Map(rows.filter(r=>Number.isFinite(r.size)).map(r=>[r.path,r.size]));
   let size=0;
-  for(const r of rows){
-    if(!Number.isFinite(r.size))continue;
-    let parent=r.path;
+  for(const [path,bytes] of paths){
+    let parent=path;
     while(parent.lastIndexOf('/')>0){
       parent=parent.slice(0,parent.lastIndexOf('/'));
       if(paths.has(parent))break;
     }
-    if(!paths.has(parent)||r.path===parent)size+=r.size;
+    if(!paths.has(parent)||path===parent)size+=bytes;
   }
   return paths.size?stationSize(size):rows.length?'未计量':'0 B';
 }
@@ -97,12 +96,16 @@ function tempMetrics(rows,risk){
       <button data-tmp="guide" class="tmp-link">如何清理</button></div>`;
 }
 const tempRangeLabels={'':'全部目录',issues:'全部问题',new:'本次新增问题',baseline:'历史存量'};
+function tempProjects(r){
+  // Suggestions help people find a folder. They never change its registered owner.
+  return [...new Set([r.project,...(r.routing?.candidates||[]),...r.checks.map(i=>i.hint?.project)].filter(Boolean))];
+}
 function tempRows(rows,view,report){
   const f=tempForm(),query=f.q.toLowerCase().trim(),job=stationLinkedJob();
   const all=tempInspection(rows,report).filter(r=>!job||r.job?.id===job);
   const kinds=view==='report'?[...tempSections.report,'location']:tempSections[view];
   const data=all.filter(r=>kinds.includes(r.kind)&&(!f.group||r.group===f.group)&&
-    (!f.routing||r.routing?.status===f.routing)&&(!f.project||r.project===f.project)&&
+    (!f.routing||r.routing?.status===f.routing)&&(!f.project||tempProjects(r).includes(f.project))&&
     (!f.kind||r.kind===f.kind)&&tempMatches(r.origin,f.period)&&
     (!f.range||f.range==='issues'&&r.checks.some(directoryPending)||f.range==='new'&&r.checks.some(i=>i.change==='new')||
       f.range==='baseline'&&r.origin==='baseline')&&
@@ -117,13 +120,13 @@ function tempRows(rows,view,report){
   const usable=page.filter(r=>!!r.id),full=usable.length>0&&usable.every(r=>sel.has(r.id));
   const groups=Object.fromEntries(all.filter(r=>r.group).map(r=>[r.group,r.workspace]));
   const names=new Map((tempUI.data.reviews?.projects||[]).map(p=>[p.id,p.name]));
-  const projects=Object.fromEntries(all.filter(r=>r.project).map(r=>[r.project,names.get(r.project)||r.project]));
+  const projects=Object.fromEntries(all.flatMap(tempProjects).map(id=>[id,names.get(id)||id]));
   const opts=(name,label,items)=>stationSelect(name,label,items,(f.draft||f)[name]);
   const kindsByID={...tempKinds,location:'仅检查位置'};
   const filters=`<form id="tmp-filter" class="station-form tmp-cleanup-filters">
     <label>查找<input type="search" name="q" placeholder="目录、项目或任务号" value="${esc((f.draft||f).q)}"></label>
     ${opts('group','Workspace',{'':'全部分组',...groups})}
-    ${opts('project','责任项目',{'':'全部项目',...projects})}
+    ${opts('project','项目（含线索）',{'':'全部项目',...projects})}
     ${opts('kind','资源类型',{'':'全部类型',...Object.fromEntries(kinds.map(k=>[k,kindsByID[k]]))})}
     ${opts('routing','项目归属',{'':'全部归属',...reviewRouteLabels})}
     ${opts('risk','处理建议',{'':'全部建议',...tempDecisions})}
@@ -142,7 +145,8 @@ function tempRows(rows,view,report){
   const list=page.map(r=>tempInspectionRow(r,sel,projects)).join('');
   const empty=job&&!all.length?'本次盘点没有匹配的目录。任务可能已结束或尚未登记。':
     f.risk==='ready'?tempEligibility(tempUI.data.report):'没有符合条件的目录，请调整筛选。';
-  const links=job?`<a href="#workstation/queue/${esc(job)}">← 返回来源任务</a> · <a href="#temporary/report">全部目录</a>`:
+  const links=job?`<div class="tmp-inspect-links"><a href="#workstation/queue/${esc(job)}">← 返回来源任务</a>
+    <button class="tmp-link" data-tmp-job="${esc(job)}">核对资源登记</button><a href="#temporary/report">全部目录</a></div>`:
     `<div class="tmp-inspect-links"><a href="#temporary/issues">按规范查看</a><a href="#temporary/changes">体检历史</a></div>`;
   const title=job?'任务关联目录':tempPresets[view]||'目录体检';
   const subtitle=job?esc(job):tempPresets[view]?'已按旧链接限定资源类型。':
@@ -158,12 +162,13 @@ function tempRows(rows,view,report){
 function tempInspectionRow(r,sel,projects){
   const checks=r.checks.filter(directoryPending),issue=checks[0],phase=tempPhase(r);
   const title=issue?directoryLabels[issue.rule][0]:tempKinds[r.kind]||'目录';
-  const owner=projects[r.project]||r.project||issue?.hint?.name&&issue.hint.name+'（待确认）'||reviewCandidateNames(r).join('、')&&reviewRouteText(r)||r.workspace;
+  const suggested=tempProjects(r).map(id=>projects[id]||id).join('、');
+  const owner=projects[r.project]||r.project||(suggested?suggested+'（待确认）':r.workspace);
   const info=[owner,issue?.change==='new'?'本次新增问题':'',tempPeriods[r.origin],r.parent?'占用计入上层':''].filter(Boolean);
   const reason=r.holders?.[0]||r.risks[0]||r.step||issue&&directoryLabels[issue.rule][1]||'需核对现场';
   const detail=phase==='active'?'查看引用':phase==='protected'?'查看保留原因':'详情';
   const action=!r.id?'':phase==='ready'&&r.eligible?`<button data-tmp-single="${esc(r.id)}" class="tmp-link">隔离预览</button>`:
-    phase==='active'||phase==='waiting'?'':reviewRow(r,false,true);
+    (phase==='active'||phase==='waiting')&&!r.projectReview?'':reviewRow(r,false,true);
   return `<li>
     ${r.id?`<input type="checkbox" class="tmp-check" data-tmp-item="${esc(r.id)}" aria-label="选择 ${esc(r.path)}" ${sel.has(r.id)?'checked':''}>`:'<span></span>'}
     <div><strong>${esc(title)}</strong><small>${esc(r.path)}</small><small>${esc(info.join(' · '))}</small></div>
@@ -418,9 +423,10 @@ function renderTemporary(force=false){
   else if(!report.at)body='<p class="empty">等待首次盘点。请确认原生控制台已启用 --collect。</p>';
   else body=view==='overview'?tempSummary(rows):tempRows(rows,view);
   const reload=`<button data-tmp="reload" ${ui.busy?'disabled':''}>刷新记录</button>`;
+  const showChecks=['report','issues','changes','standards'].includes(view)||alerts.length>0;
   const intro=view==='coverage'?`<div class="intro">任务与资源登记比对 ${reload}</div>`:`
-    <div class="intro"><div>最近盘点 · ${stationTime(report.at)}<small>北京时间 · 自动回收${d?.reviews?.policy?(d.reviews.policy.automatic?'仅限新托管目录':'已关闭'):'状态未知'} · ${running?'已请求或正在执行':d?.enabled?'每 6 小时自动盘点':'等待读取'}</small>
-      ${!ui.awaitingRefresh?`<div class="tmp-checks">${occupancyEntry(report,archive)}${boundaryEntry(d,archive)}</div>`:''}</div>
+    <div class="intro"><div>最近盘点 · ${stationTime(report.at)}<small class="tmp-cycle">北京时间 · 自动回收${d?.reviews?.policy?(d.reviews.policy.automatic?'仅限新托管目录':'已关闭'):'状态未知'} · ${running?'已请求或正在执行':d?.enabled?'每 6 小时自动盘点':'等待读取'}</small>
+      ${!ui.awaitingRefresh&&showChecks?`<div class="tmp-checks">${occupancyEntry(report,archive)}${boundaryEntry(d,archive)}</div>`:''}</div>
       <div class="tmp-actions tmp-toolbar">
         <a href="#temporary/standards">设置</a>${reload}
         ${d?.enabled?(d.writable?`<button data-tmp="scan" ${running||ui.busy||ui.awaitingRefresh?'disabled':''}>${['report','issues','changes','standards'].includes(view)?'立即体检':'重新盘点'}</button>`:'<span>只读权限</span>'):''}</div></div>`;
