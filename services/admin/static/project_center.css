@@ -167,3 +167,4 @@
   .wa-grid dd{margin-bottom:8px}
   #project-catalog .wa-grid nav a{align-items:flex-start;flex-direction:column}
 }
+.wa-counts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}

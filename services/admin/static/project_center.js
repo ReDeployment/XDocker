@@ -633,7 +633,10 @@ function workspaceItem(data,m,key){
     }
     next=level==='na'?'未登记开发源码。':level!=='ok'?m.backupLabel+'。核对保护范围与最近成功时间，修复后等新快照再复查。':'';
   }else{
-    facts=m.sites.filter(s=>s.enabled).map(s=>[s.domain||s.id,m.connection,pcTime((s.health||s.last_health)?.at)]);
+    facts=m.sites.filter(s=>s.enabled).map(s=>[s.domain||s.id,
+      !s.endpoint_available||s.service_available===false||s.monitor_available===false?'绑定异常':
+      s.health?(s.health.state==='healthy'?'连接正常':'连接异常'):s.last_health?'连接检查已过期':'尚未检查',
+      pcTime((s.health||s.last_health)?.at)]);
     next=c.problems[0]?.explain||'';
     if(m.enabled)buttons.push(pcAction(data,m,{action:'check'}));
   }
@@ -674,7 +677,7 @@ function workspacePage(data,id,key){
   const checks=workspaceAudit(data,id,projectModels(data)),a=data.assessment;
   const active=checks.find(c=>c.key===key)||[...checks].sort(pcOrder).find(c=>c.issues.length)||checks[0];
   const nav=checks.map(c=>`<a href="#projects/groups/${esc(id)}/${c.key}" ${active===c?'aria-current="page"':''}>
-    ${c.name} ${pcAuditBadge(c.level,c.issues.length)}</a>`).join('');
+    ${c.name} ${pcAuditBadge(c.level,c.issues.filter(i=>i.level===c.level).length)}</a>`).join('');
   const time=({trees:a?.backup?.scanned,protection:a?.backup?.scanned,directory:a?.directory?.at})[active.key];
   const note=active.key==='trees'?'Git 盘点 '+pcTime(time)+' · 本地记录，未拉取远端':active.key==='directory'?'目录盘点 '+pcTime(time):active.key==='protection'?'源码盘点 '+pcTime(time):'读取于 '+pcTime(a?.at);
   const body=active.items.map(({m,level,facts,next,buttons})=>`<article class="wa-item" data-member="${esc(m.id)}">
@@ -684,14 +687,18 @@ function workspacePage(data,id,key){
   return back+panel(esc(group.name)+' · 体检',active.items.length+' 个项目 · '+checks.filter(c=>c.issues.length).length+' / '+checks.length+' 项规范需核对',
     `<div class="wa-grid"><nav aria-label="工作区检查项">${nav}</nav><div>
       <div class="wa-rule"><strong>${active.name}</strong><small>${esc(note)}</small>
-        <p>${esc(active.rule)}</p><small>依据 · ${esc(active.ref)}</small></div>
+        <p>${esc(active.rule)}</p><small>依据 · ${esc(active.ref)}</small>
+        <div class="wa-counts">${['critical','attention','unknown','ok','disabled','na'].map(level=>{
+          const n=active.items.filter(i=>i.level===level).length;
+          return n?badge((projectLevels[level]||'不适用')+' '+n+' 个',({critical:'pc-red',attention:'warn',ok:'good'})[level]||''):'';
+        }).join('')}</div></div>
       ${body||'<p class="empty">尚无成员。编辑成员后再核对。</p>'}</div></div>`,
     `<div class="pc-actions">${pgButton('save','编辑工作区',id,!data.operations_enabled)}
       <button data-wa-refresh ${projectUI.checking?'disabled':''}>重读登记与盘点</button></div>`);
 }
 function pcAuditBadge(level,n){
   const label=level==='na'?(n===undefined?'不适用':'无适用项'):projectLevels[level];
-  return `<strong class="pc-state pc-state-${level}">${n?n+' '+label:label}</strong>`;
+  return `<strong class="pc-state pc-state-${level}">${n?label+' '+n:label}</strong>`;
 }
 async function refreshWorkspace(){
   const ui=projectUI;
