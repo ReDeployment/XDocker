@@ -5,6 +5,11 @@
 .connection-status{padding:14px 16px;border:1px solid var(--line);background:#f9fbff;border-radius:9px;font-size:12px;margin:18px 0}.connection-status small{display:block;color:var(--muted);font-size:11px;margin-top:4px}.connection-status [data-state="connected"]{color:var(--green)}.connection-status [data-state="offline"],.connection-status [data-state="unreachable"],.connection-status [data-state="server"],.connection-status [data-state="verification"],.connection-status [data-state="unexpected"]{color:var(--red)}.login-card .connection-status button{width:auto;margin-top:10px;padding:6px 10px}.shell-connection{display:flex;align-items:center;justify-content:space-between;gap:15px;margin:20px 38px 0}.shell-connection button{flex-shrink:0}
 .workspace:not(:has(.station,.sync-workspace)) #shell-runtime:has(#shell-connection[data-state="connected"]){display:none}
 .shell-connection{padding:7px 12px;gap:6px 12px}
+#notice-box:not([hidden]){position:fixed;z-index:100;right:16px;top:12px;max-width:min(380px,calc(100vw - 32px));max-height:35vh;overflow:auto;display:flex;align-items:start;gap:8px;padding:6px 6px 6px 14px;border:1px solid #cdddfc;color:#244b82;background:#f3f8ff;border-radius:10px;box-shadow:0 5px 18px #14223720;font-size:13px;line-height:1.5}
+#notice-box.bad:not([hidden]){background:#fff5f5;color:#982e3a;border-color:#f4d4d7}
+#notice{padding:6px 0;overflow-wrap:anywhere;min-width:0}
+#notice-close{position:sticky;top:0;flex:none;width:32px;height:32px;padding:0;border:0;background:transparent;color:inherit;font-size:20px}
+#notice-close:hover{background:#1422370d}
 .shell-connection>div{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;min-width:0;overflow-wrap:anywhere}
 .shell-connection p,.shell-connection small{margin:0}
 .shell-connection button{padding:6px 10px}
