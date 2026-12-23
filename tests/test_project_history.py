@@ -78,7 +78,7 @@ class ProjectHistoryTests(unittest.TestCase):
         from host_metrics import atomic_json
         rec = dict(finished=self.now, paths=[path],scope_versions={path:'v1'})
         atomic_json(folder/'report.json',dict(enabled=True, heartbeat=self.now,
-            projects=[dict(dir=path, totals={'version':'v1'}, changed=2, ahead=1),
+            projects=[dict(dir=path, selected=2, totals={'version':'v1'}, changed=2, ahead=1),
                       dict(dir='/private/not-registered',changed=33)],
             errors={'backup2':'internal detail'}, latest={'backup1':rec,'backup2':dict(rec,scope_versions={path:'v0'})}))
         data = self.client.get('/api/service-hub?links=1&assessment=1').json['assessment']['backup']
@@ -86,6 +86,22 @@ class ProjectHistoryTests(unittest.TestCase):
         self.assertEqual(data['errors'],['backup2'])
         self.assertNotIn('/private/',json.dumps(data))
         self.assertNotIn('internal detail',json.dumps(data))
+
+    def test_progress_does_not_resolve_health_or_edit_the_registry(self):
+        self.prepare()
+        route = '/api/service-hub/projects/craft/follow-up'
+        form = dict(revision=1, number=0, stage='sent')
+        self.app.config['NATIVE_OPERATIONS_ENABLED'] = False
+        self.assertEqual(self.post(route, form).status_code, 403)
+        self.app.config['NATIVE_OPERATIONS_ENABLED'] = True
+        self.assertEqual(self.post(route, dict(form, stage='delete')).status_code, 409)
+        self.assertEqual(self.post(route, dict(form, revision=2)).status_code, 409)
+        self.assertEqual(self.post(route, form).status_code, 200)
+        self.assertEqual(self.post(route, form).status_code, 409)
+        self.assertEqual(self.post(route, dict(form, number=1, stage='reported')).status_code, 200)
+        fresh = self.client.get('/api/service-hub?links=1&assessment=1').json
+        self.assertEqual([r['stage'] for r in fresh['assessment']['progress']['craft']], ['reported', 'sent'])
+        self.assertTrue(all(p['revision']==1 and not p['health'] for p in fresh['projects']))
 
     def test_source_task_requires_full_id_and_failure_count_is_global(self):
         self.prepare()

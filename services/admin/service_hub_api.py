@@ -41,6 +41,20 @@ def register_service_hub(app,state,audit,redactor,domains):
             return jsonify(value)
         except (OSError,ValueError,KeyError,TypeError) as exc:return failure(exc)
 
+    @app.post('/api/service-hub/projects/<identifier>/follow-up')
+    def project_follow_up(identifier):
+        if not (app.config.get('NATIVE_MODE') and app.config.get('NATIVE_OPERATIONS_ENABLED')):
+            return jsonify(error='当前只能查看整改进度'), 403
+        from project_health import update_progress
+        try:
+            items = update_progress(hub, identifier, request.get_json())
+        except (RegistryError, ServiceError, OSError) as exc:
+            return failure(exc)
+        except ValueError:
+            return jsonify(error='进度或登记已变化，请刷新后核对项目和处理阶段。'), 409
+        audit('project-follow-up', identifier, items[0]['stage'])
+        return jsonify(items=items)
+
     @app.post('/api/service-hub/groups')
     def hub_groups():
         if not (app.config.get('NATIVE_MODE') and app.config.get('NATIVE_OPERATIONS_ENABLED')):

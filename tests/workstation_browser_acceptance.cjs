@@ -28,6 +28,7 @@ f = ProjectHistoryTests('test_queue_past_100_and_multi_filter')
 f.setUp()
 try:
     f.prepare()
+    f.hub.probe = lambda _: dict(state='healthy', at=f.now, status=200, elapsed_ms=1)
     for line in sys.stdin:
         path, body = json.loads(line)
         response = f.post(path,body) if body else f.client.get(path)
@@ -50,7 +51,7 @@ for(const w of [1440,390,320]){
  const req=route.request(),u=new URL(req.url()),path=u.pathname;
  if(path==='/')return route.fulfill({path:staticPath+'index.html'});
  if(path.startsWith('/assets/'))return route.fulfill({path:staticPath+path.slice(8)});
- if(path.startsWith('/api/resources/workstation')||path==='/api/service-hub'||path==='/api/service-hub/groups'){
+ if(path.startsWith('/api/resources/workstation')||path==='/api/service-hub'||path==='/api/service-hub/groups'||path.endsWith('/follow-up')||path.endsWith('/health')){
    const [status,json]=await get(path+u.search,req.method()==='POST'?req.postDataJSON():null);
    if(status!==200)console.log(status,path);
    return route.fulfill({status,json});
@@ -143,7 +144,15 @@ for(const w of [1440,390,320]){
  await click('#project-court');await wait('#pc-detail-title');await layout('project-detail');
  await click('.pc-sections [href$="/health"]');await click('[data-pc-prompt]');
  await wait('#project-prompt[open]');assert.match(await $('#project-prompt textarea').inputValue(),/court/);
- await click('#project-prompt button');await click('.pc-back');
+ await click('#project-prompt button');
+ await click('.pc-progress summary');
+ await $('#pc-stage').selectOption('reported');
+ await click('#pc-progress button');
+ await wait('#pc-progress[data-number="'+(1440===w?1:390===w?2:3)+'"]');
+ assert.match(await $('.pc-progress summary').textContent(),/已处理/);
+ await click('[data-pc-check=court]');await wait('[data-pc-check=court]:enabled');
+ assert.match(await $('.pc-message').textContent(),/已检查 1 个入口/);
+ await click('.pc-back');
  await wait('#project-court');assert.equal(await $('#pc-search').inputValue(),'court');
  await click('#tools-court summary');await wait('[data-hub-links="court"]:enabled');
  await layout('projects');await click('[data-hub-links="court"]');await wait('#hub-alias-form');await layout('links');

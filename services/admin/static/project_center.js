@@ -8,7 +8,7 @@ const projectDefaults=()=>({q:'',level:'',type:'',page:1});
 let projectUI;
 function resetProjectCenter(){
   $('project-prompt')?.close();
-  projectUI={list:projectDefaults(),issues:projectDefaults(),collapsed:new Set(),back:'list',checking:false,message:'',route:''};
+  projectUI={edits:{},list:projectDefaults(),issues:projectDefaults(),collapsed:new Set(),back:'list',checking:false,message:'',route:''};
 }
 resetProjectCenter();
 function resetProjectFilters(view){
@@ -80,7 +80,7 @@ function projectModels(data){
     const down=services.some(e=>e.health&&e.health.state!=='healthy');
     const missing=services.filter(e=>!e.health);
     const connection=!services.length?'无启用入口':invalid?'绑定异常':down?'连接异常':missing.length?
-      missing.some(e=>e.last_health)?'结果已过期':'尚未检查':'连接正常';
+      missing.some(e=>e.last_health)?'连接检查已过期':'尚未检查':'连接正常';
     if(invalid)add('connection','critical','接入绑定失效','请核实网站目标、服务授权和监控分组。','services');
     else if(down)add('connection','critical','入口连接异常','查看各入口的检查时间和结果。','services');
     else if(missing.length)add('connection','unknown',connection,'仅检查已启用的网站目标。历史记录无法证明当前可用。','check');
@@ -93,10 +93,12 @@ function projectModels(data){
       add('backup',backup&&!backup.off&&a.backup.enabled&&a.backup.current&&!fresh.length?'critical':'unknown',
         backup?.incomplete?'源码盘点不完整':backupLabel,'仅核对登记目录和当前保护范围。请到源码备份核对快照和排除规则。','backup');
     if(dirs)add('resources','unknown','目录体检有待核对项',`登记关联 ${dirs.confirmed} 项，归属线索 ${dirs.possible} 项。线索不能授权清理。`,'resources');
-    problems.sort(pcOrder);
-    const incomplete=!org||!a?.tasks||!a.directory||(source&&!a.backup);
-    const level=problems[0]?.level||(!enabled?'disabled':incomplete?'unknown':'ok');
-    return {p,id,sites,enabled,kind,workspace,group,path,location,connection,backup,backupLabel,dirs,tasks,level,problems,
+    problems.sort((x,y)=>Number(x.action==='check')-Number(y.action==='check')||pcOrder(x,y));
+    const progress=a?.progress?.[id]?.[0];
+    const issues=enabled?problems.filter(i=>i.action!=='check'):[];
+    const incomplete=!org||!a?.tasks||!a.directory||(source&&(!a.backup||!!a.backup.errors.length));
+    const level=!enabled?'disabled':problems[0]?.level||(incomplete?'unknown':'ok');
+    return {p,id,sites,enabled,kind,workspace,group,path,location,connection,backup,backupLabel,dirs,tasks,level,problems,progress,issues,
       search:[p.name,id,workspace,path,p.directory,...sites.map(e=>e.domain),...(org?.tags[id]||[])].join(' ').toLowerCase()};
   });
 }
@@ -140,13 +142,13 @@ function pcProblem(data,m,problem,detail=false){
     ${detail?`<small>${esc(problem.explain)}</small>`:''}</div><div class="pc-actions">${pcAction(data,m,problem)}</div></div>`;
 }
 function pcOverview(data,models){
-  const count=k=>models.filter(m=>m.problems.some(i=>i.category===k)).length;
-  const shared=new Set(models.filter(m=>m.p.merge_candidates?.length).map(m=>m.path));
+  const count=k=>models.filter(m=>m.issues.some(i=>i.category===k)).length;
+  const shared=new Set(models.filter(m=>m.enabled&&m.p.merge_candidates?.length).map(m=>m.path));
   const tiles=[['list','全部项目',models.length],['group','未分组',count('group')],['path','目录待核对',count('path')],['shared','共用目录组',shared.size]];
-  const rows=models.filter(m=>m.problems.length).sort((a,b)=>pcOrder(a,b)||b.problems.length-a.problems.length);
-  const first=rows.slice(0,6).map(m=>pcProblem(data,m,m.problems[0])).join('');
+  const rows=models.filter(m=>m.issues.length).sort((a,b)=>pcOrder(a,b)||b.issues.length-a.issues.length);
+  const first=rows.slice(0,6).map(m=>pcProblem(data,m,m.issues[0])).join('');
   const cards=tiles.map(([key,label,n])=>`<a href="#projects/${key==='list'?'list':'issues'}" data-pc-filter="${key}"><span>${label}</span><strong>${n}</strong></a>`).join('');
-  return panel('项目概览',`${models.filter(m=>m.enabled).length} 个主项目已启用 · 体检于 ${pcTime(data.assessment?.at)}`,
+  return panel('项目概览',`${models.filter(m=>m.enabled).length} 个主项目已启用 · ${models.filter(m=>m.enabled&&m.problems.some(i=>i.action==='check')).length} 个需更新连接检查 · 汇总于 ${pcTime(data.assessment?.at)}`,
     `<div class="pc-metrics">${cards}</div>
      <div class="pc-heading"><strong>优先处理</strong><a href="#projects/issues" data-pc-filter="">查看全部待整改项目（${rows.length}） →</a></div>
      ${first||`<p class="empty">${models.length?'现有检查未发现待整改项。':'还没有项目，请先登记项目。'}</p>`}`,
@@ -200,7 +202,7 @@ function pcListRows(data,page){
         <div class="pc-title"><strong>${pcLink(m.p,'summary',m.p.name)}</strong>
         <small>${esc(m.id)} · ${esc(projectKinds[m.kind]||'待核对')}${m.enabled?'':' · 未启用'}</small>
         ${(data.identity?.org?.tags[m.id]||[]).map(tag=>badge(tag)).join('')}</div>
-        <div>${pcBadge(m.level)}<small>${esc(m.problems[0]?.title||m.connection)}</small></div>
+        <div>${pcBadge(m.level)}<small>${esc(m.enabled?m.problems[0]?.title||m.connection:'该项目未启用')}</small></div>
         <div class="pc-actions">${pcLink(m.p,'summary','详情',`class="pc-button" id="project-${esc(m.id)}"`)}${pcTools(data,m)}</div>
       </article>`).join('')}</section>`;
   }).join('');
@@ -215,14 +217,14 @@ function registeredProjectsPanel(data){
 }
 function pcIssues(data,models){
   const f=projectUI.issues;
-  const rows=models.filter(m=>m.search.includes(f.q.trim().toLowerCase())).map(m=>({...m,levelCount:m.problems.length,
-    problems:m.problems.filter(i=>(!f.type||i.category===f.type)&&(!f.level||i.level===f.level))}))
+  const rows=models.filter(m=>m.search.includes(f.q.trim().toLowerCase())).map(m=>({...m,
+    problems:m.issues.filter(i=>(!f.type||i.category===f.type)&&(!f.level||i.level===f.level))}))
     .filter(m=>m.problems.length).sort((a,b)=>pcOrder(a.problems[0],b.problems[0]));
-  return panel('待整改','按项目核对问题。归属和位置建议需确认后才会改变登记。',
+  return panel('待整改','仅列已启用项目。过期连接记录可用「重新体检」更新。',
     pcFilters(data,'issues')+pcPage(rows,f,page=>page.map(m=>`<article class="pc-case">
       <div class="pc-heading"><strong>${pcLink(m.p,'health',m.p.name,`id="issue-${esc(m.id)}"`)} · ${esc(m.workspace)}</strong>
-        ${pcLink(m.p,'health','查看全部 '+m.levelCount+' 项')}</div>
-      ${pcProblem(data,m,m.problems[0],true)}</article>`).join('')),
+        ${pcLink(m.p,'health','详情与整改进度')}</div>
+      ${pcProblem(data,m,m.problems[0],true)}${m.progress?`<p class="pc-note">跟进进度 · ${progressStages[m.progress.stage]} · ${pcTime(m.progress.at)}</p>`:''}</article>`).join('')),
     `<div class="pc-actions"><a href="#projects/suggestions">Workspace 关联建议</a>${pcRefresh()}</div>`);
 }
 function projectStandards(){
@@ -291,7 +293,7 @@ function pcDetail(data,models){
   const active=Object.hasOwn(projectSections,key)?key:'summary';
   const tabs=Object.entries(projectSections).map(([k,title])=>pcLink(m.p,k,title,k===active?'aria-current="page"':'')).join('');
   const section={summary:pcSummary,source:pcSource,services:pcServices,resources:pcResources,
-    health:()=>`<div class="pc-heading"><strong>${m.problems.length} 项待核对</strong>
+    health:()=>`${projectProgress(data,m)}<div class="pc-heading"><strong>${m.problems.length} 项待核对</strong>
       <button data-pc-prompt="${esc(id)}">生成整改指令</button></div>
       ${m.problems.map(i=>pcProblem(data,m,i,true)).join('')||'<p class="empty">已读取的检查项暂无异常。</p>'}`};
   return back+panel(`<span id="pc-detail-title" tabindex="-1">${esc(m.p.name)}</span> ${pcBadge(m.level)}`,esc(m.workspace+' · '+m.id),
@@ -374,6 +376,7 @@ document.addEventListener('input',e=>{
   if(e.target.id==='pc-search')projectUI[moduleViews.projects].draft=e.target.value;
 });
 document.addEventListener('change',e=>{
+  if(e.target.id==='pc-stage')projectUI.edits[e.target.form.dataset.owner]=e.target.value;
   const key=e.target.dataset.pcField;
   if(!key)return;
   const f=projectUI[moduleViews.projects];
@@ -401,4 +404,43 @@ document.addEventListener('click',event=>{
     if(set.has(d.pcGroup))set.delete(d.pcGroup);else set.add(d.pcGroup);
   }else return;
   renderServiceHubPage();
+});
+const progressStages={sent:'已转交项目',investigating:'核查中',reported:'已处理，待复查',keep:'项目建议保留',reviewed:'已复查'};
+function projectProgress(data,m){
+  const history=data.assessment?.progress?.[m.id];
+  if(!history)return '<p class="pc-note">暂时无法读取整改进度。</p>';
+  const top=history[0], timeline=history.map(i=>`<li>${pcTime(i.at)} · ${progressStages[i.stage]}</li>`).join('');
+  const selected=projectUI.edits[m.id]||'';
+  return `<details class="pc-progress" id="progress-${esc(m.id)}">
+    <summary>整改进度 · ${top?progressStages[top.stage]+' · '+pcTime(top.at):'尚未登记'}</summary>
+    <p>只记录当前登记版本的跟进情况。登记后请重新体检，检查结果会独立更新。</p>
+    ${data.operations_enabled?`<form id="pc-progress" data-owner="${esc(m.id)}" data-number="${top?.number||0}" data-rev="${m.p.revision}">
+      <label>处理阶段<select id="pc-stage" name="stage" required>${pgOptions({'':'请选择',...progressStages},selected)}</select></label>
+      <button type="submit" ${projectUI.saving?'disabled':''}>登记进度</button></form>`:'当前只能查看进度。'}
+    ${timeline?`<ul>${timeline}</ul>`:''}</details>`;
+}
+document.addEventListener('submit',async e=>{
+  const form=e.target;
+  if(form.id!=='pc-progress')return;
+  e.preventDefault();
+  const ui=projectUI,id=form.dataset.owner;
+  if(!loggedIn||ui.saving||!form.elements.stage.value)return;
+  const body={number:Number(form.dataset.number),revision:Number(form.dataset.rev),stage:form.elements.stage.value};
+  ui.saving=true;form.querySelector('button').disabled=true;
+  try{
+    const reply=await api('service-hub/projects/'+encodeURIComponent(id)+'/follow-up',body);
+    if(!loggedIn||ui!==projectUI)return;
+    delete ui.edits[id];
+    if(serviceHubUI.loading)await serviceHubUI.pendingRequest;
+    const data=serviceHubUI.data;
+    if(data?.assessment?.progress&&projectCatalog(data).some(p=>p.id===id&&p.revision===body.revision))
+      data.assessment.progress[id]=reply.items;
+    ui.message=id+' 已登记「'+progressStages[body.stage]+'」。检查结果保持原样。';
+  }catch(err){
+    ui.message=hubText(err.message);
+    if(serviceHubUI.data)serviceHubUI.data.assessmentInvalid=true;
+  }finally{
+    ui.saving=false;
+    if(loggedIn&&current==='projects')renderServiceHubPage();
+  }
 });

@@ -6,7 +6,8 @@ import sqlite3
 import time
 
 import directory_rules
-from host_metrics import read_json
+from host_metrics import atomic_json, read_json
+from native_services import fingerprint
 from native_services import host_directory
 import source_scope
 from source_protection_api import project_rows
@@ -116,6 +117,11 @@ def assessment(state, data):
     projects = data['project_groups']
     index = data['identity']
     result = dict(at=now, paths={p['id']: location(p) for p in projects})
+    try:
+        records = read_progress(Path(state)/'service-hub')
+        result['progress'] = {p['id']: records.get(progress_key(p), []) for p in projects}
+    except (ValueError, OSError):
+        result['progress'] = None
     for name, read, args in (
             ('tasks', scheduled, (root, index, now)),
             ('directory', directory_findings, (root, index, projects)),
@@ -131,3 +137,45 @@ def assessment(state, data):
         result['backup']['projects'] = {k: rows[r['path']] for k, r in result['paths'].items()
                                         if r.get('path') in rows}
     return result
+
+
+# Human follow-up never changes findings or grants permission to modify any resource.
+STAGES = ('sent', 'investigating', 'reported', 'keep', 'reviewed')
+
+
+def progress_key(project):
+    return fingerprint({k: project.get(k) for k in ('id', 'name', 'directory', 'revision')})
+
+
+def read_progress(base):
+    try:
+        records = read_json(base/'project-followup.json')
+    except FileNotFoundError:
+        return {}
+    if not isinstance(records, dict) or any(
+            not isinstance(items, list) or not items or len(items) > 12 or
+            any(not isinstance(i, dict) or set(i) != {'at', 'stage', 'number'} or
+                i['stage'] not in STAGES or type(i['number']) is not int or type(i['at']) is not int
+                for i in items) for items in records.values()):
+        raise ValueError('invalid progress')
+    return records
+
+
+def update_progress(hub, identifier, body):
+    if (not isinstance(body, dict) or set(body) != {'revision', 'stage', 'number'} or
+            type(body['revision']) is not int or type(body['number']) is not int or
+            body['stage'] not in STAGES):
+        raise ValueError('invalid progress')
+    with hub.locked():
+        project = next((p for p in hub.listing()['project_groups'] if p['id'] == identifier), None)
+        if not project or body['revision'] != project['revision']:
+            raise ValueError('project changed')
+        records = read_progress(hub.root)
+        key = progress_key(project)
+        previous = records.get(key, [])
+        if (previous[0]['number'] if previous else 0) != body['number']:
+            raise ValueError('progress changed')
+        item = dict(stage=body['stage'], at=int(time.time()), number=body['number']+1)
+        records[key] = [item, *previous[:11]]
+        atomic_json(hub.root/'project-followup.json', records)
+    return records[key]

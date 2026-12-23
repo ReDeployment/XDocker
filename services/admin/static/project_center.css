@@ -80,3 +80,8 @@
  .pc-problem{grid-template-columns:minmax(0,1fr);justify-items:start}
  .pc-problem .pc-actions{grid-column:1}
 }
+.pc-progress{padding:16px var(--pc-pad);border-top:1px solid var(--line);background:#f8faff;line-height:1.7;font-size:13px}
+.pc-progress summary{cursor:pointer;color:#2054c9}
+.pc-progress form{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
+.pc-progress label{display:grid;gap:6px;margin:0;min-width:0}
+.pc-progress select,.pc-progress button{height:40px;border:1px solid #d5dfef;border-radius:8px;padding:8px 10px;background:white;font:inherit;color:inherit}
