@@ -42,17 +42,90 @@ def location(row):
     return dict(state=state, path=str(resolved), zone=zone)
 
 
-def scheduled(root, index, now):
+CORE_REPO = '/data/workspace/X/PowerX/Core/PowerX'
+CORE_DEPLOY = '/data/workspace/X/XDocker/data/standalone/powerx-home'
+CORE_RUNTIME = Path('/data/runtime/powerx-home')
+
+
+def source_locations(projects, paths):
+    """Separate the standard Home instance from its development checkout."""
+    for project in projects:
+        loc = paths[project['id']]
+        if project['delivery'] == 'source':
+            loc['source'] = loc.get('path')
+        if (project['id'] != 'powerx-home' or project['delivery'] != 'image' or
+                loc.get('path') != CORE_DEPLOY):
+            continue
+        loc['runtime'] = str(CORE_RUNTIME)
+        loc['linked'] = False
+        marker = CORE_RUNTIME/'instance.path'
+        expected = CORE_DEPLOY+'/instances/powerx-home'
+        try:
+            if (host_directory(str(CORE_RUNTIME)) != CORE_RUNTIME or
+                    not marker.is_file() or marker.is_symlink()):
+                continue
+            with marker.open('rb') as f:
+                if f.read(512).strip() != expected.encode():
+                    continue
+            if host_directory(expected) != Path(expected):
+                continue
+            loc['linked'] = True
+            if host_directory(CORE_REPO) == Path(CORE_REPO):
+                loc['source'] = CORE_REPO
+        except OSError:
+            continue
+
+
+def bind_inventory(backup, paths):
+    """Only project exact roots and their Git siblings, never the host inventory."""
+    rows = backup.pop('rows')
+    by_common = defaultdict(list)
+    for path, row in rows.items():
+        if row.get('common') and row.get('branch'):
+            by_common[row['common']].append(path)
+    backup['projects'] = {}
+    for key, loc in paths.items():
+        path = loc.get('source') or loc.get('path')
+        if not path or path not in rows or (loc.get('runtime') and not loc.get('source')):
+            continue
+        root = rows[path]
+        info = {k: v for k, v in root.items() if k != 'common'}
+        backup['projects'][key] = info
+        common = root.get('common')
+        if not common or not common.endswith('/.git') or path not in by_common[common]:
+            continue
+        trees = []
+        for directory in by_common[common]:
+            r = rows[directory]
+            main = directory+'/.git' == common
+            parts = Path(directory).parts
+            standard = (len(parts) == 5 and parts[:3] == ('/', 'data', 'worktrees')
+                        and parts[3] == Path(common).parent.name)
+            trees.append(dict(path=directory, main=main, standard=standard,
+                              **{k: r[k] for k in ('branch', 'head', 'ahead', 'changed', 'upstream',
+                                                   'snapshots', 'off', 'incomplete')}))
+        info['trees'] = sorted(trees, key=lambda t: (not t['main'], t['branch'] != 'develop', t['path']))
+
+
+def scheduled(root, index, now, hints):
     """Same mapping as the task queue. Do not count by a similar directory or label."""
     if not enabled(root):
         return None
     totals = defaultdict(lambda: dict(total=0, active=0, failed=0, written=0, measured=0))
+    names = defaultdict(set)
+    for key, name in index['names'].items():
+        names[name.casefold()].add(key)
     with database(root) as db:
         for row in db.execute("""SELECT project, count(*) AS total,
                 sum(status IN ('running','waiting')) AS active, sum(status='failed') AS failed,
                 sum(wr) AS written, count(wr) AS measured FROM jobs
                 WHERE created BETWEEN ? AND ? GROUP BY project""", (now-86400, now)):
             key = index['links'].get(row['project'])
+            label = row['project']
+            if (not key and label and label not in index['ambiguous'] and
+                    len(names.get(label.casefold(), ())) == 1):
+                owner = next(iter(names[label.casefold()]))
+                hints.setdefault(owner, []).append(dict(label=label, total=row['total']))
             if key in index['names']:
                 for field in totals[key]:
                     totals[key][field] += row[field] or 0
@@ -85,7 +158,8 @@ def protected(base, now):
                 pairs[disk] = rec['finished']
         rows[directory] = dict(mode=mode, snapshots=pairs, off=mode in source_scope.OFF,
                                verified={d: verified[d] for d in pairs if verified.get(d)},
-                               **{k: row.get(k) for k in ('changed', 'ahead', 'remote', 'incomplete')})
+                               **{k: row.get(k) for k in ('changed', 'ahead', 'remote', 'incomplete',
+                                                         'common', 'branch', 'head', 'upstream')})
     return dict(rows=rows, scanned=report.get('scanned'), enabled=report['enabled'],
                 current=0 <= now-report['heartbeat'] < 900,
                 errors=[d for d in disks if report.get('errors', {}).get(d)],
@@ -125,13 +199,15 @@ def assessment(state, data):
     projects = data['project_groups']
     index = data['identity']
     result = dict(at=now, paths={p['id']: location(p) for p in projects})
+    source_locations(projects, result['paths'])
+    result['hints'] = {}
     try:
         records = read_progress(Path(state)/'service-hub')
         result['progress'] = {p['id']: records.get(progress_key(p), []) for p in projects}
     except (ValueError, OSError):
         result['progress'] = None
     for name, read, args in (
-            ('tasks', scheduled, (root, index, now)),
+            ('tasks', scheduled, (root, index, now, result['hints'])),
             ('directory', directory_findings, (root, index, projects)),
             ('backup', protected, (Path(state)/'source-protection', now))):
         try:
@@ -140,10 +216,9 @@ def assessment(state, data):
             # An unavailable source must not turn everything green or break project editing.
             result[name] = None
     if result['backup']:
-        # Only disclose summaries for exact registered paths. Never include the inventory itself.
-        rows = result['backup'].pop('rows')
-        result['backup']['projects'] = {k: rows[r['path']] for k, r in result['paths'].items()
-                                        if r.get('path') in rows}
+        bind_inventory(result['backup'], result['paths'])
+    if result['tasks'] is None:
+        result['hints'] = {}
     return result
 
 
