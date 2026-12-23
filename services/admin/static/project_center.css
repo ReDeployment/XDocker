@@ -8,9 +8,14 @@
 #project-catalog small{display:block;color:#586b87;font-size:12px;margin-top:5px;line-height:1.55}
 #project-catalog .badge.pc-red{background:#ffebea;color:#af251b}
 #project-catalog .badge.warn{color:#925007}
-.pc-attention,.pc-message,.pc-note{padding:12px var(--pc-pad);font-size:13px;line-height:1.7;margin:0;background:#f4f8ff}
-.pc-message,.pc-attention{border-radius:10px;margin-bottom:12px;color:#234e94}
-.pc-attention{background:#fff6e7;border:1px solid #f4dcba;color:#8e4d13}
+.pc-note{padding:12px var(--pc-pad);font-size:13px;line-height:1.7;margin:0;background:#f4f8ff}
+.pc-top{display:flex;align-items:start;flex-wrap:wrap;gap:6px 12px;margin-bottom:12px}
+.pc-top .pc-back{margin:0;line-height:28px}
+.pc-attention{margin-left:auto;max-width:100%;font-size:13px;line-height:1.6;color:#8e4d13}
+.pc-attention summary{cursor:pointer;padding:4px 10px;background:#fff3de;border-radius:7px;width:fit-content;margin-left:auto}
+.pc-attention>div{margin-top:4px;max-width:360px;padding:6px 10px;border-radius:7px;background:white;border:1px solid #f4dcba}
+.pc-attention p{margin:4px 0}
+#project-catalog .pc-attention button{float:right;border:0;color:inherit;font-size:18px;padding:3px 8px;margin-left:6px}
 .pc-attention a{text-decoration:underline!important}
 .pc-actions,.pc-pager,.pc-heading,.pc-sections{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px}
 .pc-heading,.pc-pager,.pc-footer,.pc-sections{padding:15px var(--pc-pad)}
@@ -51,6 +56,10 @@
 .pc-fields{display:grid;grid-template-columns:minmax(95px,18%) minmax(0,1fr);margin:0;padding:4px var(--pc-pad);line-height:1.7;font-size:14px}
 .pc-fields dt,.pc-fields dd{padding:15px 0;margin:0;border-bottom:1px solid var(--line)}
 .pc-fields dt{color:#586b87}
+.pc-path{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 12px}
+.pc-path .pc-state{white-space:nowrap}
+.pc-path span{min-width:0;overflow-wrap:anywhere}
+#project-catalog .pc-path~small{margin-top:6px;line-height:1.6}
 .pc-rules{padding:0 var(--pc-pad) 18px;font-size:14px}
 .pc-rules summary{padding:14px 0;cursor:pointer;font-weight:600}
 .pc-rules details{border-bottom:1px solid var(--line);margin-bottom:6px}

@@ -94,7 +94,7 @@ function renderProjectSection(body,alerts){
   const focus=document.activeElement?.id;
   const active=({groups:'list',suggestions:'issues',detail:'list'})[view]||view;
   const tabs=Object.entries(groupTabs).map(([key,label])=>({key,label}));
-  const notes=serviceHubUI.data?pcNotices(serviceHubUI.data):'';
+  const notes=view!=='detail'&&serviceHubUI.data?pcNotices(serviceHubUI.data):'';
   const content='<div id="project-catalog">'+notes+body+'</div>';
   const viewBody=view==='detail'||(view==='groups'&&location.hash.split('/')[2])?content:verticalTabs('projects','项目管理',tabs,active,content);
   const html='<div class="hub-workspace project-center">'+alerts+viewBody+'</div>';

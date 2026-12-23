@@ -118,6 +118,18 @@ async function login(f){f.element('token').value='fixture-token';await f.handler
   assert.match(f.run("btn('停止',{action:'stop'})"),/disabled/);
   f.state.mode='ok';const postCount=f.state.posts;f.handlers.poll();await flush();await flush();
   assert.equal(f.run('connection.ready'),true);assert.equal(f.state.posts,postCount);
+  assert.equal(f.element('notice').textContent,'连接已恢复');
+  assert.equal(f.element('notice-box').hidden,false);
+  f.element('notice-close').onclick();
+  assert.equal(f.element('notice-box').hidden,true);
+  f.run("notice('读取成功')");
+  const timer=f.run('noticeTimer');
+  f.timers.get(timer)();
+  assert.equal(f.element('notice-box').hidden,true);
+  f.run("notice('已提交');notice('请确认操作结果',true)");
+  assert.equal(f.timers.has(f.run('noticeTimer')),false);
+  assert.equal(f.element('notice-box').hidden,false);
+  f.element('notice-close').onclick();
   // Mutation response loss is an unknown outcome, never an automatic retry.
   f.state.mode='unreachable';await assert.rejects(f.run("submitOperation('sites/probe',{site:'all'})"),/请求结果未确认.*操作记录/);
   const mutationCount=f.state.posts;f.state.mode='ok';await f.element('shell-recheck').onclick();

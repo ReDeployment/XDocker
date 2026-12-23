@@ -55,7 +55,22 @@ const disabled = (condition=false) => condition || busy() || !connection.ready ?
 const btn = (text, data, condition=false, cls='') => `<button class="${cls}" ${Object.entries(data).map(([k,v])=>`data-${k}="${esc(v)}"`).join(' ')} ${disabled(condition)}>${text}</button>`;
 const table = (headers, rows) => `<div class="table-scroll"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')||`<tr><td colspan="${headers.length}" class="empty">暂无数据</td></tr>`}</tbody></table></div>`;
 const panel = (title, subtitle, body, action='') => `<section class="panel"><div class="panel-head"><div><h3>${title}</h3>${subtitle?`<p>${subtitle}</p>`:''}</div>${action}</div>${body}</section>`;
-function notice(text, bad=false){$('notice').textContent=text;$('notice').className='notice'+(bad?' bad':'');}
+let noticeTimer;
+function closeNotice(){
+  clearTimeout(noticeTimer);
+  $('notice-box').hidden=true;
+  $('notice').textContent='';
+}
+$('notice-close').onclick=closeNotice;
+function notice(text,bad=false){
+  const box=$('notice-box');
+  if(!box.hidden&&$('notice').textContent===text&&box.className===(bad?'bad':''))return;
+  clearTimeout(noticeTimer);
+  $('notice').textContent=text;
+  box.className=bad?'bad':'';
+  box.hidden=false;
+  if(!bad)noticeTimer=setTimeout(closeNotice,4500);
+}
 class ApiError extends Error{constructor(message,kind,status=0){super(message);this.kind=kind;this.status=status;}}
 function connectionState(state,message,ready=false){
   if(['offline','unreachable','unexpected','verification'].includes(state))backupPlans.reachable=false;
@@ -115,15 +130,15 @@ async function checkConnection(){
     const session=await api('session');csrf=session.csrf;
     connectionState('connected','管理连接正常，正在读取运行状态。',true);
     if(!loggedIn)await showShell();else await refresh();
-  }catch(error){if(!loggedIn)$('login-error').textContent=error.status===401?'':error.message;else notice(error.message,true);}
+  }catch(error){if(!loggedIn)$('login-error').textContent=error.status===401?'':error.message;else if(connection.ready)notice(error.message,true);else $('notice').dataset.connectionError='yes';}
   finally{checkingConnection=false;}
 }
-function showLogin(){if(typeof resetTemporary==='function')resetTemporary();if(typeof resetBuildConfig==='function')resetBuildConfig();if(typeof resetStation==='function')resetStation();if(typeof resetProtection==='function')resetProtection();if(typeof resetCodeSync==='function')resetCodeSync();if(typeof resetServiceHub==='function')resetServiceHub();if(typeof resetResources==='function')resetResources();githubEpoch++;githubData.reachable=false;githubData.projects=[];githubData.notifications=[];githubData.editing=null;githubData.webhooks=null;githubData.triage=null;githubData.issueEditing=null;githubData.backfillProject=null;preflight.cancelled=true;backupPlans.reachable=false;clearCredentials();instanceDetail=null;loggedIn=false;csrf='';$('shell').classList.add('hidden');$('login').classList.remove('hidden');$('confirm-dialog').close();$('detail-dialog').close();$('plan-dialog').close();editingPlan=null;}
+function showLogin(){closeNotice();$('notice').dataset.connectionError='';if(typeof resetTemporary==='function')resetTemporary();if(typeof resetBuildConfig==='function')resetBuildConfig();if(typeof resetStation==='function')resetStation();if(typeof resetProtection==='function')resetProtection();if(typeof resetCodeSync==='function')resetCodeSync();if(typeof resetServiceHub==='function')resetServiceHub();if(typeof resetResources==='function')resetResources();githubEpoch++;githubData.reachable=false;githubData.projects=[];githubData.notifications=[];githubData.editing=null;githubData.webhooks=null;githubData.triage=null;githubData.issueEditing=null;githubData.backfillProject=null;preflight.cancelled=true;backupPlans.reachable=false;clearCredentials();instanceDetail=null;loggedIn=false;csrf='';$('shell').classList.add('hidden');$('login').classList.remove('hidden');$('confirm-dialog').close();$('detail-dialog').close();$('plan-dialog').close();editingPlan=null;}
 async function showShell(){loggedIn=true;$('login').classList.add('hidden');$('shell').classList.remove('hidden');await refresh();if(current==='ssh-tunnel'&&loggedIn)await loadTunnelManager();if(current==='preflight'&&loggedIn)await loadPreflight();if(current==='backup-plans'&&loggedIn)await loadBackupPlans();if(current==='image-versions'&&loggedIn)await loadImageVersions();if(loggedIn)await loadGithubSummary();if(current==='github'&&loggedIn)await loadGithub();if(current==='instances'&&selectedInstance)await loadInstance(selectedInstance,instanceModule);}
 async function refresh(){
   if(!loggedIn||refreshing)return;refreshing=true;$('refresh').disabled=true;
-  try{const wasBusy=busy();const responses=await Promise.allSettled([api('snapshot'),api('jobs'),api('audit'),api('backups'),api('instances')]);const failed=responses.find(r=>r.status==='rejected');if(failed)throw failed.reason;const results=responses.map(r=>r.value);if(!loggedIn)return;snapshot=results[0];jobs=results[1].jobs;audit=results[2].events;backupData=results[3];instanceList=results[4].instances;connection.lastRead=Date.now();connectionState('connected','管理连接正常',true);$('revision').textContent='Git '+snapshot.revision.slice(0,12)+' · Docker '+snapshot.engine.Version;render();const tracked=jobs.find(j=>j.id===trackedJob);if(tracked && tracked.state!=='running'){notice(tracked.state==='success'?'操作完成，请在操作记录中查看实际结果。':'操作未成功，请在操作记录中查看原因。',tracked.state!=='success');trackedJob=null;}else if(busy())notice('有操作正在执行。结果会自动更新，可在操作记录中查看。');else if(wasBusy)notice(jobs[0]?.state==='success'?'操作完成，请在操作记录中查看实际结果。':'操作未成功，请在操作记录中查看原因。',jobs[0]?.state!=='success');else if($('notice').dataset.connectionError==='yes'){notice('连接已恢复；仅恢复状态读取，请在操作记录中核对结果。');$('notice').dataset.connectionError='';}}
-  catch(error){notice(error.message,true);$('notice').dataset.connectionError='yes';if(loggedIn)render();}finally{refreshing=false;$('refresh').disabled=false;}
+  try{const wasBusy=busy();const responses=await Promise.allSettled([api('snapshot'),api('jobs'),api('audit'),api('backups'),api('instances')]);const failed=responses.find(r=>r.status==='rejected');if(failed)throw failed.reason;const results=responses.map(r=>r.value);if(!loggedIn)return;snapshot=results[0];jobs=results[1].jobs;audit=results[2].events;backupData=results[3];instanceList=results[4].instances;connection.lastRead=Date.now();connectionState('connected','管理连接正常',true);$('revision').textContent='Git '+snapshot.revision.slice(0,12)+' · Docker '+snapshot.engine.Version;render();const recovered=$('notice').dataset.connectionError==='yes';$('notice').dataset.connectionError='';const tracked=jobs.find(j=>j.id===trackedJob);if(tracked && tracked.state!=='running'){notice(tracked.state==='success'?'操作完成，请在操作记录中查看实际结果。':'操作未成功，请在操作记录中查看原因。',tracked.state!=='success');trackedJob=null;}else if(busy()){if(!wasBusy)notice('有操作正在执行。结果会自动更新，可在操作记录中查看。');}else if(wasBusy)notice(jobs[0]?.state==='success'?'操作完成，请在操作记录中查看实际结果。':'操作未成功，请在操作记录中查看原因。',jobs[0]?.state!=='success');else if(recovered&&$('notice-box').hidden)notice('连接已恢复');}
+  catch(error){if(connection.ready)notice(error.message,true);else $('notice').dataset.connectionError='yes';if(loggedIn)render();}finally{refreshing=false;$('refresh').disabled=false;}
   if(['source-protection','code-sync'].includes(current)&&loggedIn&&typeof loadProtection==='function')await loadProtection();
   if(current==='code-sync'&&loggedIn&&typeof loadCodeSync==='function')await loadCodeSync();
   if(['projects','service-hub','sites','overview'].includes(current)&&loggedIn&&typeof loadServiceHub==='function')await loadServiceHub();
