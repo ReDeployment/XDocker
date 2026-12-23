@@ -62,6 +62,18 @@ def preview(records,settings,drills=None):
     return result
 
 
+def project_rows(report, config):
+    overrides = config.get('estimates', {}) if config.get('catalog') == report.get('catalog') else {}
+    for item in report['projects']:
+        path = item['dir']
+        rule = scope.effective_policy(item, config)
+        totals = overrides.get(path, item.get('totals'))
+        if totals and rule['mode'] == 'default_off':
+            totals = scope.inactive_totals(totals)
+        yield dict(item, category=scope.classification(item), policy=rule,
+                   version=(totals or {}).get('version',''), totals=totals)
+
+
 def register_source_protection(app, state, audit):
     base=Path(state)/'source-protection'
 
@@ -84,17 +96,6 @@ def register_source_protection(app, state, audit):
     def rules():
         f = base/'scope.json'
         return scope.checked(read_json(f)) if f.exists() or f.is_symlink() else scope.EMPTY
-
-    def project_rows(report, config):
-        overrides = config.get('estimates', {}) if config.get('catalog') == report.get('catalog') else {}
-        for item in report['projects']:
-            path = item['dir']
-            rule = scope.effective_policy(item, config)
-            totals = overrides.get(path, item.get('totals'))
-            if totals and rule['mode'] == 'default_off':
-                totals = scope.inactive_totals(totals)
-            yield dict(item, category=scope.classification(item), policy=rule,
-                       version=(totals or {}).get('version',''), totals=totals)
 
     def business():
         try:

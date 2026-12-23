@@ -35,7 +35,9 @@ def catalog(state):
             if project not in index['names']:
                 continue
             group = org['members'].get(project, '_none')
-            projects[project] = dict(id=project, name=r['name'], group=group, directory=r['directory'],
+            leaf = Path(r['directory'] or '').name
+            role = '插件源码' if leaf.startswith(('com.powerx.plugin.', 'com.powerx.plugins.')) else ''
+            projects[project] = dict(id=project, name=r['name'], group=group, directory=r['directory'], role=role,
                                      workspace=org['groups'].get(group, {}).get('name', '未分组'),
                                      stamp=digest(encode(list(r)).encode()), executors=[])
     return projects, index

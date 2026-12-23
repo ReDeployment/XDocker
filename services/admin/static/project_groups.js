@@ -2,9 +2,10 @@
 // Each project has a single reporting owner. Its tags never affect totals.
 const groupUI={team:'',tag:''};
 const pgSignals={repository:'同一 Git 远端',directory:'同一源码目录',workspace:'同一命名工作空间',identifier:'项目或插件标识相近',service:'共用服务监控分组'};
-const groupTabs={groups:'项目组',list:'项目列表',suggestions:'关联建议',rules:'识别规则'};
+const groupTabs={overview:'项目概览',list:'项目列表',issues:'待整改',rules:'项目规范'};
 function clearProjectGroups(){
   groupUI.team=groupUI.tag=groupUI.html='';
+  resetProjectCenter();
   $('pg-dialog')?.close();
 }
 function teamOptions(org){
@@ -28,19 +29,7 @@ function filteredCatalog(data){
   const org=data.identity?.org;
   return projectCatalog(data).filter(p=>!org||(matchesTeam(org,p.id,groupUI.team)&&(!groupUI.tag||org.tags[p.id]?.includes(groupUI.tag))));
 }
-function projectBadges(data,id){
-  const org=data.identity?.org;
-  if(!org)return '';
-  return `<small class="pg-badges">${badge(teamName(org,id),org.members[id]?'blue':'')}${(org.tags[id]||[]).map(tag=>badge(tag)).join('')}</small>`;
-}
 function groupTagAction(data,id){return data.identity?.org?pgButton('tags','标签',id,!data.operations_enabled):'';}
-function catalogToolbar(data){
-  const org=data.identity?.org;
-  if(!org)return '';
-  const tags=[...new Set(Object.values(org.tags).flat())].sort();
-  const picker=tags.length?`<label class="pg-picker">标签<select id="pg-tag"><option value="">全部标签</option>${pgOptions(Object.fromEntries(tags.map(tag=>[tag,tag])),groupUI.tag)}</select></label>`:'';
-  return `<div class="pg-bar">${groupPicker('pg-team',org,groupUI.team)}${picker}${pgButton('assign','批量归组','',!data.operations_enabled)}</div>`;
-}
 function describePolicy(rule){
   if(!rule)return '跟随节点';
   return rule.enabled?buildTypes(rule.kinds)+' · '+buildWait(rule.wait):'暂停接收';
@@ -90,23 +79,30 @@ function projectSection(data){
     if(org&&groupUI.tag&&!Object.values(org.tags).flat().includes(groupUI.tag))groupUI.tag='';
     return registeredProjectsPanel(data);
   }
-  if(!org)return '<p class="empty">暂未读取到项目组。</p>';
-  if(view==='groups')return groupsPanel(data,org);
-  if(view==='suggestions')return suggestionPanel(data,org);
-  return panel('识别规则','手动归组优先。调整规则只影响建议，已保存的项目组保持不变。',
+  if(!org&&['groups','suggestions','rules'].includes(view))return '<p class="empty">暂未读取到项目组。</p>';
+  if(view==='groups')return '<a class="pc-back" href="#projects/list">← 返回项目列表</a>'+groupsPanel(data,org);
+  if(view==='suggestions')return '<a class="pc-back" href="#projects/issues">← 返回待整改</a>'+suggestionPanel(data,org);
+  if(view!=='rules')return projectScreen(data,view);
+  return projectStandards(data)+panel('Workspace 识别规则','手动归组优先。调整规则只影响建议，已保存的项目组保持不变。',
     `<ul class="pg-rules">${Object.entries(pgSignals).map(([id,title])=>`<li>${title}${org.signals.includes(id)?badge('已启用','good'):badge('已关闭')}</li>`).join('')}</ul>`,
     pgButton('signals','调整识别规则','',!data.operations_enabled));
 }
 function renderProjectSection(body,alerts){
   const view=moduleViews.projects;
-  const active=document.activeElement, focus=active?.id;
-  const content=view==='list'?`<div id="project-catalog">${body}</div>`:body;
+  const focus=document.activeElement?.id;
+  const active=({groups:'list',suggestions:'issues',detail:'list'})[view]||view;
   const tabs=Object.entries(groupTabs).map(([key,label])=>({key,label}));
-  const html=`<div class="hub-workspace project-center">${alerts}${verticalTabs('projects','项目管理',tabs,view,content)}</div>`;
+  const notes=serviceHubUI.data?pcNotices(serviceHubUI.data):'';
+  const content='<div id="project-catalog">'+notes+body+'</div>';
+  const viewBody=view==='detail'?content:verticalTabs('projects','项目管理',tabs,active,content);
+  const html='<div class="hub-workspace project-center">'+alerts+viewBody+'</div>';
   if($('content').firstElementChild?.classList.contains('project-center')&&groupUI.html===html)return;
+  const open=[...document.querySelectorAll('.project-center details[open][id]')].map(el=>el.id);
   groupUI.html=html;
   $('content').innerHTML=html;
-  if(focus&&focus.startsWith('view-projects-'))$(focus)?.focus({preventScroll:true});
+  for(const id of open)if($(id))$(id).open=true;
+  if(focus&&$(focus)?.closest('.project-center'))$(focus).focus({preventScroll:true});
+  projectFocus();
 }
 function buildGroupPanel(d){
   if(!d.org||buildUI.owner)return '';
@@ -141,10 +137,10 @@ function groupDialog(button, data){
     const creating=action==='save', suggested=action==='suggest';
     const ids=suggested?suggestion.candidates:Object.keys(names);
     const choices=Object.fromEntries(Object.entries(groups).map(([k,g])=>[k,g.name]));
-    const defaultKey=creating?id:suggested?suggestion.target||'_new':groupUI.team==='_none'?'':groupUI.team;
+    const defaultKey=action==='assign'&&id?org.members[id]||'_new':creating?id:suggested?suggestion.target||'_new':groupUI.team==='_none'?'':groupUI.team;
     const targets={...choices,_new:'新建项目组'};
     if(!suggested)targets._none='移出当前组';
-    const selected=p=>suggested||(creating?!!id&&org.members[p]===id:!!groupUI.team&&matchesTeam(org,p,groupUI.team));
+    const selected=p=>action==='assign'&&id?p===id:suggested||(creating?!!id&&org.members[p]===id:!!groupUI.team&&matchesTeam(org,p,groupUI.team));
     body=`${creating?'':`<label>目标项目组<select name="targetGroup">${pgOptions(targets,defaultKey||'_new')}</select></label>`}
       <label data-new-name>组名称<input name="title" maxlength="48" required value="${esc(team?.name||'')}" placeholder="例如 AI Craft"></label>
       <label>选择成员<input type="search" placeholder="搜索项目名称或标识" data-member-search></label>
@@ -274,7 +270,7 @@ document.addEventListener('click',event=>{
   if(!button||button.disabled||!loggedIn||$('pg-dialog'))return;
   const {pg,pgId}=button.dataset;
   if(pg==='members'){
-    groupUI.team=pgId;groupUI.tag='';
+    resetProjectFilters('list');groupUI.team=pgId;
     selectViewModule('projects','list');
   }else if(pg==='scan'){
     delete serviceHubUI.data.suggestions;
@@ -287,6 +283,7 @@ document.addEventListener('change',event=>{
     buildUI.team=event.target.value;
     renderBuildConfig(true);
   }else if(key==='pg-team'||key==='pg-tag'){
+    projectUI.list.page=1;
     if(key==='pg-team')groupUI.team=event.target.value;
     else groupUI.tag=event.target.value;
     renderServiceHubPage();

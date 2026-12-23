@@ -24,8 +24,10 @@ async function loadServiceHub(){
  serviceHubUI.pendingRequest=new Promise(resolve=>{completed=resolve;});
  const catalog=current==='projects';
  const inspect=current==='service-hub'&&moduleViews['service-hub']==='services';
+ const assess=catalog&&needsAssessment(serviceHubUI.data);
  const suggest=catalog&&moduleViews.projects==='suggestions'&&!serviceHubUI.data?.suggestions;
- try{const data=await api(inspect?'service-hub?project_services=1':catalog?'service-hub?links=1'+(suggest?'&suggestions=1':''):'service-hub');
+ try{const data=await api(inspect?'service-hub?project_services=1':catalog?'service-hub?links=1'+(suggest?'&suggestions=1':'')+(assess?'&assessment=1':''):'service-hub');
+   if(catalog)carryAssessment(data,serviceHubUI.data,assess);
    if(catalog&&!suggest&&data.identity?.org?.revision===serviceHubUI.data?.identity?.org?.revision)
      data.suggestions=serviceHubUI.data?.suggestions;
    if(inspect&&!data.project_services)data.project_services={candidates:{},unavailable:['unsupported']};
@@ -227,40 +229,6 @@ function projectHealth(project){
 
 const projectCatalog=data=>data.project_groups||data.projects;
 
-function registeredProjectsPanel(data){
- const applied=data.gateway?.runtime_verified&&data.gateway.fingerprint===data.gateway.applied_fingerprint;
- const delivery={external:'项目自行部署',source:'源码构建',binary:'二进制',image:'容器镜像'};
- const hasFailedCheck=project=>{
-   const observation=project.health||project.last_health;
-   return Boolean(observation&&observation.state!=='healthy');
- };
- const entryById=new Map(data.projects.map(p=>[p.id,p]));
- const projects=filteredCatalog(data).sort((a,b)=>Number(hasFailedCheck(b))-Number(hasFailedCheck(a)));
- const rows=projects.map(p=>{
-   const entries=(p.entries||[p]).map(e=>entryById.get(e.id));
-   const failed=entries.find(hasFailedCheck);
-   const multi=entries.length>1;
-   const pending=Object.entries(data.identity?.ambiguous||{}).some(([k,list])=>list.includes(p.id)&&!Object.hasOwn(data.identity.manual,k));
-   const links=hubButton(pending?'核对关联':'项目关联',{links:p.id},!data.identity);
-   const viewEntries=`<a href="#sites/overview" data-hub-site-project="${esc(p.id)}">管理 ${entries.length} 个入口 →</a>`;
-   const suggested=!!p.merge_candidates?.length;
-   const merge=projects.length>1&&p.merge_candidates
-     ?hubButton(suggested?'合并项目登记':'手动归并',{'merge-project':p.id,...(suggested?{}:{'merge-manual':'yes'})},
-       !data.configuration_writable):'';
-   return `<tr>
-   <td class="hub-project-name"><strong>${esc(p.name)}</strong><small>${esc(p.id)}</small>${projectBadges(data,p.id)}${p.directory?`<small>${esc(p.directory)}</small>`:''}</td>
-   <td>${multi?viewEntries:hubEntry(p,data,applied)+`<small>${esc(hubEndpoint(p.endpoint,data))}</small>`}</td>
-   <td>${multi?(failed?`<small>${esc(failed.domain)}</small>`+projectHealth(failed):'请到网站入口检查'):projectHealth(p)}${p.monitor?`<small>资源分组：${esc(p.monitor)}</small>`:''}</td>
-   <td>${esc(delivery[p.delivery])}</td>
-   <td><div class="actions">${multi?'':hubButton('检查连接',{health:p.id},!data.configuration_writable)}${hubButton('编辑',{edit:p.id},!data.configuration_writable)}${links}${groupTagAction(data,p.id)}${merge}${p.monitor?'<a href="#resources/apps">查看资源</a>':''}</div></td>
-   </tr>`;
- });
- const list=rows.length?table(['项目','域名 / 目标','连接检查','交付方式','操作'],rows):
-   '<p class="empty">'+(projectCatalog(data).length?'没有符合筛选条件的项目。':'尚未登记项目')+'</p>';
- const add=hubButton('登记项目',{edit:'new'},!data.configuration_writable||!Object.keys(data.endpoints).length);
- return panel('项目登记',`共 ${projects.length} 个项目`,catalogToolbar(data)+`<div class="hub-project-list">${list}</div>`,add);
-}
-
 function boundSystemServices(data){
  const bindings=[];
  for(const project of projectCatalog(data)){
@@ -393,7 +361,7 @@ function renderServiceHubPage(){
  const alerts=(serviceHubUI.error?hubButton('重试',{refresh:'yes'}):'')+errors.map(e=>`<div class="hub-alert" role="alert">${esc(hubText(e))}</div>`).join('');
  if(projectEntry){
    renderProjectSection(body,alerts);
-   if(d&&(d.identity===undefined||(moduleViews.projects==='suggestions'&&d.identity?.org&&!d.suggestions))&&!serviceHubUI.loading&&!serviceHubUI.error)loadServiceHub();
+   if(d&&(d.identity===undefined||d.assessmentInvalid||(moduleViews.projects==='suggestions'&&d.identity?.org&&!d.suggestions))&&!serviceHubUI.loading&&!serviceHubUI.error)loadServiceHub();
    if(serviceHubUI.lastView!=='projects')document.querySelector('.project-center').scrollIntoView({block:'start'});
    serviceHubUI.lastView='projects';
    return;
@@ -811,7 +779,7 @@ document.addEventListener('submit',async event=>{
   else if(e.kind==='gateway')await api('service-hub/gateway/apply',{fingerprint:e.plan.fingerprint,confirmation:v.confirmation});
   else if(e.kind==='remove')await api('service-hub/projects/'+e.id+'/remove',{revision:e.revision,confirmation:v.confirmation});
   else await api(serviceTarget(e.id,e.alias)+'/action',{action:v.action,revision:e.status.revision,policy_sha256:e.status.policy_sha256,observation:e.status.observation,confirmation:v.confirmation,idempotency_key:e.idempotency_key});
-  if(e.kind==='project')delete serviceHubUI.drafts[e.draftKey];serviceHubUI.editor=null;$('hub-dialog').close();await loadServiceHub();notice(message||(e.kind==='project'?'项目接入已保存，应用启动方式保持独立。':'操作结果已返回，请继续核对入口和业务健康。'));
+  if(e.kind==='project')delete serviceHubUI.drafts[e.draftKey];serviceHubUI.editor=null;$('hub-dialog').close();if(current==='projects')serviceHubUI.data.assessmentInvalid=true;await loadServiceHub();notice(message||(e.kind==='project'?'项目接入已保存，应用启动方式保持独立。':'操作结果已返回，请继续核对入口和业务健康。'));
  }catch(error){$('hub-form-error').textContent=hubText(error.message);}
  finally{serviceHubUI.busy=false;event.submitter.disabled=false;if(current==='service-hub'||current==='projects')renderServiceHubPage();if(current==='sites')renderSitesPage();if(current==='overview')render();}
 });

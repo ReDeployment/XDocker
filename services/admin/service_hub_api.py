@@ -25,6 +25,9 @@ def register_service_hub(app,state,audit,redactor,domains):
             value['batch_read_grants_available'] = True
             if request.args.get('links') == '1':
                 value['identity'] = identities(app, detail=True)
+                if request.args.get('assessment') == '1' and value['native']:
+                    from project_health import assessment
+                    value['assessment'] = assessment(state, value)
                 if request.args.get('suggestions') == '1':
                     value['suggestions'] = suggestions(value['identity'], value['projects'])
             if request.args.get('project_services') == '1' or request.args.get('groups') == '1':

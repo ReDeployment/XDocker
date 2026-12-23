@@ -90,6 +90,9 @@ static/**
 !static/temporary.css
 !project_identity.py
 !project_groups.py
+!project_health.py
+!static/project_center.js
+!static/project_center.css
 !static/project_groups.js
 !static/project_groups.css
 !static/workstation.js

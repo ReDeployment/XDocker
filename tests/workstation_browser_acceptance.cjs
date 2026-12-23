@@ -136,12 +136,21 @@ for(const w of [1440,390,320]){
  assert.equal(await $('#station-queue').evaluate(form=>form.checkValidity()),false);
  await click('[data-station-reset]');await wait('#station-queue');assert.match(await pager(),/共 152 项/);
  await p.evaluate(()=>location.hash='service-hub/projects');
- await wait('[data-hub-links="court"]:enabled');assert.ok(p.url().endsWith('#projects'));
+ await wait('[data-pc-filter="list"]');assert.ok(p.url().endsWith('#projects'));
+ await layout('project-overview');
+ await click('[data-pc-filter="list"]');await wait('#project-court');
+ await $('#pc-search').fill('court');await click('#pc-filters .primary');
+ await click('#project-court');await wait('#pc-detail-title');await layout('project-detail');
+ await click('.pc-sections [href$="/health"]');await click('[data-pc-prompt]');
+ await wait('#project-prompt[open]');assert.match(await $('#project-prompt textarea').inputValue(),/court/);
+ await click('#project-prompt button');await click('.pc-back');
+ await wait('#project-court');assert.equal(await $('#pc-search').inputValue(),'court');
+ await click('#tools-court summary');await wait('[data-hub-links="court"]:enabled');
  await layout('projects');await click('[data-hub-links="court"]');await wait('#hub-alias-form');await layout('links');
  await click('[data-add-alias]');assert.equal(await $('[name=aliases]').inputValue(),'com.powerx.plugin.court');
  await click('dialog[open] [data-station-project][href$="queue"]');await wait('#station-queue');assert.match(await pager(),/共 75 项/);
- await p.evaluate(()=>location.hash='projects');
- await click('[data-hub-links="court"]:enabled');
+ await p.evaluate(()=>location.hash='projects/list');
+ await click('#tools-court summary');await click('[data-hub-links="court"]:enabled');
  await click('dialog[open] [data-project-services]');
  await wait('[data-hub-all-projects]');
  assert.equal(await $('[data-service-project]').count(),1);
@@ -150,7 +159,7 @@ for(const w of [1440,390,320]){
  await p.evaluate(()=>location.hash='projects/suggestions');
  await wait('[data-pg=suggest]');await layout('suggestions');
  await click('[data-pg=suggest]');await wait('#pg-dialog');await click('[data-dismiss]');
- await click('#view-projects-groups');await wait('[data-pg=save]');await layout('groups');
+ await click('#view-projects-list');await click('[href="#projects/groups"]');await wait('[data-pg=save]');await layout('groups');
  const modalSave=async()=>{
    await click('#pg-dialog [type=submit]');
    await p.waitForSelector('#pg-dialog',{state:'detached'});

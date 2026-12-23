@@ -126,17 +126,24 @@ function reviewProjects(rows){
   const report=tempUI.data.directory;
   const hints=report?.report&&directoryLive(report,report.report)?report.report.items.filter(i=>i.hint&&rows.some(r=>r.id===i.item&&r.path===i.path)):[];
   const routes=rows.filter(r=>r.routing?.candidates?.length);
-  const suggested=projects.filter(p=>assigned.length?p.id===assigned[0]:routes.length?routes.every(r=>r.routing.candidates.includes(p.id)):hints.length?hints.some(i=>i.hint.project===p.id):scopes.length===1&&p.group===scopes[0]);
+  const suggested=projects.filter(p=>assigned.length?assigned.includes(p.id):routes.length?routes.every(r=>r.routing.candidates.includes(p.id)):hints.length?hints.some(i=>i.hint.project===p.id):scopes.length===1&&p.group===scopes[0]);
   const rest=projects.filter(p=>!suggested.includes(p));
-  const opts=(items)=>items.map(p=>`<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.id)}</option>`).join('');
+  const grouped=new Map();
+  for(const p of rest){
+    const key=p.workspace||'未分组';
+    if(!grouped.has(key))grouped.set(key,[]);
+    grouped.get(key).push(p);
+  }
+  const opts=(items)=>items.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}${p.role?' · '+esc(p.role):''} · ${esc(p.id)}</option>`).join('');
   const name=assigned.length?'登记匹配':hints.length||routes.length?'目录体检提供的线索，需核对':'同一 Workspace 的项目，需核对';
-  const notice=suggested.length?`<small class="tmp-wide">${name} · ${suggested.map(p=>esc(p.name)+' ('+esc(p.id)+')').join('、')}</small>`:
+  const notice=suggested.length?`<small class="tmp-wide">${name} · ${suggested.map(p=>esc(p.workspace||'未分组')+' / '+esc(p.name)+(p.role?' · '+esc(p.role):'')+' ('+esc(p.id)+')').join('、')}</small>`:
     routes.length>1?'<small class="tmp-wide tmp-review-warning">这些目录没有共同的归属线索，请按实际项目拆分复核。</small>':'';
   return `${notice}<label class="tmp-wide">责任项目<select name="project" required>
     <option value="">请选择核实过的主项目</option>
     ${suggested.length?`<optgroup label="${name}">${opts(suggested)}</optgroup>`:''}
-    <optgroup label="其他已登记项目">${opts(rest)}</optgroup>
-  </select></label>`;
+    ${[...grouped].sort(([a],[b])=>a.localeCompare(b)).map(([workspace,list])=>`<optgroup label="${esc(workspace)}">${opts(list)}</optgroup>`).join('')}
+  </select></label>
+  <small class="tmp-wide">归属不清时，请先<a target="_blank" rel="noopener" href="#projects/${suggested.length===1?'detail/'+esc(suggested[0].id)+'/source':'list'}">核对项目登记 ↗</a>，再返回这里确认。</small>`;
 }
 function reviewDraft(result,rows,ids,file){
   const ui=tempUI;
