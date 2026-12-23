@@ -109,6 +109,7 @@ function directoryPanel(view,data){
   const info=notes.length?`<p class="station-alert" role="alert">${notes.map(esc).join(' · ')}</p>`:'';
   let body;
   if(view==='standards')body=directoryStandards(d,data);
+  else if(view==='report'&&!r&&data.report?.at)body='<p class="dir-note">等待首次目录体检，以下仅显示现有盘点。规范检查结果生成后将补充问题和依据。</p>'+tempRows(data.report.rows,view);
   else if(failed&&!r)body='';
   else if(!r)body=panel('等待首次目录体检','已启用的采集节点会在下一次盘点生成报告。',
     `<p class="dir-note">${st.started||st.requested?'正在排队或执行，完成后自动显示结果。':data.writable?'可点上方「立即体检」提前检查。刷新记录只读取已有结果。':'当前为只读模式，请等待自动盘点。'}</p>`);
