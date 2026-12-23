@@ -67,6 +67,13 @@ def protected(base, now):
     config = source_scope.checked(read_json(f)) if f.exists() or f.is_symlink() else source_scope.EMPTY
     disks = ('backup1', 'backup2')
     latest = {d: report['latest'].get(d) or {} for d in disks}
+    # A drill must cover the exact disk and both halves of its latest snapshot.
+    verified = {}
+    for disk, rec in latest.items():
+        pair = rec.get('snapshots') or {}
+        if pair.get('source') and pair.get('private'):
+            verified[disk] = max((d['at'] for d in report.get('drills', [])
+                                  if d['disk'] == disk and d['snapshots'] == pair), default=None)
     rows = {}
     for row in project_rows(report, config):
         directory = row['dir']
@@ -77,6 +84,7 @@ def protected(base, now):
                     rec.get('scope_versions', {}).get(directory, '') == row['version']):
                 pairs[disk] = rec['finished']
         rows[directory] = dict(mode=mode, snapshots=pairs, off=mode in source_scope.OFF,
+                               verified={d: verified[d] for d in pairs if verified.get(d)},
                                **{k: row.get(k) for k in ('changed', 'ahead', 'remote', 'incomplete')})
     return dict(rows=rows, scanned=report.get('scanned'), enabled=report['enabled'],
                 current=0 <= now-report['heartbeat'] < 900,

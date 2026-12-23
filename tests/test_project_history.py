@@ -76,13 +76,19 @@ class ProjectHistoryTests(unittest.TestCase):
         folder.chmod(0o700)
         path = str(self.hub.root.parent/'com.powerx.plugin.craft')
         from host_metrics import atomic_json
-        rec = dict(finished=self.now, paths=[path],scope_versions={path:'v1'})
+        pair = dict(source='private-source-id', private='private-config-id')
+        rec = dict(finished=self.now, paths=[path],scope_versions={path:'v1'}, snapshots=pair)
         atomic_json(folder/'report.json',dict(enabled=True, heartbeat=self.now,
             projects=[dict(dir=path, selected=2, totals={'version':'v1'}, changed=2, ahead=1),
                       dict(dir='/private/not-registered',changed=33)],
+            drills=[dict(disk='backup1', snapshots=pair, at=self.now),
+                    dict(disk='backup1', snapshots=dict(pair, private='other'), at=self.now+1),
+                    dict(disk='backup2', snapshots=pair, at=self.now+2)],
             errors={'backup2':'internal detail'}, latest={'backup1':rec,'backup2':dict(rec,scope_versions={path:'v0'})}))
         data = self.client.get('/api/service-hub?links=1&assessment=1').json['assessment']['backup']
         self.assertEqual(data['projects']['craft']['snapshots'], {'backup1':self.now})
+        self.assertEqual(data['projects']['craft']['verified'], {'backup1':self.now})
+        self.assertNotIn('private-config-id', json.dumps(data))
         self.assertEqual(data['errors'],['backup2'])
         self.assertNotIn('/private/',json.dumps(data))
         self.assertNotIn('internal detail',json.dumps(data))

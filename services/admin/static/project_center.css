@@ -42,11 +42,10 @@
 .pc-tools summary,.pc-button{display:inline-flex;align-items:center;cursor:pointer;border:1px solid #dbe3ee;padding:7px 12px;font-size:13px;border-radius:8px;background:white;list-style:none}
 .pc-tools summary::-webkit-details-marker{display:none}
 .pc-tools summary:after{content:'⌄';margin-left:5px}
-.pc-row:has(.pc-tools[open]){grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto}
 .pc-row:has(.pc-tools[open])>.pc-actions{display:contents}
 .pc-row:has(.pc-tools[open]) .pc-tools{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .pc-tools[open] summary{background:#eff5ff;color:#164fb7}
-.pc-sections{border-bottom:1px solid var(--line);gap:4px}
+#project-catalog .pc-sections{flex-flow:row wrap;justify-content:flex-start;margin:0;border-bottom:1px solid var(--line);gap:4px}
 .pc-sections a{padding:9px 12px;border-radius:7px}
 .pc-sections a[aria-current]{background:#eaf1ff;font-weight:600}
 .pc-fields{display:grid;grid-template-columns:minmax(95px,18%) minmax(0,1fr);margin:0;padding:4px var(--pc-pad);line-height:1.7;font-size:14px}
@@ -85,3 +84,48 @@
 .pc-progress form{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
 .pc-progress label{display:grid;gap:6px;margin:0;min-width:0}
 .pc-progress select,.pc-progress button{height:40px;border:1px solid #d5dfef;border-radius:8px;padding:8px 10px;background:white;font:inherit;color:inherit}
+
+/* Shared grid keeps status columns aligned across Workspace sections. */
+.pc-columns,.pc-list-row{
+  display:grid;align-items:center;gap:8px;
+  grid-template-columns:minmax(0,1.95fr) repeat(4,minmax(82px,1fr)) 136px;
+  padding-inline:var(--pc-pad);
+}
+.pc-columns{font-size:12px;color:#526783;background:#f8faff;font-weight:600;line-height:40px;border-top:1px solid var(--line)}
+.pc-columns span:last-child{text-align:right;padding-right:4px}
+.pc-list-row>.pc-actions{gap:6px}
+.pc-list-row .pc-button,.pc-list-row .pc-tools summary{padding-inline:9px}
+.pc-status{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:36px;width:fit-content;max-width:100%;font-size:13px}
+.pc-list-row .pc-status>span{display:none}
+.pc-state{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:20px;font-weight:600;padding:4px 9px;border-radius:7px;background:#f0f3f8;color:#586882}
+.pc-state::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.pc-state-ok{color:#087459;background:#e7f7f0}
+.pc-state-attention{color:#935000;background:#fff3de}
+.pc-state-critical{color:#b5271a;background:#ffebe9}
+.pc-state-unknown{color:#536680;background:#edf1f7}
+#project-catalog .pc-status:hover{text-decoration:none}
+.pc-status:hover .pc-state{box-shadow:0 0 0 1px currentColor}
+.pc-summary-checks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;padding:var(--pc-pad);padding-bottom:12px}
+#project-catalog .pc-summary-checks .pc-status{border-radius:9px;border:1px solid var(--line);padding:11px;width:100%;box-sizing:border-box;justify-content:space-between;color:var(--ink);font-weight:500}
+#project-catalog .pc-summary-checks .pc-status[aria-current]{background:#f3f7ff;border-color:#6595fb;box-shadow:inset 0 0 0 1px #6595fb}
+.pc-evidence{margin:0 var(--pc-pad) 8px;padding:14px 16px;border-radius:9px;background:#f6f9fe;color:#283c57;font-size:13px;line-height:1.65}
+.pc-evidence h4{margin:0 0 8px;font-size:14px;color:var(--ink)}
+.pc-evidence p{margin:6px 0}
+.pc-evidence ul{margin:6px 0 0;padding:0;list-style:none}
+.pc-evidence li{display:grid;grid-template-columns:minmax(90px,18%) minmax(0,1fr);gap:8px;padding-block:3px}
+.pc-evidence li span{color:#536783}
+.pc-evidence .pc-actions{margin-top:10px;gap:14px}
+@container projects (max-width:760px){
+  .pc-columns{display:none}
+  .pc-list-row,.pc-list-row:has(.pc-tools[open]){grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+  .pc-list-row .pc-title,.pc-list-row .pc-actions{grid-column:1/-1}
+  .pc-list-row .pc-actions,.pc-list-row:has(.pc-tools[open])>.pc-actions{display:flex;justify-content:flex-start}
+  .pc-list-row .pc-status>span{display:inline;color:#536783}
+  .pc-summary-checks{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container projects (max-width:460px){
+  .pc-list-row .pc-status,.pc-summary-checks .pc-status{flex-direction:column;align-items:flex-start;gap:3px}
+  .pc-evidence li{grid-template-columns:minmax(0,1fr);gap:0}
+  .pc-evidence{padding:12px}
+  #project-catalog .pc-sections{padding-block:8px}
+}

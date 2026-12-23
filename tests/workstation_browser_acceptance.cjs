@@ -141,6 +141,18 @@ for(const w of [1440,390,320]){
  await layout('project-overview');
  await click('[data-pc-filter="list"]');await wait('#project-court');
  await $('#pc-search').fill('court');await click('#pc-filters .primary');
+ assert.deepEqual(await p.locator('.pc-columns span').allTextContents(),['项目','项目规范','目录规范','源码保护','运行健康','操作']);
+ for(const [key,name] of Object.entries({identity:'项目规范',directory:'目录规范',protection:'源码保护',runtime:'运行健康'})){
+   const selector='#check-court-'+key;
+   const state=await $(selector+' strong').textContent();
+   if(key==='protection'||key==='directory')assert.equal(state,'待核实');
+   await click(selector);await wait('.pc-summary-checks [data-check="'+key+'"][aria-current]');
+   assert.equal(await $('.pc-evidence h4').textContent(),name+' · '+state);
+   assert.equal(await $('.pc-sections').evaluate(el=>getComputedStyle(el).flexDirection),'row');
+   await layout('check-'+key);
+   await click('.pc-back');await wait(selector);
+   assert.equal(await $('#pc-search').inputValue(),'court');
+ }
  await click('#project-court');await wait('#pc-detail-title');await layout('project-detail');
  await click('.pc-sections [href$="/health"]');await click('[data-pc-prompt]');
  await wait('#project-prompt[open]');assert.match(await $('#project-prompt textarea').inputValue(),/court/);
