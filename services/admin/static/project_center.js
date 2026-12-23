@@ -3,7 +3,7 @@
 const projectLevels={critical:'异常',attention:'待整改',unknown:'待核实',ok:'正常',disabled:'未启用'};
 const projectKinds={plugin:'插件',source:'源码项目',external:'自行部署',binary:'二进制',image:'容器镜像'};
 const projectCategories={path:'目录位置',shared:'共用目录',identity:'项目身份',group:'未分组',connection:'入口连接',backup:'源码保护',resources:'目录问题'};
-const projectSections={summary:'项目概况',source:'源码与目录',services:'服务与入口',resources:'开发与资源'};
+const projectSections={summary:'项目概况',source:'源码与目录',services:'服务与入口',resources:'开发与资源',followup:'跟进记录'};
 const projectDefaults=()=>({q:'',level:'',type:'',page:1});
 let projectUI;
 function resetProjectCenter(){
@@ -188,7 +188,7 @@ function pcEvidence(data,m,c){
     ${!m.enabled?'<p>项目已停用，以下仅保留登记与历史信息。</p>':notes.join('')}
     <ul>${facts.join('')}</ul>
     ${actions.size?`<div class="pc-actions">${[...actions].join('')}</div>`:''}
-    ${projectProgress(data,m)}</section>`;
+    </section>`;
 }
 function pcCheckPanel(data,m){
   const requested=location.hash.split('/')[4]||projectUI.checks.get(m.id);
@@ -322,7 +322,7 @@ function pcIssues(data,models){
   return panel('待整改','仅列已启用项目。过期连接记录可用「重新体检」更新。',
     pcFilters(data,'issues')+pcPage(rows,f,page=>page.map(m=>`<article class="pc-case">
       <div class="pc-heading"><strong>${pcLink(m.p,problemSection(m.problems[0]),m.p.name,`id="issue-${esc(m.id)}"`)} · ${esc(m.workspace)}</strong>
-        ${pcLink(m.p,problemSection(m.problems[0]),'查看依据与跟进')}</div>
+        ${pcLink(m.p,'followup','跟进记录',`id="followup-${esc(m.id)}"`)}</div>
       ${pcProblem(data,m,m.problems[0],true)}${m.progress?`<p class="pc-note">跟进进度 · ${progressStages[m.progress.stage]} · ${pcTime(m.progress.at)}</p>`:''}</article>`).join('')),
     `<div class="pc-actions"><a href="#projects/suggestions">Workspace 关联建议</a>${pcRefresh()}</div>`);
 }
@@ -397,9 +397,9 @@ function pcDetail(data,models){
   const active=Object.hasOwn(projectSections,key)?key:'summary';
   if(key==='health')history.replaceState(history.state,'',`#projects/detail/${id}/summary`);
   const tabs=Object.entries(projectSections).map(([k,title])=>pcLink(m.p,k,title,k===active?'aria-current="page"':'')).join('');
-  const section={summary:pcCheckPanel,source:pcSource,services:pcServices,resources:pcResources};
-  const team=m.group==='_none'?`<span>${esc(m.workspace)}</span>`:auditLink(m.group,m.workspace+' · 工作区体检','id="pc-workspace"');
-  const identity=`<span class="pc-identity"><span>${esc(m.id)}</span>${team}<span>${esc(projectKinds[m.kind]||'待核对')}</span>
+  const section={summary:pcCheckPanel,source:pcSource,services:pcServices,resources:pcResources,followup:projectProgress};
+  const report=m.group==='_none'?'':auditLink(m.group,'查看工作区体检报告','id="pc-workspace"');
+  const identity=`<span class="pc-identity"><span>${esc(m.id)}</span><span>${esc(projectKinds[m.kind]||'待核对')}</span><span>${esc(m.workspace)}</span>${report}
     ${pgButton('assign',m.group==='_none'?'分配工作区':'调整归属',m.id,!data.operations_enabled||!data.identity?.org)}</span>`;
   return back+panel(`<span id="pc-detail-title" tabindex="-1">${esc(m.p.name)}</span>${m.enabled?'':' '+pcBadge('disabled')}`,identity,
     `<nav class="pc-sections" aria-label="项目详情">${tabs}</nav>${section[active](data,m)}`,
@@ -497,7 +497,11 @@ document.addEventListener('input',e=>{
   if(e.target.id==='pc-search')projectUI[moduleViews.projects].draft=e.target.value;
 });
 document.addEventListener('change',e=>{
-  if(e.target.id==='pc-stage')projectUI.edits[e.target.form.dataset.owner]=e.target.value;
+  if(e.target.id==='pc-stage'){
+    projectUI.edits[e.target.form.dataset.owner]=e.target.value;
+    projectUI.followup=null;
+    e.target.form.parentElement.querySelector('p[role]')?.remove();
+  }
   const key=e.target.dataset.pcField;
   if(!key)return;
   const f=projectUI[moduleViews.projects];
@@ -533,16 +537,18 @@ document.addEventListener('click',event=>{
 const progressStages={sent:'已转交项目',investigating:'核查中',reported:'已处理，待复查',keep:'项目建议保留',reviewed:'已复查'};
 function projectProgress(data,m){
   const history=data.assessment?.progress?.[m.id];
-  if(!history)return '<p class="pc-note">暂时无法读取整改进度。</p>';
-  const top=history[0], timeline=history.map(i=>`<li>${pcTime(i.at)} · ${progressStages[i.stage]}</li>`).join('');
-  const selected=projectUI.edits[m.id]||'';
-  return `<details class="pc-progress" id="progress-${esc(m.id)}">
-    <summary>项目跟进记录 · ${top?progressStages[top.stage]+' · '+pcTime(top.at):'尚未登记'}</summary>
-    <p>四项检查共用此项目的跟进记录。登记进度后，请重新体检。</p>
+  if(!history)return '<p class="pc-note" role="alert">跟进记录读取失败，请点击页头的「刷新」重试。</p>';
+  const feedback=projectUI.followup?.id===m.id?projectUI.followup:null;
+  const top=history[0], selected=projectUI.edits[m.id]||'';
+  const timeline=history.map(i=>`<li><strong>${progressStages[i.stage]}</strong><span>${pcTime(i.at)}</span></li>`).join('');
+  return `<section class="pc-progress" aria-label="项目跟进记录">
     ${data.operations_enabled?`<form id="pc-progress" data-owner="${esc(m.id)}" data-number="${top?.number||0}" data-rev="${m.p.revision}">
       <label>处理阶段<select id="pc-stage" name="stage" required>${pgOptions({'':'请选择',...progressStages},selected)}</select></label>
-      <button type="submit" ${projectUI.saving?'disabled':''}>登记进度</button></form>`:'当前只能查看进度。'}
-    ${timeline?`<ul>${timeline}</ul>`:''}</details>`;
+      <button type="submit" ${projectUI.saving?'disabled':''}>登记进度</button></form>
+      <small>进度按项目记录。要更新检查结果，请点击「重新体检」。</small>`:'当前只能查看进度。'}
+    ${feedback?`<p role="${feedback.error?'alert':'status'}">${esc(feedback.text)}</p>`:''}
+    ${timeline?`<ol aria-label="跟进历史，最新在前">${timeline}</ol>`:'<p>此项目暂无跟进记录。</p>'}
+  </section>`;
 }
 document.addEventListener('submit',async e=>{
   const form=e.target;
@@ -560,9 +566,9 @@ document.addEventListener('submit',async e=>{
     const data=serviceHubUI.data;
     if(data?.assessment?.progress&&projectCatalog(data).some(p=>p.id===id&&p.revision===body.revision))
       data.assessment.progress[id]=reply.items;
-    ui.message=id+' 已登记「'+progressStages[body.stage]+'」。检查结果保持原样。';
+    ui.followup={id,text:'已登记「'+progressStages[body.stage]+'」。'};
   }catch(err){
-    ui.message=hubText(err.message);
+    ui.followup={id,error:true,text:hubText(err.message)};
     if(serviceHubUI.data)serviceHubUI.data.assessmentInvalid=true;
   }finally{
     ui.saving=false;
