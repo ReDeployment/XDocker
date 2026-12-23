@@ -15,6 +15,7 @@ async function hubPage(name){
  if(name==='projects'){
    await click('[data-tab="projects"]');
    await until("current==='projects'&&document.querySelector('#project-catalog')&&serviceHubUI.data?.identity&&!serviceHubUI.loading");
+   await click('#view-projects-list');await until("location.hash==='#projects/list'");
    return;
  }
  await evaluate(`location.hash='service-hub/${name}'`);await until(`current==='service-hub'&&document.querySelector('#view-service-hub-panel')?.getAttribute('aria-labelledby')==='view-service-hub-${name}'`);}
@@ -172,7 +173,7 @@ async function main(){
  await sitesPage();await hubPage('projects');await click('[data-hub-edit="new"]');assert.equal(await evaluate(`document.querySelector('[name=id]').value`),'browser-project');
  await form({id:'browser-project',name:'浏览器项目',endpoint:'example',domain:'browser.home.test',service:'example',monitor:'example-resources',enabled:true});
  await until(`!document.querySelector('#hub-dialog').open&&serviceHubUI.data.projects.length===1`);
- assert(await evaluate("document.querySelector('#project-catalog tbody tr').textContent.includes('尚未检查')"));
+ assert(await evaluate("document.querySelector('#tools-browser-project')&&serviceHubUI.data.projects[0].health===null"));
  await click('[data-hub-health="browser-project"]');await until(`serviceHubUI.data.projects[0].health?.state==='healthy'`);
  await click('[data-hub-edit="browser-project"]');await evaluate(`document.querySelector('[name=name]').value='保留中的草稿'`);await click('[data-hub-close]');await evaluate('loadServiceHub()');
  await sitesPage();
@@ -250,21 +251,21 @@ async function main(){
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.hub-workspace [role=tab]')].map(b=>b.textContent)"),['系统服务','操作记录']);
   await hubPage('projects');
   assert(await evaluate("!document.querySelector('.hub-workspace .kpi,.hub-workspace .hub-status,.hub-workspace .intro')"));
+  await click('#project-padelu');await click('.pc-sections [href$="/services"]');
+  await until("document.querySelector('[data-hub-health=padelu]')");
   assert(await evaluate(`(()=>{
-    const panel=document.querySelector('#project-catalog'),first=panel.querySelector('tbody tr');
-    const button=first.querySelector('[data-hub-health="padelu"]');
-    if(!button)return false;
-    return [panel.querySelector('[data-hub-edit="new"]'),first.querySelector('strong'),button].every(e=>{
-      const r=e.getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1;
+    const panel=document.querySelector('#project-catalog'),button=panel.querySelector('[data-hub-health="padelu"]');
+    return [panel.querySelector('#pc-detail-title'),button].every(e=>{
+      const r=e.getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=innerWidth+1;
     });
-  })()`),'Project, registration and connection check must be visible at '+width);
-  await shot(width===390?'mobile-project-list':'desktop-project-list');
-  assert.equal(await evaluate("document.querySelectorAll('#project-catalog tbody tr').length"),2);
+  })()`),'Project and connection check must fit at '+width);
+  await shot(width===390?'mobile-project-detail':'desktop-project-detail');
   assert(await evaluate(`(()=>{
     const project=serviceHubUI.data.projects.find(p=>p.id==='padelu');
-    const row=document.querySelector('[data-hub-health="padelu"]').closest('tr').textContent;
+    const row=document.querySelector('[data-hub-health="padelu"]').closest('article').textContent;
     return !project.health && row.includes('上次异常') && row.includes('HTTP 403') && row.includes(date(project.last_health.at*1000));
   })()`));
+  await click('.pc-back');await until("document.querySelectorAll('.pc-row').length===2");
   await pane('services');
   assert.equal(await evaluate("document.querySelector('#view-service-hub-services').textContent.trim()"),'系统服务');
   await until("document.querySelector('[data-service-project=padelu]')?.textContent.includes('已发现 · 待授权')");
@@ -520,6 +521,7 @@ async function main(){
   await until("serviceHubUI.data.entry_owners['review-api']==='review-web'&&!serviceHubUI.busy");
  }
  assert(await evaluate("!document.querySelector('[data-hub-edit=review-api]')"));
+ await click('#project-review-web');await click('.pc-sections [href$="/services"]');
  await click('[data-hub-site-project="review-web"]');
  await until("document.querySelector('#sites-project')?.value==='review-web'");
  assert.equal(await evaluate("document.querySelectorAll('[data-site-source=project]').length"),2);

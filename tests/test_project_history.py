@@ -51,6 +51,58 @@ class ProjectHistoryTests(unittest.TestCase):
                 for i in range(151)])
             db.execute("INSERT INTO jobs(id,project,source,kind,status,created) VALUES('a','craft','cli','test','waiting',?)", (self.now,))
 
+    def test_assessment_uses_main_projects_and_ignores_missing_sources(self):
+        self.prepare()
+        url = '/api/service-hub?links=1'
+        self.assertNotIn('assessment', self.client.get(url).json)
+        self.assertNotIn('assessment', self.client.get('/api/service-hub?assessment=1').json)
+        with ws.database(self.root, write=True) as db:
+            db.execute("UPDATE jobs SET project='com.powerx.plugin.craft' WHERE id='fixture000'")
+        data = self.client.get(url+'&assessment=1').json
+        checks = data['assessment']
+        self.assertEqual(checks['tasks']['craft']['total'], 77)
+        self.assertEqual(checks['tasks']['craft']['active'], 1)
+        self.assertEqual(checks['tasks']['court']['failed'], 75)
+        self.assertIsNone(checks['backup'])
+        self.assertIsNone(checks['directory'])
+        self.assertEqual(checks['paths']['court']['path'], checks['paths']['court-api']['path'])
+        self.assertNotEqual(checks['paths']['craft']['path'], checks['paths']['court']['path'])
+        self.assertTrue(all(not p['health'] for p in data['projects']))
+
+    def test_project_health_projection_honors_scope_version_and_hides_other_paths(self):
+        self.prepare()
+        folder = self.hub.root.parent/'source-protection'
+        folder.mkdir(mode=0o700,exist_ok=True)
+        folder.chmod(0o700)
+        path = str(self.hub.root.parent/'com.powerx.plugin.craft')
+        from host_metrics import atomic_json
+        rec = dict(finished=self.now, paths=[path],scope_versions={path:'v1'})
+        atomic_json(folder/'report.json',dict(enabled=True, heartbeat=self.now,
+            projects=[dict(dir=path, selected=2, totals={'version':'v1'}, changed=2, ahead=1),
+                      dict(dir='/private/not-registered',changed=33)],
+            errors={'backup2':'internal detail'}, latest={'backup1':rec,'backup2':dict(rec,scope_versions={path:'v0'})}))
+        data = self.client.get('/api/service-hub?links=1&assessment=1').json['assessment']['backup']
+        self.assertEqual(data['projects']['craft']['snapshots'], {'backup1':self.now})
+        self.assertEqual(data['errors'],['backup2'])
+        self.assertNotIn('/private/',json.dumps(data))
+        self.assertNotIn('internal detail',json.dumps(data))
+
+    def test_progress_does_not_resolve_health_or_edit_the_registry(self):
+        self.prepare()
+        route = '/api/service-hub/projects/craft/follow-up'
+        form = dict(revision=1, number=0, stage='sent')
+        self.app.config['NATIVE_OPERATIONS_ENABLED'] = False
+        self.assertEqual(self.post(route, form).status_code, 403)
+        self.app.config['NATIVE_OPERATIONS_ENABLED'] = True
+        self.assertEqual(self.post(route, dict(form, stage='delete')).status_code, 409)
+        self.assertEqual(self.post(route, dict(form, revision=2)).status_code, 409)
+        self.assertEqual(self.post(route, form).status_code, 200)
+        self.assertEqual(self.post(route, form).status_code, 409)
+        self.assertEqual(self.post(route, dict(form, number=1, stage='reported')).status_code, 200)
+        fresh = self.client.get('/api/service-hub?links=1&assessment=1').json
+        self.assertEqual([r['stage'] for r in fresh['assessment']['progress']['craft']], ['reported', 'sent'])
+        self.assertTrue(all(p['revision']==1 and not p['health'] for p in fresh['projects']))
+
     def test_source_task_requires_full_id_and_failure_count_is_global(self):
         self.prepare()
         data = self.client.get(self.url+'?id=fixture102').json
