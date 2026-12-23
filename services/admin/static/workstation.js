@@ -65,7 +65,7 @@ function stationOverview(d){
     const full=key==='test'?live>=d.policy.tests:running>count('running','test');
     return `<li><strong>${label}</strong><span>${live} 执行中</span>${d.blocked?.[key]?badge(esc(d.blocked[key]),'warn'):full?badge('新任务排队','blue'):badge('有空位','good')}</li>`;
   });
-  const shortcut=(key,label,value)=>`<button data-queue-status="${key}" type="button">${label}<strong>${value??'—'}</strong></button>`;
+  const shortcut=(key,label,value)=>`<button data-queue-status="${key}" aria-pressed="${station.shortcut?.key===key}" type="button">${label}<strong>${value??'—'}</strong></button>`;
   return `<div class="ws-live" aria-label="全站任务">
     ${shortcut('running','执行中',running)}${shortcut('waiting','排队中',waiting)}${shortcut('failed','近 24 小时失败',d.failed_24h)}
     <details><summary>主机负载与并发</summary><div>${stat}
@@ -283,6 +283,7 @@ function applyStation(view,change={},fresh=false){
       pending.focus='';
       station.returnTo=station.teamReturn=null;
     }
+    if(view==='queue')delete station.shortcut;
     station[view]={...pending,page:1};
     delete station.pending[view];
   }
@@ -347,6 +348,7 @@ document.addEventListener('click',e=>{
   if('stationTeam' in d){
     const target=el.hash.endsWith('queue')?'queue':'history';
     station[target]={...stationDefaults(target),team:d.stationTeam};
+    if(target==='queue')delete station.shortcut;
     delete station.pending[target];
     if(target==='history')station.returnTo=station.teamReturn=null;
     station.view=null;
@@ -354,6 +356,7 @@ document.addEventListener('click',e=>{
   if('stationProject' in d){
     const target=el.hash.endsWith('queue')?'queue':'history';
     station[target]=stationDefaults(target);
+    if(target==='queue')delete station.shortcut;
     delete station.pending[target];
     if(target==='queue')station.queue.projects=[d.stationProject];
     else{
@@ -371,13 +374,25 @@ document.addEventListener('click',e=>{
     return;
   }
   if(d.queueStatus&&!station.busy){
-    delete station.pending.queue;
-    station.queue={...stationDefaults('queue'),status:d.queueStatus,period:d.queueStatus==='failed'?'24h':'all'};
-    loadStation();
+    const previous=station.shortcut;
+    if(previous?.key===d.queueStatus){
+      station.queue=previous.queue;
+      station.pending.queue=previous.draft;
+      delete station.shortcut;
+    }else{
+      station.shortcut={queue:station.queue,draft:station.pending.queue,...previous,key:d.queueStatus};
+      delete station.pending.queue;
+      station.queue={...stationDefaults('queue'),size:station.queue.size,status:d.queueStatus,period:d.queueStatus==='failed'?'24h':'all'};
+    }
+    return loadStation();
   }
   if('stationDiscard' in d){station.draft=null;station.previous=null;station.message='';loadStation();}
   if('stationRefresh' in d){
     if(station.job)return loadStation();
+    if(view==='queue'&&!station.queueFilters&&station.pending.queue){
+      delete station.queue.anchor;
+      return loadStation();
+    }
     if(view==='history'||view==='queue'){
       const form=$(view==='queue'?'station-queue':'station-filter');
       if(form&&!form.reportValidity())return;
@@ -385,6 +400,7 @@ document.addEventListener('click',e=>{
     }else loadStation();
   }
   if('stationReset' in d){
+    if(view==='queue')delete station.shortcut;
     station[view]=stationDefaults(view);
     delete station.pending[view];
     if(view==='history')station.returnTo=station.teamReturn=null;

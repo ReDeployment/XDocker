@@ -42,6 +42,7 @@ function reviewRight(c){
   if(r.phase==='keep')return ['继续保留','项目建议保留全部内容。'];
   if(r.manual)return ['继续保留','人工转录仅作参考。退回待领取后，由授权项目工具独立回复。'];
   if(r.phase==='open'&&r.forwarded)return ['未授权清理','已手动转发，收到回复后粘贴到本单。'];
+  if(r.phase==='open'&&r.forwarded)return ['未授权清理','已标记转发，收到回复后粘贴到本单。'];
   if(['open','claimed'].includes(r.phase))return ['未授权清理',r.phase==='claimed'?'项目工具已领取，等待项目结论。':r.connected?'可手动转发，或等待项目工具领取。':'手动转发指令，收到回复后粘贴到本单。'];
   const ok=r.checks?.find(x=>!x.reasons.length);
   if(!ok)return ['核验未通过',r.checks?.[0]?.reasons[0]||'核验信息不完整。'];

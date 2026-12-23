@@ -74,9 +74,16 @@ for(const w of [1440,390,320]){
  assert.deepEqual(await $('.station [role=tab] span').allTextContents(),['任务队列','资源用量','调度设置']);
  assert.equal(await $('#station-queue').isVisible(),false);
  await click('[data-queue-filters]');await wait('#station-queue:visible');
+ await $('[name=search]').fill('draft');
  await click('[data-queue-status=failed]');await wait('#station-queue');
  assert.equal(await $('[name=status]').inputValue(),'failed');
  assert.equal(await $('[name=period]').inputValue(),'24h');
+ await click('[data-queue-status=running]');await wait('#station-queue');
+ await click('[data-queue-status=running][aria-pressed=true]');await wait('#station-queue');
+ assert.equal(await $('[name=search]').inputValue(),'draft');
+ await click('[data-queue-filters]');await click('[data-station-refresh]');await wait('#station-queue');
+ await click('[data-queue-filters]');assert.equal(await $('[name=search]').inputValue(),'draft');
+ assert.match(await $('.station .panel-head').last().innerText(),/筛选尚未应用/);
  await click('[data-station-reset]');await wait('#station-queue');
  await tab('policy');
  await $('#station-policy [name=tests]').fill('3');

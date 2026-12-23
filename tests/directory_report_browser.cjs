@@ -244,6 +244,9 @@ async function exercise(browser,width){
     await $('#dir-exception [name=reason]').fill('运行区只读演练，不更改文件');
     await click('#dir-exception .primary');await see('.tmp','已保存并申请重新体检');
     await see('.dir-panel','暂不提供基于旧报告的操作');
+    await click('#view-temporary-report');await see('.dir-panel','等待重新体检');
+    assert.equal(await $('[data-tmp-item],[data-project-start],[data-tmp-single]').count(),0);
+    await open('issues');
     await click('[data-dir-item]');assert.equal(await $('dialog [data-dir-except]').count(),0);await close();
     await request({rescan:true});await reload();await click('[data-dir-back]');
     await click('[data-dir-status=exception]');await see('.dir-groups','old-layout');

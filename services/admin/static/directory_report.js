@@ -97,7 +97,7 @@ function directoryPanel(view,data){
   const r=archive||d.report,st=data.status||{},tracked=data.tracking||{};
   const pulse=directoryPulse({...st,pending:tracked.pending,watching:tracked.watch?.running,busy:st.started||st.requested},d);
   const heading=`<div class="dir-meta"><strong>${esc(d.root)} · 规范 v${d.version}</strong>
-    <span>${st.next&&!(st.started||st.requested)?'下次定期盘点 '+stationTime(st.next):'按工作站队列调度'}</span>
+    <span class="dir-next">${st.next&&!(st.started||st.requested)?'下次定期盘点 '+stationTime(st.next):'按工作站队列调度'}</span>
     <span id="directory-live" role="status">${pulse}</span></div>`;
   const stale=d.report&&!archive&&!directoryLive(d,r)?`<p role="alert" class="station-alert">显示上次报告（${stationTime(d.report.at)}）。${st.started||st.requested?'正在重新体检。':'报告已过期或与本次盘点、规范不一致，请重新体检。'}暂不提供基于旧报告的操作。</p>`:'';
   const failed=d.failed&&!archive&&!(st.started||st.requested);
@@ -114,6 +114,9 @@ function directoryPanel(view,data){
   else if(!r)body=panel('等待首次目录体检','已启用的采集节点会在下一次盘点生成报告。',
     `<p class="dir-note">${st.started||st.requested?'正在排队或执行，完成后自动显示结果。':data.writable?'可点上方「立即体检」提前检查。刷新记录只读取已有结果。':'当前为只读模式，请等待自动盘点。'}</p>`);
   else if(view==='report'&&directoryLive(d,r))body=tempRows(data.report.rows,view,r);
+  else if(view==='report')body=panel('等待重新体检','原清单已过期。新结果生成前只可查看历史依据。',
+    '<div class="tmp-strip"><a href="#temporary/issues">按规范查看</a><a href="#temporary/changes">体检历史</a></div>',
+    stationLinkedJob()?tempJobLink(stationLinkedJob()):'');
   else if(tempForm().list)body=directoryList(d,r);
   else if(view==='changes')body=directoryHistory(d,r);
   else body=directoryOverview(d,r);

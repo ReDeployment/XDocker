@@ -95,6 +95,7 @@
 .ws-live{margin-bottom:14px;display:grid;align-items:center;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr)) auto}
 .ws-live button{justify-content:space-between;white-space:normal;text-align:left;font-size:13px;color:#445b7a;min-height:58px;padding:10px 16px}
 .ws-live button:hover{border-color:var(--blue)}
+.ws-live button[aria-pressed=true]{background:#eef4ff;color:#134fc9;border-color:var(--blue)}
 .ws-live strong{font-size:21px;color:var(--ink);font-variant-numeric:tabular-nums}
 .ws-live details[open]{grid-column:1/-1}
 .ws-live details[open]>div{background:white;border:1px solid var(--line);border-radius:12px;margin-top:6px}

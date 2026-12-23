@@ -240,7 +240,19 @@
 }
 @media(max-width:720px){
  .tmp .intro{justify-content:flex-start;font-size:12px;row-gap:4px}
- .tmp .tmp-checks{gap:0 8px}
+ .tmp .tmp-checks{gap:0 12px}
+ .tmp .tmp-checks-ok{display:flex}
+ .tmp .tmp-checks-ok small>span,.tmp .dir-meta .dir-next{display:none}
+ .tmp .tmp-checks-ok button.tmp-link{font-size:12px;min-height:32px}
+ .tmp .vertical-tabview{gap:9px}
+ .tmp .dir-meta{margin-bottom:6px}
+ .tmp .panel:has(.tmp-inspection)>.panel-head{align-items:center;display:grid;grid-template-columns:minmax(0,1fr) auto;padding-block:8px}
+ .tmp .panel:has(.tmp-inspection)>.panel-head p{margin:4px 0 0;font-size:12px}
+ .tmp .panel:has(.tmp-inspection) .tmp-inspect-links{flex-direction:column;gap:0;align-items:flex-end}
+ .tmp .panel:has(.tmp-inspection) .tmp-inspect-links a{padding-block:5px}
+ .tmp .tmp-inspect-metrics{padding-inline:10px}
+ .tmp .tmp-inspect-extra span{font-size:11px}
+ .tmp .tmp-occupancy-entry button.tmp-link,.tmp .tmp-boundary-entry button.tmp-link{margin:0}
  .tmp .tmp-toolbar{margin-left:0;width:100%;justify-content:flex-start}
  .tmp .tmp-toolbar button{flex:0 1 auto;padding:7px 12px;font-size:13px;min-height:36px}
  .tmp .tmp-toolbar a{margin-right:auto}

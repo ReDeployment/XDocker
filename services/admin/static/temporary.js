@@ -92,7 +92,7 @@ function tempMetrics(rows,risk){
   };
   const more=['waiting','unknown'].map(k=>`<button data-tmp-phase="${k}" aria-pressed="${risk===k}" class="tmp-link">${tempDecisions[k]} ${byPhase(k).length}</button>`);
   return `<div class="tmp-metrics tmp-inspect-metrics">${['ready','review','active','protected'].map(metric).join('')}</div>
-    <div class="tmp-inspect-extra">${more.join('')}<span>每组占用已排除重复子目录，各组可能重叠。</span>
+    <div class="tmp-inspect-extra">${more.join('')}<span>组内已去重，各组占用可能重叠。</span>
       <button data-tmp="guide" class="tmp-link">如何清理</button></div>`;
 }
 const tempRangeLabels={'':'全部目录',issues:'全部问题',new:'本次新增问题',baseline:'历史存量'};
@@ -150,7 +150,7 @@ function tempRows(rows,view,report){
     `<div class="tmp-inspect-links"><a href="#temporary/issues">按规范查看</a><a href="#temporary/changes">体检历史</a></div>`;
   const title=job?'任务关联目录':tempPresets[view]||'目录体检';
   const subtitle=job?esc(job):tempPresets[view]?'已按旧链接限定资源类型。':
-    `${data.length} 项 · 已测占用 ${tempMeasured(data)}，含保留内容。${!data.some(r=>tempPhase(r)==='ready')?'当前范围没有可直接申请隔离的目录。':''}`;
+    `${data.length} 项 · 已测占用 ${tempMeasured(data)}，含保留内容。${!data.some(r=>tempPhase(r)==='ready')?'暂无可隔离目录。':''}`;
   return panel(title,subtitle,tempMetrics(data,f.risk)+controls+filters+
     `<div class="tmp-strip tmp-select"><label><input type="checkbox" class="tmp-check" id="tmp-all" ${full?'checked':''} ${!usable.length?'disabled':''}> 本页全选</label>
       <span>${sel.size?sel.size+' 项已选（含其他页与分区）':'可跨页选择，最多 100 项'}</span>
@@ -426,7 +426,7 @@ function renderTemporary(force=false){
   const showChecks=['report','issues','changes','standards'].includes(view)||alerts.length>0;
   const intro=view==='coverage'?`<div class="intro">任务与资源登记比对 ${reload}</div>`:`
     <div class="intro"><div>最近盘点 · ${stationTime(report.at)}<small class="tmp-cycle">北京时间 · 自动回收${d?.reviews?.policy?(d.reviews.policy.automatic?'仅限新托管目录':'已关闭'):'状态未知'} · ${running?'已请求或正在执行':d?.enabled?'每 6 小时自动盘点':'等待读取'}</small>
-      ${!ui.awaitingRefresh&&showChecks?`<div class="tmp-checks">${occupancyEntry(report,archive)}${boundaryEntry(d,archive)}</div>`:''}</div>
+      ${!ui.awaitingRefresh&&showChecks?`<div class="tmp-checks${alerts.length?'':' tmp-checks-ok'}">${occupancyEntry(report,archive)}${boundaryEntry(d,archive)}</div>`:''}</div>
       <div class="tmp-actions tmp-toolbar">
         <a href="#temporary/standards">设置</a>${reload}
         ${d?.enabled?(d.writable?`<button data-tmp="scan" ${running||ui.busy||ui.awaitingRefresh?'disabled':''}>${['report','issues','changes','standards'].includes(view)?'立即体检':'重新盘点'}</button>`:'<span>只读权限</span>'):''}</div></div>`;
