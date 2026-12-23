@@ -36,7 +36,7 @@ function boundaryEntry(data,archive){
   const b=data?.report?.directoryCheck;
   if(archive||!b)return '';
   const pending=data.tracking?.watch?.pendingBoundaries||0;
-  return `<small class="tmp-boundary-entry">目录补查 ${b.measured} 处 · 仅保护 ${b.protected} 处 · <button class="tmp-link" data-boundary="open">${b.unknown?'查看 '+b.unknown+' 处待核实原因':pending?'查看待复查范围':'查看目录核验'}</button></small>`;
+  return `<small class="tmp-boundary-entry"><span>目录补查 ${b.measured} 处 · 仅保护 ${b.protected} 处 · </span><button class="tmp-link" data-boundary="open">${b.unknown?'查看 '+b.unknown+' 处待核实原因':pending?'查看待复查范围':'查看目录核验'}</button></small>`;
 }
 function boundaryEvidence(row){
   const s=row.directoryCheck;

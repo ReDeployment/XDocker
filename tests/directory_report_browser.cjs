@@ -22,6 +22,12 @@ async function exercise(browser,width){
   const $=s=>page.locator(s),click=s=>$(s).first().click();
   const see=async(s,part)=>$(s).filter({hasText:part}).first().waitFor();
   const close=async()=>{await page.keyboard.press('Escape');await $('#tmp-dialog[open]').waitFor({state:'hidden'});};
+  const open=async key=>{
+    const href='#temporary/'+key;
+    if(!await $('.tmp a[href="'+href+'"]').count())await click('#view-temporary-report');
+    await click('.tmp a[href="'+href+'"]');
+    await $('.tmp[data-temp-view="'+key+'"]').waitFor();
+  };
   const layout=async()=>{
     const result=await page.evaluate(()=>[document.documentElement,...document.querySelectorAll(
       '.dir-panel,dialog[open],.dir-stats,.dir-groups,.dir-filter,#dir-settings,#dir-exception,.tmp-decision,.tmp-checks,.tmp-cleanup-filters,.tmp-boundary')]
@@ -81,7 +87,17 @@ async function exercise(browser,width){
   });
   try{
     await page.goto('http://inspection.test/#temporary');
-    await see('.dir-panel','目录体检报告');
+    await see('.dir-panel','目录体检');
+    assert.deepEqual(await $('.tmp [role=tab] span').allTextContents(),['目录体检','项目复核','回收站']);
+    assert.equal(await $('.tmp-inspect-metrics button').count(),4);
+    assert.equal(await $('.tmp-cleanup-filters').isVisible(),false);
+    await click('[data-tmp-range=issues]');
+    await see('.tmp-inspection','源码区疑似临时副本');
+    const outer=$('.tmp-inspection li').filter({hasText:'源码区疑似临时副本'}).first();
+    await outer.locator('[data-dir-item]').first().click();await see('dialog','可能归属 alpha');await close();
+    await click('[data-tmp-range=new]');await layout();
+    await click('[data-tmp-range=baseline]');await layout();
+    await click('[data-tmp-range=""]');
     await see('.dir-panel','源码区疑似临时副本');
     await layout();
     assert.equal(await $('.tmp .vertical-tab-list [aria-selected=true]').getAttribute('data-view-tab'),'report');
@@ -105,7 +121,7 @@ async function exercise(browser,width){
       await click('#sync-nav-toggle');await $('#workspace-navigation').waitFor();await layout();
       await click('#sync-nav-toggle');await $('#workspace-navigation').waitFor({state:'hidden'});
       await $('#view-temporary-report').focus();await page.keyboard.press('ArrowRight');
-      await $('#view-temporary-changes[aria-selected=true]').waitFor();
+      await $('#view-temporary-project-review[aria-selected=true]').waitFor();
       await page.keyboard.press('ArrowLeft');await $('#view-temporary-report[aria-selected=true]').waitFor();
     }
     await reload();assert.equal(posts.length,0);
@@ -136,7 +152,7 @@ async function exercise(browser,width){
     await click('[data-occupancy=held]');await see('dialog','PID 4321');
     await click('[data-occupancy=item]');await see('dialog','node · PID 4321（工作目录、打开的文件）');await layout();
     await click('[data-occupancy=back]');await see('dialog','进程占用核验');await close();
-    await click('#view-temporary-cleanup');await click('.tmp-occupancy-entry button');
+    await click('#view-temporary-report');await click('.tmp-occupancy-entry button');
     await click('[data-occupancy=check]');await see('[data-tmp-message]','等待只读体检完成');
     await click('.tmp-occupancy-entry button');assert.equal(await $('[data-occupancy=check]').isDisabled(),true);
     await close();assert.deepEqual(posts,['directory-scan']);posts.length=0;
@@ -151,7 +167,7 @@ async function exercise(browser,width){
     await see('.tmp>.station-alert','请等任务稳定后重新核验');
     assert.equal(await $('.tmp .station-alert').filter({hasText:'部分目录扫描不完整'}).count(),0);
     await click('.tmp-boundary-entry button');await see('dialog','核验期间发生变化 2 处');await layout();await close();
-    await click('#view-temporary-changes');await $('#dir-period').selectOption({index:1});
+    await open('changes');await $('#dir-period').selectOption({index:1});
     await see('.dir-panel','正在查看历史快照');
     assert.equal(await $('.tmp .station-alert').filter({hasText:'请等任务稳定'}).count(),0);
     await click('[data-dir-home]');await click('#view-temporary-report');
@@ -161,10 +177,10 @@ async function exercise(browser,width){
     await click('.tmp-boundary-entry button');await see('dialog','与上次统计有变化');await layout();
     await click('[data-boundary=next]');await see('dialog','2 / 2');await click('[data-boundary=prev]');
     await click('[data-boundary=unknown]');await see('dialog','本次没有待核实');await close();
-    const pendingReviews=Number((await $('.dir-actions [data-tmp-phase="review"]').innerText()).match(/\d+/)[0]);
-    await click('.dir-actions [data-tmp-phase="review"]');
-    if(width<=760){
-      await see('.tmp-filter-toggle','项目复核');assert.equal(await $('#tmp-filter').isVisible(),false);
+    const pendingReviews=Number((await $('.tmp-inspect-metrics [data-tmp-phase="review"]').innerText()).match(/\d+/)[0]);
+    await click('.tmp-inspect-metrics [data-tmp-phase="review"]');
+    {
+      await see('.tmp-filter-toggle','待项目确认');assert.equal(await $('#tmp-filter').isVisible(),false);
       await layout();await click('.tmp-filter-toggle');
     }
     await see('.tmp-cleanup-filters','项目归属');await layout();
@@ -175,19 +191,19 @@ async function exercise(browser,width){
       const {y,height}=el.getBoundingClientRect();return [y,height];
     }));
     assert.ok(controls.every(v=>Math.abs(v[1]-controls[0][1])<1));
-    if(width>=1100)for(const row of [controls.slice(0,4),controls.slice(4)])assert.ok(row.every(v=>Math.abs(v[0]-row[0][0])<1));
+    if(width>=1100)for(const row of [controls.slice(0,4),controls.slice(4,8),controls.slice(8)])assert.ok(row.every(v=>Math.abs(v[0]-row[0][0])<1));
     await $('#tmp-filter [name=routing]').selectOption('suggested');
     if(width<=760){
       await click('.tmp-filter-toggle');await see('.tmp-filter-toggle','未应用的筛选');
       await click('.tmp-filter-toggle');assert.equal(await $('#tmp-filter [name=routing]').inputValue(),'suggested');
     }
     await click('#tmp-filter .primary');
-    await click('#view-temporary-tracking');await click('[data-tmp=range]');await click('dialog [data-boundary=open]');
+    await open('changes');await open('tracking');await click('[data-tmp=range]');await click('dialog [data-boundary=open]');
     await click('[data-boundary=check]');await see('[data-tmp-message]','已申请重新核验目录');
     assert.deepEqual(posts,['directory-scan']);posts.length=0;await request({rescan:true});await reload();
     await see('[data-tmp-message]','目录核验已完成');
-    await click('#view-temporary-cleanup');assert.equal(await $('#tmp-filter [name=routing]').inputValue(),'suggested');
-    await click('#view-temporary-report');
+    await click('#view-temporary-report');assert.equal(await $('#tmp-filter [name=routing]').inputValue(),'suggested');
+    await open('issues');
     await click('[data-dir-rule=copy]');await click('[data-dir-item]');
     await see('dialog','可能归属 alpha');
     await see('dialog','内含 2 项');
@@ -208,7 +224,7 @@ async function exercise(browser,width){
     }
     await click('[data-tmp-page="2"]');await see('.ws-pager','第 2');
     await $('#tmp-filter input').fill('browser-');
-    await click('#view-temporary-changes');await see('.dir-panel','本期与上期对比');await layout();
+    await open('changes');await see('.dir-panel','本期与上期对比');await layout();
     await click('[data-dir-origin=arrivals]');await see('.dir-panel','job.browser-');
     await click('[data-dir-back]');await $('#dir-period').selectOption({index:1});
     await see('.dir-panel','正在查看历史快照');
@@ -217,7 +233,7 @@ async function exercise(browser,width){
     await click('[data-dir-every]');await click('[data-dir-item]');
     assert.equal(await $('dialog [data-dir-except],dialog [data-project-start],dialog [data-tmp-detail]').count(),0);
     await close();await click('[data-dir-back]');await click('[data-dir-home]');
-    await click('#view-temporary-report');
+    await open('issues');
     assert.equal(await $('#tmp-filter input').inputValue(),'browser-');await see('.ws-pager','第 2');
     await $('#tmp-filter input').fill('no-match-exists');await click('#tmp-filter .primary');
     await see('.dir-panel','没有匹配的记录');await click('[data-dir-reset]');
@@ -228,21 +244,24 @@ async function exercise(browser,width){
     await $('#dir-exception [name=reason]').fill('运行区只读演练，不更改文件');
     await click('#dir-exception .primary');await see('.tmp','已保存并申请重新体检');
     await see('.dir-panel','暂不提供基于旧报告的操作');
+    await click('#view-temporary-report');await see('.dir-panel','等待重新体检');
+    assert.equal(await $('[data-tmp-item],[data-project-start],[data-tmp-single]').count(),0);
+    await open('issues');
     await click('[data-dir-item]');assert.equal(await $('dialog [data-dir-except]').count(),0);await close();
     await request({rescan:true});await reload();await click('[data-dir-back]');
     await click('[data-dir-status=exception]');await see('.dir-groups','old-layout');
-    await click('#view-temporary-standards');await layout();await click('[data-dir-revoke]');
+    await open('standards');await layout();await click('[data-dir-revoke]');
     await click('#tmp-confirm .primary');await see('.tmp','已保存并申请重新体检');
     await request({rescan:true});await reload();
     await click('[data-dir-config]');
     for(const el of await $('#dir-settings [name=scopes]').all())await el.uncheck();
     await click('#dir-settings .primary');await see('.dir-error','至少选择');await layout();
     await $('#dir-settings [value=workspace]').check();
-    await close();await click('#view-temporary-records');await click('#view-temporary-standards');
+    await close();await open('changes');await open('records');await open('standards');
     await click('[data-dir-config]');assert.equal(await $('#dir-settings [name=scopes]:checked').count(),1);
     await click('#dir-settings .primary');await see('.tmp','已保存并申请重新体检');
     await request({rescan:true});await reload();await click('#view-temporary-report');
-    await click('[data-dir-back]');await see('.dir-panel','源码区疑似临时副本');
+    await open('issues');await click('[data-dir-back]');await see('.dir-panel','源码区疑似临时副本');
     assert.equal(await $('[data-dir-rule=registry]').count(),0);
     fail=true;await reload();await see('.station-alert','体检记录暂不可读');await reload();
     empty=true;await reload();await see('.dir-panel','等待首次目录体检');
@@ -253,14 +272,14 @@ async function exercise(browser,width){
     queueState={inspectionRetry:Math.floor(Date.now()/1000)+900};await reload();await see('#directory-live','仅体检重试预计');
     queueState=null;empty=false;await reload();
     await click('[data-tmp=scan]');await see('.tmp','等待工作站调度');await request({rescan:true});await reload();
-    unmatched=true;await reload();await click('#view-temporary-changes');
+    unmatched=true;await reload();await open('changes');
     await click('[data-dir-origin=unknown]');await see('.dir-groups','盘点期间已变化');
     await click('[data-dir-item]');await see('dialog','路径消失不能确认已回收');
     assert.equal(await $('dialog [data-dir-except],dialog [data-project-start]').count(),0);
     await click('dialog [data-tmp-scope=directories]');await $('[data-trace-detail]').first().waitFor();
     assert.ok((await $('#tmp-filter input[name=q]').inputValue()).endsWith('/.dataset-build.sample'));
     assert.equal(await $('.tmp-traces li strong').first().innerText(),'.dataset-build.sample');
-    await layout();unmatched=false;await click('#view-temporary-report');
+    await layout();unmatched=false;await open('issues');
     await request({readOnly:true});await reload();
     assert.equal(await $('[data-tmp=scan]').count(),0);
     await click('.tmp-occupancy-entry button');await see('dialog','只读权限');
@@ -268,7 +287,7 @@ async function exercise(browser,width){
     await click('.tmp-boundary-entry button');await see('dialog','只读权限');assert.equal(await $('[data-boundary=check]').count(),0);await close();
     await click('[data-dir-rule=copy]');await click('[data-dir-item]');
     assert.equal(await $('dialog [data-dir-except],dialog [data-project-start]').count(),0);
-    await close();await click('#view-temporary-standards');assert.equal(await $('[data-dir-config]').count(),0);
+    await close();await open('standards');assert.equal(await $('[data-dir-config]').count(),0);
     await page.reload();await see('.dir-panel','规范与范围');await layout();
     assert.deepEqual(posts,['preview','directory-except','directory-revoke','directory-policy','directory-scan']);
     assert.deepEqual(errors,[]);

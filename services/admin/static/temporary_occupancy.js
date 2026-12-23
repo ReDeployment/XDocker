@@ -10,7 +10,7 @@ function occupancyEntry(report,archive){
   if(!report.at||archive)return '';
   const o=report.occupancy;
   const label=o?`同账号进程已核实 ${o.direct+o.assisted} / ${occupancyTotal(o)}`:'上期没有进程核验明细';
-  return `<small class="tmp-occupancy-entry">${label} · <button class="tmp-link" data-occupancy="open">${o?.unknown||occupancyMissing(report)?'查看未核实原因':'查看进程占用'}</button></small>`;
+  return `<small class="tmp-occupancy-entry"><span>${label} · </span><button class="tmp-link" data-occupancy="open">${o?.unknown||occupancyMissing(report)?'查看未核实原因':'查看进程占用'}</button></small>`;
 }
 
 function occupancyAlert(report){

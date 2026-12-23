@@ -4,7 +4,8 @@ const {chromium}=require('playwright-core'), assert=require('node:assert/strict'
 const base='services/admin/static/';
 const rows=Array.from({length:47},(_,i)=>({
   id:'item-'+i, path:'/data/runtime/example/job.'+i+'-a-long-name-for-a-very-narrow-screen',
-  project:'app',name:'示例项目',group:'a',workspace:'DemoWorkspace',size:100000-i,
+  job:i===0?{id:'task-0',status:'done'}:null,
+  project:i===1?'':'app',routing:i===1?{status:'suggested',candidates:['beta']}:null,name:'示例项目',group:'a',workspace:'DemoWorkspace',size:100000-i,
   modified:1720000000,firstSeen:1720000001,origin:i?'event':'baseline',decision:i?'review':'active',
   holders:i?[]:['容器 demo（运行中）'],step:i?'核实归属':'等待使用者归还',files:{media:[1,4096],protected:[6,24576]},
   protectedGroups:{business:[1,4096],source:[2,8192],environment:[3,12288]},risks:['核实任务'],status:'review',kind:i===46?'tree':'job'
@@ -37,6 +38,10 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(6000);
   const $=s=>page.locator(s),click=s=>$(s).first().click();
+  const routeTo=async key=>{
+    await page.evaluate(key=>location.hash='temporary/'+key,key);
+    await $('.tmp[data-temp-view="'+key+'"]').waitFor();
+  };
   const layout=async()=>assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.route('**/*',route=>{
     const path=new URL(route.request().url()).pathname;
@@ -105,14 +110,26 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await $('.tmp [role=alert]').waitFor();
   await click('[data-tmp=reload]');await $('[data-tmp-group]').waitFor();
   assert.equal(await $('[data-tmp=scan]').count(),0);await layout();
-  await click('[data-tmp=guide]');await layout();assert.match(await $('#tmp-dialog').innerText(),/文件追踪/);
-  await click('#tmp-dialog [data-tmp-nav="cleanup"]');
-  if(width<=760)await click('.tmp-filter-toggle');
+  await click('#view-temporary-report');await click('[data-tmp=guide]');await layout();assert.match(await $('#tmp-dialog').innerText(),/文件追踪/);
+  await click('#tmp-dialog [data-tmp-nav="report"]');
+  await click('.tmp-filter-toggle');
   await $('#tmp-filter').waitFor();await layout();
+  const check=await page.evaluate(()=>{
+    const a={path:'/data/test',size:1024};
+    const [item]=tempInspection([],{items:[{status:'issue',path:'/data/test',rule:'output',key:'x'}]});
+    return [tempMeasured([a,a,{path:'/data/test/a/b',size:900}]),tempInspectionRow(item,new Set(),{})];
+  });
+  assert.equal(check[0],'1.0 KiB');assert.match(check[1],/查看依据/);
+  assert.doesNotMatch(check[1],/data-tmp-item|data-project-start|data-tmp-single/);
+  await $('#tmp-filter [name=project]').selectOption('beta');await click('#tmp-filter .primary');
+  assert.equal(await $('[data-tmp-item]').count(),1);
+  assert.match(await $('.tmp-inspection').innerText(),/beta（待确认）/);
+  await click('#tmp-filter [data-tmp=clear]');
   await $('#tmp-filter select[name=period]').selectOption('baseline');await click('#tmp-filter .primary');
   assert.equal(await $('[data-tmp-item]').count(),1);
   await click('[data-tmp-detail]');await layout();
   assert.match(await $('#tmp-dialog').innerText(),/容器 demo/);
+  assert.equal(await $('#tmp-dialog a[href="#workstation/queue/task-0"]').count(),1);
   assert.match(await $('#tmp-dialog').innerText(),/业务或附件暂存 1 项.*源码、文档与样例 2 项.*依赖缓存与浏览器环境 3 项/);
   await click('[data-tmp-files]');await $('[data-tmp=retry-history]').waitFor();await click('[data-tmp=retry-history]');
   await $('[data-file-check="1"]').waitFor();await layout();
@@ -123,20 +140,27 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await click('[data-file-check="21"]');await click('[data-tmp=file-preview]');
   await $('#tmp-dialog[open]').waitFor();assert.equal(await $('#tmp-decision').count(),0);
   await page.keyboard.press('Escape');
-  await click('#view-temporary-overview');await click('[data-tmp-group]');await $('#tmp-filter').waitFor();
+  await routeTo('report');
+  await page.evaluate(()=>location.hash='temporary/report/task-0');
+  await $('.tmp[data-temp-view="task-task-0"]').waitFor();
+  assert.equal(await $('[data-tmp-item]').count(),1);
+  assert.equal(await $('[data-tmp-item="item-0"]').count(),1);
+  await click('.tmp-inspect-links a[href="#temporary/report"]');await $('.tmp[data-temp-view="report"]').waitFor();
+  assert.equal(await $('#tmp-filter [name=period]').inputValue(),'baseline');
+  await routeTo('overview');await click('[data-tmp-group]');await $('#tmp-filter').waitFor();
   assert.equal(await $('[data-tmp-item]').count(),20);await layout();
   await click('#tmp-all');await click('[data-tmp-page="2"]');
   await click('[data-tmp-item="item-20"]');
-  await click('#view-temporary-leases');await layout();
+  await routeTo('leases');await layout();
   assert.equal(await $('[data-tmp-lease]').count(),20);
   await click('[data-tmp-page="2"]');await click('[data-tmp-lease]');
   assert.match(await $('#tmp-dialog').innerText(),/续租中断/);
   await layout();await page.keyboard.press('Escape');
   await $('#tmp-filter input').fill('agy');await click('#tmp-filter .primary');
   assert.equal(await $('[data-tmp-lease]').count(),1);
-  await click('#view-temporary-overview');await click('#view-temporary-leases');
+  await routeTo('overview');await routeTo('leases');
   assert.equal(await $('#tmp-filter input').inputValue(),'agy');
-  await click('#view-temporary-trees');await click('#view-temporary-jobs');
+  await routeTo('trees');await routeTo('jobs');await click('#view-temporary-report');
   assert.equal(await $('[data-tmp-item="item-20"]').isChecked(),true);
   await click('[data-tmp=preview]');
   await $('#tmp-dialog[open]').waitFor().catch(async e=>{
@@ -150,39 +174,39 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await $('#tmp-filter input').fill('no-such-row');
   await click('#tmp-filter .primary');await $('.tmp-list .empty').waitFor();
   await click('[data-tmp=clear]');await click('[data-tmp=unselect]');
-  assert.ok(await $('[data-tmp=preview]').isDisabled());
-  await click('#view-temporary-coverage');await layout();
+  assert.equal(await $('[data-tmp=preview]').count(),0);
+  await routeTo('coverage');await layout();
   assert.match(await $('.tmp-strip').innerText(),/未见登记 46/);
   await $('#tmp-filter select[name=risk]').selectOption('missing');await click('#tmp-filter .primary');
   assert.equal(await $('[data-tmp-job]').count(),0);await click('[data-tmp-page="2"]');
   await click('[data-tmp=clear]');await $('#tmp-filter input').fill('agy');await click('#tmp-filter .primary');
-  await click('[data-tmp-job]');assert.equal(await $('#tmp-filter input').inputValue(),'task-0');
+  await click('[data-tmp-job]');await $('.tmp[data-temp-view=leases]').waitFor();assert.equal(await $('#tmp-filter input').inputValue(),'task-0');
   assert.equal(await $('[data-tmp-lease]').count(),1);
-  await click('#view-temporary-coverage');assert.equal(await $('#tmp-filter input').inputValue(),'agy');
-  await click('#view-temporary-policy');await layout();await click('#view-temporary-records');
-  await page.reload();await $('#view-temporary-records[aria-selected=true]').waitFor();
+  await routeTo('coverage');assert.equal(await $('#tmp-filter input').inputValue(),'agy');
+  await routeTo('policy');await layout();await routeTo('records');
+  await page.reload();await $('.tmp[data-temp-view=records]').waitFor();
   assert.equal(previewed,1);
-  await click('#view-temporary-versions');await layout();
+  await routeTo('versions');await layout();
   assert.equal(await $('[data-tmp-version]').count(),4);
   await click('[data-tmp-version="0"]');await layout();
   assert.match(await $('#tmp-dialog').innerText(),/当前运行/);await page.keyboard.press('Escape');
   await $('#tmp-filter select[name=risk]').selectOption('removed');await click('#tmp-filter .primary');
   assert.equal(await $('[data-tmp-version]').count(),1);
   await click('[data-tmp=events]');assert.match(await $('#tmp-dialog').innerText(),/ui-sync/);await page.keyboard.press('Escape');
-  await click('#view-temporary-reviews');await layout();assert.equal(await $('[data-tmp-review]').count(),0);
-  await click('#view-temporary-policy');assert.ok(await $('#tmp-policy input').first().isDisabled());
+  await routeTo('reviews');await layout();assert.equal(await $('[data-tmp-review]').count(),0);
+  await routeTo('policy');assert.ok(await $('#tmp-policy input').first().isDisabled());
   assert.match(await $('.tmp').first().innerText(),/按最晚到期时间执行/);
   assert.match(await $('.tmp').first().innerText(),/恢复原位置无需等到期/);
   assert.match(await $('[data-tmp-eligibility]').innerText(),/没有由 XDocker 分配的托管目录/);
   write=true;await click('[data-tmp=reload]');await $('[data-tmp=scan]').waitFor();
   assert.match(await $('[data-tmp-eligibility]').innerText(),/暂停隔离和移除/);
   await $('#tmp-policy [name=mediaDays]').fill('5');
-  await click('#view-temporary-jobs');await click('#view-temporary-policy');
+  await routeTo('jobs');await routeTo('policy');
   assert.equal(await $('#tmp-policy [name=mediaDays]').inputValue(),'5');await layout();
   await click('#tmp-policy .primary');await click('#tmp-confirm .primary');await $('[data-tmp-message]').waitFor();
   await $('#tmp-dialog[open]').waitFor({state:'hidden'});
   assert.equal(policies,1);assert.equal(reviews.policy.automatic,false);
-  await click('#view-temporary-jobs');await click('[data-tmp-item]');await click('[data-tmp=preview]');
+  await routeTo('jobs');await click('[data-tmp-item]');await click('[data-tmp=preview]');
   const review=async()=>{
     await $('#tmp-decision [name=owner]').fill('Core');await $('#tmp-decision [name=reason]').fill('待核对切换结果');
     await $('#tmp-decision [name=decision]').selectOption('project');await layout();await click('#tmp-decision .primary');
@@ -206,33 +230,33 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
   await click('[data-tmp-review]');assert.match(await $('#tmp-dialog').innerText(),/已核实路径消失/);
   assert.equal(await $('[data-case-op]').count(),0);assert.equal(closed,1);
   await page.keyboard.press('Escape');
-  await click('#view-temporary-jobs');await click('[data-tmp-item]');await click('[data-tmp=preview]');
+  await routeTo('jobs');await click('[data-tmp-item]');await click('[data-tmp=preview]');
   await $('#tmp-decision [name=owner]').fill('Core');await $('#tmp-decision [name=reason]').fill('申请隔离');
   await $('#tmp-decision [name=decision]').selectOption('isolate');await click('#tmp-decision .primary');
   await $('#tmp-confirm').waitFor();await click('[data-tmp=dismiss]');await layout();
   assert.equal(decisions,1);
   reviews.cases=[{id:'held',version:2,status:'isolated',owner:'Core',path:rows[0].path,reason:'保留期检查',
     due:Math.floor(Date.now()/1000)+86400,isolated:'/data/demo/.xdocker-isolated-sample',size:1024}];
-  await click('#view-temporary-reviews');await click('[data-tmp=reload]');
+  await routeTo('reviews');await click('[data-tmp=reload]');
   await click('[data-tmp-review="held"]');await layout();
   assert.equal(await $('[data-case-op=restore]').count(),1);
   assert.equal(await $('[data-case-op=purge]').count(),0);
   await page.keyboard.press('Escape');
   await click('#view-temporary-trash');await click('[data-tmp-review="held"]');
   assert.equal(await $('[data-case-op=restore]').count(),1);await page.keyboard.press('Escape');
-  await click('#view-temporary-tracking');await $('[data-file-check="1"]').waitFor();
+  await routeTo('tracking');await $('[data-file-check="1"]').waitFor();
   await click('[data-file-check="1"]');await click('[data-tmp-page="2"]');await click('[data-file-check="21"]');
   await click('[data-tmp=file-preview]');await $('#tmp-decision').waitFor();await layout();
   assert.equal(await $('#tmp-decision option[value=isolate]').count(),0);
-  await review();await $('#view-temporary-reviews[aria-selected=true]').waitFor();assert.equal(fileReviews,1);
-  await click('#view-temporary-tracking');await $('[data-file-check="21"]').waitFor();
+  await review();await $('.tmp[data-temp-view=reviews]').waitFor();assert.equal(fileReviews,1);
+  await routeTo('tracking');await $('[data-file-check="21"]').waitFor();
   assert.equal(await $('[data-file-check="21"]').isChecked(),false);
   await $('#tmp-filter select[name=scope]').selectOption('registry');await click('#tmp-filter .primary');
   await $('[data-trace-detail]').first().waitFor();
   assert.match(await $('.tmp-traces').innerText(),/已确认回收/);
   await click('[data-trace-detail]');await layout();await page.keyboard.press('Escape');
-  await page.reload();await $('#view-temporary-tracking[aria-selected=true]').waitFor();await layout();
-  await click('#view-temporary-versions');assert.equal(await $('[data-tmp-version]').count(),4);
+  await page.reload();await $('.tmp[data-temp-view=tracking]').waitFor();await layout();
+  await routeTo('versions');assert.equal(await $('[data-tmp-version]').count(),4);
   assert.deepEqual(errors,[]);console.log('Temporary resources and retention OK',width);await page.close();
  }
  }finally{await browser.close()}

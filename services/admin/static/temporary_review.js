@@ -29,16 +29,6 @@ function reviewRouteText(r,detail=false){
   const label=names.length===1?names[0]:detail?names.join('、')+(route.total>names.length?' 等 '+route.total+' 个项目':''):route.total+' 个候选项目';
   return (detail?(reviewVia[route.via]||'归属线索')+' · ':'')+label+'（待确认）';
 }
-function cleanupCount(phase){
-  return tempUI.data.report.rows.filter(r=>tempSections.cleanup.includes(r.kind)&&tempPhase(r)===phase).length;
-}
-function cleanupChoices(){
-  const {report}=tempUI.data,risk=tempForm().risk;
-  const filter=(value,label)=>`<button data-tmp-phase="${value}" aria-pressed="${risk===value}">${label} ${cleanupCount(value)}</button>`;
-  return `<div class="tmp-strip tmp-choices"><span>${tempEligibility(report)}</span>
-    ${filter('review','待项目复核')}${filter('ready','可申请隔离')}${cleanupCount('unknown')?filter('unknown','核验不足'):''}
-    <button class="tmp-link" data-tmp="guide">如何清理</button></div>`;
-}
 function reviewRight(c){
   const r=c.review;
   if(r.phase==='done')return [r.verdict==='partial'?'仅单项回执已核实':'回执已核实','已核实原路径消失，未统计释放量。','good'];
@@ -51,15 +41,18 @@ function reviewRight(c){
   if(c.overdue)return ['已到复查期','超时继续保留，核对现场后重新建单。'];
   if(r.phase==='keep')return ['继续保留','项目建议保留全部内容。'];
   if(r.manual)return ['继续保留','人工转录仅作参考。退回待领取后，由授权项目工具独立回复。'];
+  if(r.phase==='open'&&r.forwarded)return ['未授权清理','已手动转发，收到回复后粘贴到本单。'];
+  if(r.phase==='open'&&r.forwarded)return ['未授权清理','已标记转发，收到回复后粘贴到本单。'];
   if(['open','claimed'].includes(r.phase))return ['未授权清理',r.phase==='claimed'?'项目工具已领取，等待项目结论。':r.connected?'可手动转发，或等待项目工具领取。':'手动转发指令，收到回复后粘贴到本单。'];
   const ok=r.checks?.find(x=>!x.reasons.length);
   if(!ok)return ['核验未通过',r.checks?.[0]?.reasons[0]||'核验信息不完整。'];
   if(r.phase==='authorized')return ['限单项复查','仅原领取工具可执行下一步，仍须提交回执。','blue'];
   return ['待单独授权','仅对核验通过的单项开放确认。','blue'];
 }
-function reviewRow(r,detail=false){
+function reviewRow(r,detail=false,compact=false){
   const c=r.projectReview&&reviewByID(r.projectReview);
   if(c){
+    if(compact)return `${c.path!==r.path?'<small>随上层复核</small>':''}<button class="tmp-link" data-project-case="${esc(c.id)}">查看复核单</button>`;
     const [right]=reviewRight(c);
     return `<small class="tmp-case-line">${esc(reviewName(c))} · ${esc(reviewActor(c))}</small><small>${esc(reviewLabels[c.review.phase])} · ${esc(right)}${c.path!==r.path?' · 随上层复核':''}</small>
       <button class="tmp-link" data-project-case="${esc(c.id)}">查看复核单</button>`;
@@ -67,6 +60,10 @@ function reviewRow(r,detail=false){
   if(r.managed||r.reserved)return '';
   const previous=reviewByID(r.case?.id);
   if(previous&&previous.status==='closed')return '<small class="tmp-case-line">已收到项目回执，请重新盘点核对当前范围。</small>';
+  if(compact){
+    if(r.routing?.status==='blocked'||r.changedDuringScan||r.changedSinceScan||!tempUI.data.writable||reviewStopped())return '';
+    return `<button class="tmp-link" data-project-start="${esc(r.id)}">发起项目复核</button>`;
+  }
   const nearby=r.inferred?tempUI.data.reviews?.projects?.filter(p=>r.group===p.group).length:0;
   const status=r.case?.status==='project'?'仅登记，未派单':'尚未发起';
   const route=reviewRouteText(r);
@@ -77,31 +74,37 @@ function reviewRow(r,detail=false){
       (detail?'<small>请在可操作的节点核实项目登记。</small>':'')}`;
 }
 
+const reviewStages={send:'待转发',waiting:'待回复',answered:'已回复待处理',finished:'已完成'};
+function reviewStage(c){
+  if(c.status!=='project')return 'finished';
+  if(c.review.phase==='open')return c.review.forwarded?'waiting':'send';
+  return c.review.phase==='claimed'?'waiting':'answered';
+}
 function reviewInbox(data){
   if(!data)return '<p class="empty">项目复核记录暂不可用。请刷新记录。</p>';
   const batch=tempUI.reviewBatch;
   const cases=reviewCases().map(c=>{
     const [right,reason,tone]=reviewRight(c);
-    return {...c,right,reason,tone,tags:[c.review.phase,...(batch?.has(c.id)?['batch']:[]),...(c.overdue?['overdue']:[]),
+    return {...c,right,reason,tone,tags:[reviewStage(c),c.review.phase,...(batch?.has(c.id)?['batch']:[]),...(c.overdue?['overdue']:[]),
       ...(c.status==='project'?['pending']:[]),...(right==='待单独授权'?['ready']:[]),...(right==='核验未通过'?['blocked']:[])],
       search:[c.path,c.owner,c.project,reviewName(c),c.review.workspace,reviewActor(c),c.id,c.resource].join(' ')};
   });
-  const {page,pager,filters}=tempFiltered(cases,{...(batch?{batch:'本次新建'}:{}),pending:'全部待办',overdue:'已到复查期',blocked:'核验未通过',ready:'待单独授权',...reviewLabels},'项目、Workspace、执行器或复核号');
+  const {page,pager,filters}=tempFiltered(cases,{...(batch?{batch:'本次新建'}:{}),...reviewStages,pending:'全部待办',overdue:'已到复查期',blocked:'核验未通过',ready:'待单独授权',...reviewLabels},'项目、Workspace、执行器或复核号');
   const card=(key,label)=>`<button data-project-filter="${key}" aria-pressed="${tempForm().risk===key}">${label}<strong>${cases.filter(c=>c.tags.includes(key)).length}</strong></button>`;
   return panel('项目复核','每张单对应一个复核范围。复制指令发给项目会话，再粘贴回复核对。',`
-    <div class="tmp-metrics tmp-review-metrics">${card('open','待领取')}${card('claimed','复核中')}${card('blocked','核验未通过')}${card('ready','待单独授权')}</div>
+    <div class="tmp-metrics tmp-review-metrics">${Object.entries(reviewStages).map(([k,v])=>card(k,v)).join('')}</div>
     ${filters}
     <div class="tmp-strip"><span>${reviewPending()} 张待办 · ${reviewPending()?'空闲时每 30 秒刷新':'复核结论与清理权限分开核对'}</span>
-      <button data-project-help>项目如何接入</button><button data-tmp-nav="cleanup">去清理中心</button></div>
+      <button data-project-help>项目如何接入</button><button data-tmp-nav="report">去目录体检</button></div>
     <ul class="tmp-review-list">${page.map(c=>`<li>
       <div><strong>${esc(reviewName(c))}</strong> <span class="tmp-sub">${esc(c.review.workspace)}</span>
         <small>${esc(c.path)}</small><small>${esc(c.owner)} 跟进 · ${esc(c.id.slice(0,10))}</small></div>
-      <div>${badge(reviewLabels[c.review.phase],c.status==='closed'?'good':'blue')}<small>${esc(reviewActor(c))}</small>
+      <div>${badge(reviewStages[reviewStage(c)],c.status==='closed'?'good':'blue')}<small>${esc(reviewLabels[c.review.phase])} · ${esc(reviewActor(c))}</small>
         <small>${c.status==='project'?'复查 '+stationTime(c.due):stationTime(c.changed)}</small></div>
       <div>${badge(c.right,c.tone||'warn')}<small>${esc(c.reason)}</small></div>
       <div class="tmp-review-tools">${handoffOpen(c)?handoffButtons(c):''}
         <button class="${handoffOpen(c)?'tmp-link':''}" data-project-case="${esc(c.id)}">查看复核单</button></div>
-    </li>`).join('')||`<li class="empty">${cases.length?'没有符合条件的复核单，请调整筛选。':'暂无复核单。到清理中心选择目录，核对归属后发起项目复核。'}</li>`}</ul>${pager}`);
+    </li>`).join('')||`<li class="empty">${cases.length?'没有符合条件的复核单，请调整筛选。':'暂无复核单。到目录体检选择目录，核对归属后发起项目复核。'}</li>`}</ul>${pager}`);
 }
 
 function reviewHelp(){
@@ -121,7 +124,7 @@ function reviewProjects(rows){
   const assigned=[...new Set(rows.map(r=>r.project).filter(Boolean))];
   const scopes=[...new Set(rows.filter(r=>r.group&&r.group!=='_none').map(r=>r.group))];
   const report=tempUI.data.directory;
-  const hints=report?.current?report.report.items.filter(i=>i.hint&&rows.some(r=>r.id===i.item&&r.path===i.path)):[];
+  const hints=report?.report&&directoryLive(report,report.report)?report.report.items.filter(i=>i.hint&&rows.some(r=>r.id===i.item&&r.path===i.path)):[];
   const routes=rows.filter(r=>r.routing?.candidates?.length);
   const suggested=projects.filter(p=>assigned.length?p.id===assigned[0]:routes.length?routes.every(r=>r.routing.candidates.includes(p.id)):hints.length?hints.some(i=>i.hint.project===p.id):scopes.length===1&&p.group===scopes[0]);
   const rest=projects.filter(p=>!suggested.includes(p));
@@ -270,6 +273,7 @@ document.addEventListener('click',async e=>{
   }
   if(!d.projectOp&&!d.projectAllow)return;
   const c=reviewByID(d.id),op=d.projectOp;
+  if(op==='forwarded'&&handoffOpen(c)&&!c.review.forwarded)return tempSubmit(ui,reviewRequest(c,op));
   if(op==='relay')return reviewRelay(c);
   if(d.projectAllow){
     const target=c.review.items.find(i=>String(i.id)===d.projectAllow);

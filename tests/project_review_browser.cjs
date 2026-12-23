@@ -97,8 +97,8 @@ async function exercise(browser,width){
     await page.goto('http://review.test/#temporary/project-review');
     await see('.tmp-review-list','暂无复核单');await layout();
     await click('[data-project-help]');await layout();await close();
-    await click('#view-temporary-cleanup');
-    if(width<=760)await click('.tmp-filter-toggle');
+    await click('#view-temporary-report');
+    await click('.tmp-filter-toggle');
     await $('#tmp-filter input').fill('job.review-sample');
     await click('#tmp-filter .primary');
     await click('#tmp-all');
@@ -112,7 +112,12 @@ async function exercise(browser,width){
     await see('#tmp-copy-status','指令已复制');
     await capture('prompt');
     assert.equal(await page.evaluate(()=>window.copied),prompt);
-    await close();
+    await see('.tmp-review-list','待转发');
+    await click('#tmp-dialog [data-project-op=forwarded]');
+    await see('[data-tmp-message]','已标记转发');
+    await see('.tmp-review-list','待回复');
+    await click('[data-tmp=reload]');await $('[data-tmp=reload]:enabled').waitFor();
+    await see('.tmp-review-list','待回复');
     await page.evaluate(()=>window.denyCopy=true);
     await click('.tmp-review-list [data-handoff-copy]');
     await see('#tmp-copy-status','指令已全选');
@@ -152,15 +157,16 @@ async function exercise(browser,width){
     await see('#tmp-reply-preview','核实备份');
     await click('[data-reply-clear]');assert.equal(await input.inputValue(),'');
     await input.fill(body);
-    assert.deepEqual(writes.map(r=>r.action),['preview','review-open']);
+    assert.deepEqual(writes.map(r=>r.action),['preview','review-open','review-action']);
+    assert.equal(writes[2].operation,'forwarded');assert.deepEqual(writes[2].data,{});
     await click('#tmp-reply-save');
-    await see('.tmp-review-list','人工转录');
-    assert.equal(writes[2].operation,'relay');
-    assert.deepEqual(Object.keys(writes[2].data).sort(),['evidence','executor','notes','targets','verdict']);
-    assert.equal(writes[2].data.executor,'claude');
-    assert.equal(writes[2].data.targets.length,1);
-    assert.equal(writes[2].data.notes.retained,'源码仓库');
-    assert.ok(!JSON.stringify(writes[2]).includes('复核单号'));
+    await see('.tmp-review-list','人工转录');await see('.tmp-review-list','已回复待处理');
+    assert.equal(writes[3].operation,'relay');
+    assert.deepEqual(Object.keys(writes[3].data).sort(),['evidence','executor','notes','targets','verdict']);
+    assert.equal(writes[3].data.executor,'claude');
+    assert.equal(writes[3].data.targets.length,1);
+    assert.equal(writes[3].data.notes.retained,'源码仓库');
+    assert.ok(!JSON.stringify(writes[3]).includes('复核单号'));
     await click('[data-tmp=reload]');await $('[data-tmp=reload]:enabled').waitFor();
     await see('.tmp-review-list','人工转录');await click('[data-project-case]');
     await see('#tmp-dialog','核实备份');await see('#tmp-dialog','源码仓库');
@@ -185,7 +191,7 @@ async function exercise(browser,width){
     await tools('partial','partial');await see('.tmp-review-list','核验未通过');
     await click('[data-project-case]');await see('#tmp-dialog','专项流程');await layout();
     assert.equal(await $('[data-project-allow]').count(),0);await close();
-    await click('#view-temporary-cleanup');
+    await click('#view-temporary-report');
     assert.equal(await $('#tmp-filter input').inputValue(),'job.review-sample');
     await see('.tmp-list','随上层复核');await layout();
     await click('[data-tmp=clear]');await $('#tmp-filter input').fill('job.demo');await click('#tmp-filter .primary');
@@ -200,11 +206,12 @@ async function exercise(browser,width){
     await tools('complete','done');await see('.tmp-review-list','回执已核实');
     await click('[data-project-case]');await see('#tmp-dialog','fixture-verified');await layout();await close();
     await page.reload();await see('.tmp-review-list','回执已核实');
-    await click('[data-project-filter=blocked]');assert.equal(await $('[data-project-case]').count(),1);
-    await click('#view-temporary-reviews');await click('#view-temporary-project-review');
+    await click('[data-project-filter=finished]');await see('.tmp-review-list','已完成');
+    await $('#tmp-filter [name=risk]').selectOption('blocked');await click('#tmp-filter .primary');assert.equal(await $('[data-project-case]').count(),1);
+    await click('#view-temporary-trash');await click('[href="#temporary/reviews"]');await click('#view-temporary-project-review');
     assert.equal(await $('#tmp-filter [name=risk]').inputValue(),'blocked');
     // Unconnected project, independent scopes. Switching rows never reuses the previous prompt or reply.
-    await click('#view-temporary-cleanup');
+    await click('#view-temporary-report');
     if(!await $('#tmp-filter input').isVisible())await click('.tmp-filter-toggle');
     await $('#tmp-filter input').fill('job.pair-');await click('#tmp-filter .primary');
     await click('#tmp-all');await click('[data-project-start=batch]');
@@ -243,7 +250,7 @@ async function exercise(browser,width){
     await page.reload();await see('.tmp-review-list','AGY · 人工转录');await see('.tmp-review-list','Codex · 人工转录');
     await request({readOnly:true});await click('[data-tmp=reload]');await see('.tmp','只读权限');
     await click('[data-project-case]');assert.equal(await $('[data-project-op],[data-handoff-copy],[data-handoff-paste]').count(),0);
-    await close();await click('#view-temporary-cleanup');assert.equal(await $('[data-project-start]').count(),0);
+    await close();await click('#view-temporary-report');assert.equal(await $('[data-project-start]').count(),0);
     await layout();assert.deepEqual(errors,[]);
     console.log('Project review through browser, API and CLI passed',width);
   }catch(e){

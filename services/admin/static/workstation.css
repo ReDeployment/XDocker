@@ -25,7 +25,7 @@
 .station td {font-variant-numeric:tabular-nums}
 @media(max-width:900px){
   .station .vertical-tabview {display:block}
-  .station .vertical-tab-list {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));position:relative;top:auto;margin-bottom:12px;max-width:100%}
+  .station .vertical-tab-list {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));position:relative;top:auto;margin-bottom:12px;max-width:100%}
   .station .vertical-tab-list button {width:100%;padding:9px 6px;white-space:normal}
   .station .panel-head,.station-form,.station-stats {padding:14px}
   .station table,.station tbody {display:block;min-width:0;width:100%}
@@ -84,4 +84,65 @@
   .station .station-trend{padding-inline:14px}
   .station td.empty{grid-column:1/-1}
   .station-form select{padding:6px}
+}
+
+/* Settings are subordinate links within a single selected workstation tab. */
+.ws-settings,.ws-live button{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.ws-settings{margin-bottom:14px;gap:6px}
+.ws-settings a{color:#415675;padding:10px 14px;border-radius:8px;font-size:14px;line-height:1.4}
+.ws-settings a:hover,.ws-settings a[aria-current]{background:#e6efff;color:#154fc8}
+.ws-settings a[aria-current]{font-weight:650}
+.ws-live{margin-bottom:14px;display:grid;align-items:center;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr)) auto}
+.ws-live button{justify-content:space-between;white-space:normal;text-align:left;font-size:13px;color:#445b7a;min-height:58px;padding:10px 16px}
+.ws-live button:hover{border-color:var(--blue)}
+.ws-live button[aria-pressed=true]{background:#eef4ff;color:#134fc9;border-color:var(--blue)}
+.ws-live strong{font-size:21px;color:var(--ink);font-variant-numeric:tabular-nums}
+.ws-live details[open]{grid-column:1/-1}
+.ws-live details[open]>div{background:white;border:1px solid var(--line);border-radius:12px;margin-top:6px}
+.ws-live summary{font-size:13px;cursor:pointer;padding:10px 0;color:var(--blue)}
+.ws-detail{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px 20px;align-items:start;padding:0 20px 18px;line-height:1.6}
+.ws-detail dt{color:#52657e}
+.ws-detail dd{margin:0;overflow-wrap:anywhere}
+.station td a{display:inline-block;margin-top:8px;font-size:13px}
+@media(max-width:1220px){
+ .ws-live{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+ .ws-live details{grid-column:1/-1}
+}
+@media(max-width:900px){
+ .station .vertical-tab-list{box-sizing:border-box;gap:4px;padding:5px}
+ .station .vertical-tab-list button{justify-content:center;gap:3px;min-height:42px;font-size:13px;line-height:1.4}
+ .station .vertical-tab-list button.active{border-left:0;border-bottom:3px solid var(--blue)}
+ .station .vertical-tab-list button small{margin:0;min-width:0;padding:2px}
+ .ws-settings a{padding:9px 8px;font-size:13px}
+}
+@media(max-width:720px){
+ .ws-live{align-items:stretch;margin-bottom:6px}
+ .ws-live button{flex-direction:column;align-items:flex-start;gap:4px;padding:9px;font-size:12px}
+ .ws-live summary{padding:6px 0}
+ .ws-detail{font-size:14px;gap:9px 14px;padding-inline:14px}
+ .station .panel-head{flex-wrap:wrap}
+ .station .ws-filters label{display:grid;align-content:end}
+}
+
+/* Only fold a healthy connection. Failed reads keep the shell's retry action. */
+.workspace:has(.station)>header{height:auto;min-height:68px;padding-block:12px}
+.workspace:has(.station)>header .eyebrow,.workspace:has(.station) #last-update{display:none}
+.workspace:has(.station)>header h1{margin:0;font-size:23px}
+.workspace:has(.station) main{padding-top:16px}
+.workspace:has(.station):has(#shell-connection[data-state="connected"]) #sync-status-toggle{display:inline-block}
+.workspace:has(.station):has(#shell-connection[data-state="connected"]) #refresh{display:none}
+.workspace:has(.station):has(#sync-status-toggle[aria-expanded="false"]) #shell-runtime:has(#shell-connection[data-state="connected"]){display:none}
+.station .ws-filters[hidden]{display:none}
+.station .panel-head{padding-block:16px;gap:12px}
+.station [data-queue-filters]{flex-shrink:0}
+.station .intro{font-size:13px;color:#435775;gap:10px}
+.station .intro .muted{margin:0}
+@media(max-width:720px){
+ .workspace:has(.station)>header{flex-direction:row;align-items:center;justify-content:space-between;min-height:50px}
+ .workspace:has(.station) #sync-status-toggle{font-size:12px;padding:8px}
+ .station .intro{flex-direction:row;justify-content:space-between;align-items:center;margin-bottom:10px}
+ .station .intro .muted{font-size:12px}
+ .station .panel-head{padding:12px;align-items:flex-start;gap:8px}
+ .station [data-queue-filters]{width:100%}
+ .station .ws-live button{padding:8px;gap:3px}
 }

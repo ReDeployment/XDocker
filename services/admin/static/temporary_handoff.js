@@ -109,8 +109,8 @@ function handoffParse(c,text){
 
 function handoffButtons(c){
   return `<div class="tmp-handoff-actions">
-    <button type="button" class="primary" data-handoff-copy="${esc(c.id)}">复制给执行器</button>
-    <button type="button" data-handoff-paste="${esc(c.id)}">${handoffDraft(c)?'继续核对回复':'粘贴复核结果'}</button>
+    <button type="button" class="${c.review.forwarded?'':'primary'}" data-handoff-copy="${esc(c.id)}">复制给执行器</button>
+    <button type="button" class="${c.review.forwarded?'primary':''}" data-handoff-paste="${esc(c.id)}">${handoffDraft(c)?'继续核对回复':'粘贴复核结果'}</button>
   </div>`;
 }
 function handoffPanel(c){
@@ -118,6 +118,9 @@ function handoffPanel(c){
     <h4>发给 ${esc(reviewName(c))} 的项目会话</h4>
     <small>复制后由你选择会话并转发。收到回复后，在这张单里粘贴结果。只请求核查，不授权清理。</small>
     ${handoffButtons(c)}
+    ${c.review.forwarded?`<p>已于 ${stationTime(c.review.forwarded)} 标记转发，等待回复。</p>`:
+      `<button type="button" data-project-op="forwarded" data-id="${esc(c.id)}">我已转发</button>
+       <small>手动发送后点这里，移到「待回复」。XDocker 不会发送消息。</small>`}
     <p id="tmp-copy-status" role="status"></p>
     <label for="tmp-handoff-text">只读复核指令 · 共 ${c.review.items.length} 项</label>
     <textarea class="tmp-checklist" id="tmp-handoff-text" readonly rows="8" spellcheck="false">${esc(handoffPrompt(c))}</textarea>

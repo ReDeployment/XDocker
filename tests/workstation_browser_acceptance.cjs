@@ -9,7 +9,7 @@ async function controls(page, width) {
   page.on("pageerror",e=>{errors.push(e.message);console.warn("ERROR",e.stack || e.message)});
   await page.setViewportSize({width,height:900});
   const $=s=>page.locator(s);
-  const wait=s=>page.waitForSelector(s).catch(async e=>{console.log("failure",s,await page.title(),await page.locator('#page-title').innerText(),await page.locator('#notice,.station-alert').allTextContents());throw e});
+  const wait=s=>page.waitForSelector(s,{state:s==='#station-queue'?'attached':'visible'}).catch(async e=>{console.log("failure",s,await page.title(),await page.locator('#page-title').innerText(),await page.locator('#notice,.station-alert').allTextContents());throw e});
   const click=s=>$(s).first().click();
   const tab=async key=>{await click('#view-workstation-'+key);await wait(key==='history'?'#station-filter':key==='queue'?'#station-queue':'#station-policy')};
   async function layout(label){
@@ -60,7 +60,7 @@ for(const w of [1440,390,320]){
    const identity=hub.identity,org=identity.org;
    if(path==='/api/resources/build-config'){
      const kinds=['build','pack','test','backup'];
-     return route.fulfill({json:{identity,org,enabled:true,writable:true,kinds,at:Date.now()/1000,projects:[],
+     return route.fulfill({json:{identity,org,enabled:true,writable:true,kinds,hostname:'build-node',blocked:{},at:Date.now()/1000,projects:[],
        config:{node:{enabled:true,kinds,wait:null},projects:{},direct:[]}}});
    }
    const projects=hub.projects.map(row=>({dir:row.directory,category:'development',head:'b'.repeat(40),branch:'main',registered_projects:[row]}));
@@ -68,12 +68,43 @@ for(const w of [1440,390,320]){
  }
  return route.fulfill({json:fallback})
  });
- await p.goto('http://workstation.test/#workstation/queue');
+ await p.goto('http://workstation.test/#workstation');
+ await wait('#station-queue');
+ assert.deepEqual(await $('[data-nav-group=workstation] [data-tab]').evaluateAll(list=>list.map(b=>b.dataset.tab)),['workstation','temporary','source-protection']);
+ assert.deepEqual(await $('.station [role=tab] span').allTextContents(),['任务队列','资源用量','调度设置']);
+ assert.equal(await $('#station-queue').isVisible(),false);
+ await click('[data-queue-filters]');await wait('#station-queue:visible');
+ await $('[name=search]').fill('draft');
+ await click('[data-queue-status=failed]');await wait('#station-queue');
+ assert.equal(await $('[name=status]').inputValue(),'failed');
+ assert.equal(await $('[name=period]').inputValue(),'24h');
+ await click('[data-queue-status=running]');await wait('#station-queue');
+ await click('[data-queue-status=running][aria-pressed=true]');await wait('#station-queue');
+ assert.equal(await $('[name=search]').inputValue(),'draft');
+ await click('[data-queue-filters]');await click('[data-station-refresh]');await wait('#station-queue');
+ await click('[data-queue-filters]');assert.equal(await $('[name=search]').inputValue(),'draft');
+ assert.match(await $('.station .panel-head').last().innerText(),/筛选尚未应用/);
+ await click('[data-station-reset]');await wait('#station-queue');
+ await tab('policy');
+ await $('#station-policy [name=tests]').fill('3');
+ await click('[href="#workstation/nodes"]');await wait('[data-build=node]');await layout('node settings');
+ assert.ok(await $('#view-workstation-policy').getAttribute('aria-selected')==='true');
+ await click('[href="#workstation/policy"]');await wait('#station-policy');
+ assert.equal(await $('#station-policy [name=tests]').inputValue(),'3');
+ await p.evaluate(()=>location.hash='build-config/nodes');await wait('[data-build=node]');
+ assert.ok(p.url().endsWith('#workstation/nodes'));
+ await p.evaluate(()=>location.hash='workstation/overview');
  await wait('#station-queue');await layout('queue');
  assert.equal(await $('.station tbody tr').count(),20);
  const pager=()=>$('.ws-pager span').innerText();
  await click('.ws-pager button:last-child');await wait('#station-queue');
  assert.match(await pager(), /8 \/ 8/);
+ const sourceId=await $('.station tbody tr').first().locator('small[title]').getAttribute('title');
+ await click('td a[href^="#workstation/queue/"]');await wait('.ws-detail');
+ assert.equal(await $('.ws-detail dd').nth(1).innerText(),sourceId);
+ assert.equal(await $('.station-actions a').getAttribute('href'),'#temporary/report/'+sourceId);
+ await layout('task-detail');
+ await click('a[href="#workstation/queue"]');await wait('#station-queue');assert.match(await pager(), /8 \/ 8/);
  await $('[data-station-size]').selectOption('50');await wait('#station-queue');assert.equal(await $('.station tbody tr').count(),50);
  await click('.ws-choose summary');await layout('multiselect');
  await $('[name=project][value=craft]').check();await $('[name=project][value=court]').check();await click('[data-choose-done]');
@@ -140,8 +171,8 @@ for(const w of [1440,390,320]){
  await click('[data-team-link][href$=services]');await wait('#service-team');
  assert.equal(await $('[data-service-project]').count(),1);
  await p.evaluate(()=>location.hash='projects/groups');
- await wait('[data-team-link][href$="config/projects"]');
- await click('[data-team-link][href$="config/projects"]');await wait('[data-pg=policy]');
+ await wait('[data-team-link][href$="station/projects"]');
+ await click('[data-team-link][href$="station/projects"]');await wait('[data-pg=policy]');
  await click('[data-pg=policy]');await wait('#pg-dialog');await layout('group policy');
  await $('#pg-dialog [name=mode]').selectOption('limit');
  await $('#pg-dialog [name=wait]').fill('42');await modalSave();

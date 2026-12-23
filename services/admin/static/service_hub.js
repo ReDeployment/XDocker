@@ -425,8 +425,8 @@ function openProjectLinks(id){
    <div class="detail-head"><h2>项目关联 · ${esc(project.name)}</h2>${hubButton('关闭',{close:'yes'})}</div>
    <div class="hub-form-body">
      <div class="project-shortcuts"><a href="#workstation/queue" data-station-project="${esc(id)}">任务队列</a>
-       <a href="#workstation/history" data-station-project="${esc(id)}">读写历史</a>
-       <a href="#build-config/projects" data-build-owner="${esc(id)}">构建策略</a>
+       <a href="#workstation/history" data-station-project="${esc(id)}">资源用量</a>
+       <a href="#workstation/projects" data-build-owner="${esc(id)}">项目策略</a>
        <a href="#service-hub/services" data-project-services="${esc(id)}">系统服务（${project.bound_services.length}）</a></div>
      ${paths.map(dir=>`<a href="#source-protection/scope" data-protect-dir="${esc(dir)}">查看保护范围 · ${esc(dir)}</a>`).join('')}
      <p>已关联标识 · ${auto.map(esc).join('、')}</p>

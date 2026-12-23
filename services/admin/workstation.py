@@ -207,7 +207,7 @@ def page(db, query, params, order, args):
 
 def queue(db, args, now):
     conditions, params = [], []
-    for column, allowed in (('status', ('waiting', 'running', 'interrupted', 'failed', 'done')),
+    for column, allowed in (('id', None), ('status', ('waiting', 'running', 'interrupted', 'failed', 'done')),
                             ('kind', KINDS), ('source', None)):
         value = args.get(column)
         if value:
@@ -363,7 +363,9 @@ def register_workstation(app, state, audit):
             except (KeyError, ValueError):
                 return jsonify(error='请检查队列筛选条件、起止时间或分页参数'), 400
             live = [dict(r) for r in db.execute('SELECT kind,status,count(*) n FROM jobs WHERE ' + ACTIVE + ' GROUP BY kind,status')]
-            result = dict(enabled=True, at=now, sample=sample, alerts=alerts,
+            failed = db.execute("SELECT count(*) FROM jobs WHERE status='failed' AND created>=?",
+                                (now - 86400,)).fetchone()[0]
+            result = dict(enabled=True, at=now, sample=sample, alerts=alerts, failed_24h=failed,
                           blocked=blocked, policy=p, limits=LIMITS,
                           writable=bool(app.config.get('NATIVE_OPERATIONS_ENABLED')), jobs=jobs, queue=paging, live=live, names=names, org=org,
                           since=db.execute('SELECT min(at) FROM samples').fetchone()[0])

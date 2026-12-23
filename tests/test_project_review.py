@@ -171,6 +171,27 @@ class ProjectReviewTests(unittest.TestCase):
         self.run_cli('release')
         self.assertEqual(self.case()['review']['phase'],'open')
 
+    def test_forwarded_is_a_local_note_not_a_claim_or_a_new_prompt(self):
+        case = self.open()
+        self.assertEqual(self.admin('forwarded',executor='codex').status_code,409)
+        for _ in range(2):
+            self.assertEqual(self.admin('forwarded').status_code,200)
+        note = self.case()
+        self.assertEqual(note['version'],case['version'])
+        self.assertEqual(note['review']['phase'],'open')
+        self.assertTrue(note['review']['forwarded'])
+        self.assertEqual(len(note['review']['events']),len(case['review']['events'])+1)
+        self.assertEqual(self.authorize().status_code,409)
+        self.assertEqual(self.admin('relay',executor='maintainer',verdict='keep',
+                                    evidence=NOTES,targets=[]).status_code,200)
+        self.assertEqual(self.admin('forwarded').status_code,409)
+        self.assertEqual(self.admin('reopen').status_code,200)
+        self.assertNotIn('forwarded',self.case()['review'])
+        self.assertEqual(self.admin('forwarded').status_code,200)
+        self.run_cli('claim')
+        self.assertEqual(self.admin('forwarded').status_code,409)
+        self.assertTrue(self.file.exists())
+
     def test_no_authority_by_relay_or_expiry(self):
         self.open()
         self.assertEqual(self.admin('relay',executor='maintainer',verdict='all',
@@ -182,6 +203,7 @@ class ProjectReviewTests(unittest.TestCase):
         after = SimpleNamespace(time=lambda:due+1)
         with patch.object(api,'time',after),patch.object(reviews,'time',after):
             self.assertTrue(self.case()['overdue'])
+            self.assertEqual(self.admin('forwarded').status_code,409)
             with self.assertRaises(ValueError):
                 self.run_cli('claim')
             self.assertEqual(self.admin('withdraw').status_code,200)
