@@ -32,6 +32,14 @@ function projectFocus(){
   if(projectUI.route===location.hash)return;
   const sameProject=projectUI.route.split('/').slice(0,4).join('/')===location.hash.split('/').slice(0,4).join('/');
   projectUI.route=location.hash;
+  if(moduleViews.projects==='groups'&&location.hash.split('/')[2]){
+    $('project-catalog')?.scrollIntoView({block:'start'});
+    return;
+  }
+  if(projectUI.auditBack?.href===location.hash){
+    const back=projectUI.auditBack;projectUI.auditBack=null;
+    $(back.id)?.focus({preventScroll:true});window.scrollTo(0,back.top);return;
+  }
   if(sameProject&&moduleViews.projects==='detail')return;
   const restore=projectUI.restore;
   if(restore&&moduleViews.projects===restore.view){
@@ -73,6 +81,13 @@ function projectModels(data){
     if(all.some(q=>q.id!==id&&clean(q.name)===clean(p.name)))
       add('identity','attention','显示名称重复','补充业务或组件名称，保留原项目标识。','edit');
     if(ambiguous.length)add('identity','unknown','任务标识存在多个候选项目',ambiguous.map(([k,ids])=>k+' 同时匹配 '+ids.map(i=>index.names[i]||i).join('、')).join('。')+'。先核实任务来源，再指定唯一归属。','links');
+    if(!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)||id.startsWith('xd-'))
+      add('identity','attention','项目标识需规范','核对旧任务标识和入口引用后，安排兼容迁移。');
+    if(group!=='_none'&&!workspace.endsWith('Workspace'))
+      add('group','attention','工作区名称需规范','按产品命名并使用 Workspace 后缀。');
+    if(a?.hints?.[id]?.length)add('identity','unknown','发现未关联的同名任务',a.hints[id].map(h=>h.label+' · '+h.total+' 项').join('、')+'。请先确认任务来源。','links');
+    if(location.runtime&&!location.source)add('path','unknown','运行实例或开发源码尚未确认','请核实 Home 实例指向及标准源码目录。','source');
+    if(treeReview({backup}).length)add('resources','unknown','额外工作树需核实用途','旧位置或长期服务树需逐一核对。不会自动迁移或清理。','source');
     if(conflicts.length)add('shared','unknown','多个项目共用目录','与 '+conflicts.join('、')+' 共用目录。核实是否属于同一项目，共用运行目录的独立项目应保留。','shared');
     if(location.state==='unavailable')add('path','critical','登记目录无法访问',p.directory+' · 请核实目录是否存在及读取权限。','source');
     if(location.state==='unset')add('path','unknown','未登记项目目录','请先确认项目交付方式和目录用途。','edit');
@@ -89,14 +104,14 @@ function projectModels(data){
     else if(invalid)add('connection','critical','接入绑定失效','请核实网站目标、服务授权和监控分组。','services');
     else if(down)add('connection','critical','入口连接异常','查看各入口的检查时间和结果。','services');
     else if(missing.length)add('connection','unknown',connection,'仅检查已启用的网站目标。历史记录无法证明当前可用。','check');
-    const source=p.delivery==='source';
+    const source=p.delivery==='source'||!!location.runtime||!!location.candidate;
     const disks=['backup1','backup2'];
     const fresh=disks.filter((d,i)=>backup?.snapshots[d]&&a.at>=backup.snapshots[d]&&a.at-backup.snapshots[d]<=(i?90000:4500));
     const backupLabel=!a?.backup?'未读取备份记录':!backup?'未匹配登记目录':backup.off?'已暂停或排除':
       !a.backup.enabled||!a.backup.current?'备份状态待核实':fresh.length+' / 2 盘快照在有效期内';
     if((source||backup)&&(!backup||backup.off||!a.backup.enabled||!a.backup.current||fresh.length<2||backup.incomplete))
       add('backup',backup&&!backup.off&&a.backup.enabled&&a.backup.current&&!fresh.length?'critical':'unknown',
-        backup?.incomplete?'源码盘点不完整':backupLabel,'仅核对登记目录和当前保护范围。请到源码备份核对快照和排除规则。','backup');
+        backup?.incomplete?'源码盘点不完整':backupLabel,'按源码路径和当前保护范围核对。请到源码备份核对快照和排除规则。','backup');
     if(dirs)add('resources','unknown','目录体检有待核对项',`登记关联 ${dirs.confirmed} 项，归属线索 ${dirs.possible} 项。线索不能授权清理。`,'resources');
     problems.sort((x,y)=>Number(x.action==='check')-Number(y.action==='check')||pcOrder(x,y));
     const progress=a?.progress?.[id]?.[0];
@@ -143,13 +158,16 @@ function pcEvidence(data,m,c){
     fact('检查范围','核对显示名是否重复、Workspace 归属与任务标识是否唯一。');
     fact('登记核对',pcTime(a?.at));
   }else if(c.key==='directory'){
-    fact('登记目录',m.p.directory||'未登记');
+    if(m.location.source)fact('开发源码',m.location.source);
+    if(m.location.runtime)fact('运行目录',m.location.runtime);
+    fact(m.location.runtime?'部署配置':'登记目录',m.p.directory||'未登记');
     fact('实际位置',m.location.path||'尚未核实');
     if(m.location.candidate)fact('候选仓库',m.location.candidate+' · 需核实仓库身份');
     fact('路径核对',pcTime(a?.at));
     if(a?.directory)fact('最近盘点',pcTime(a.directory.at)+' · '+(m.dirs?'仅统计本项目相关的待核对目录':'未匹配到待核对目录'));
     actions.add(pcLink(m.p,'source','查看源码与目录 →'));
   }else if(c.key==='protection'){
+    if(m.location.source)fact('核对源码',m.location.source);
     fact('源码盘点',pcTime(a?.backup?.scanned)+' · '+(c.label==='不适用'?'非源码交付，未匹配源码备份范围':m.backupLabel));
     for(const [i,d] of ['backup1','backup2'].entries()){
       const t=b?.snapshots[d],proof=b?.verified?.[d];
@@ -182,7 +200,7 @@ function pcEvidence(data,m,c){
 function pcCheckPanel(data,m){
   const requested=location.hash.split('/')[4];
   const active=m.checks.find(c=>c.key===requested)||m.checks.find(c=>c.level===m.level)||m.checks[0];
-  return `<div class="pc-summary-checks">${m.checks.map(c=>pcStatusLink(m,c,active===c,true)).join('')}</div>`+pcEvidence(data,m,active);
+  return `<div class="pc-check-view"><div class="pc-summary-checks">${m.checks.map(c=>pcStatusLink(m,c,active===c,true)).join('')}</div>`+pcEvidence(data,m,active)+'</div>';
 }
 
 function pcAdd(data){
@@ -215,7 +233,7 @@ function pcAction(data,m,problem){
     case 'source':return pcLink(p,'source','核对路径');
     case 'services':return pcLink(p,'services','查看入口');
     case 'resources':return `<a href="#temporary/report" data-pc-directory="${id}">复核目录</a>`;
-    case 'backup':return `<a href="#source-protection/scope" data-protect-dir="${esc(m.path||m.id)}">核对备份</a>`;
+    case 'backup':return `<a href="#source-protection/scope" data-protect-dir="${esc(m.location.source||m.path||m.id)}">核对备份</a>`;
   }
 }
 function pcProblem(data,m,problem,detail=false){
@@ -231,7 +249,7 @@ function pcOverview(data,models){
   const first=rows.slice(0,6).map(m=>pcProblem(data,m,m.issues[0])).join('');
   const cards=tiles.map(([key,label,n])=>`<a href="#projects/${key==='list'?'list':'issues'}" data-pc-filter="${key}"><span>${label}</span><strong>${n}</strong></a>`).join('');
   return panel('项目概览',`${models.filter(m=>m.enabled).length} 个主项目已启用 · ${models.filter(m=>m.enabled&&m.problems.some(i=>i.action==='check')).length} 个需更新连接检查 · 汇总于 ${pcTime(data.assessment?.at)}`,
-    `<div class="pc-metrics">${cards}</div>
+    `<div class="pc-metrics">${cards}</div>${workspaceOverview(data,models)}
      <div class="pc-heading"><strong>优先处理</strong><a href="#projects/issues" data-pc-filter="">查看全部待整改项目（${rows.length}） →</a></div>
      ${first||`<p class="empty">${models.length?'现有检查未发现待整改项。':'还没有项目，请先登记项目。'}</p>`}`,
      `<div class="pc-actions">${pcRefresh()}${pcAdd(data)}</div>`);
@@ -266,7 +284,7 @@ function pcMerge(data,m){
 function pcTools(data,m){
   return `<details class="pc-tools" id="tools-${esc(m.id)}"><summary>更多</summary>
     <div class="pc-actions">${hubButton('编辑',{edit:m.id},!data.configuration_writable)}
-    ${hubButton('项目关联',{links:m.id},!data.identity)}
+    ${hubButton('核对任务标识',{links:m.id},!data.identity)}
     ${groupTagAction(data,m.id)}${pcMerge(data,m)}
     ${m.sites.length===1?hubButton('检查连接',{health:m.id},!m.sites[0].endpoint_available):pcLink(m.p,'services','检查入口')}</div></details>`;
 }
@@ -279,7 +297,7 @@ function pcListRows(data,page){
   return `<div class="pc-columns" aria-hidden="true"><span>项目</span>${pcDimensions.map(c=>'<span>'+c.name+'</span>').join('')}<span>操作</span></div>`+[...groups].map(([id,rows])=>{
     const collapsed=projectUI.collapsed.has(id);
     return `<section class="pc-group">
-      <button class="pc-group-title" data-pc-group="${esc(id)}" aria-expanded="${!collapsed}">${collapsed?'▸':'▾'}　${esc(rows[0].workspace)}<small>本页 ${rows.length} 个</small></button>
+      <div class="wa-group"><button class="pc-group-title" data-pc-group="${esc(id)}" aria-expanded="${!collapsed}">${collapsed?'▸':'▾'}　${esc(rows[0].workspace)}<small>本页 ${rows.length} 个</small></button>${id==='_none'?'':auditLink(id,'工作区体检','id="wa-'+esc(id)+'"')}</div>
       ${collapsed?'':rows.map(m=>`<article class="pc-row pc-list-row">
         <div class="pc-title"><strong>${pcLink(m.p,'summary',m.p.name)}</strong>
         <small>${esc(m.id)} · ${esc(projectKinds[m.kind]||'待核对')}${m.enabled?'':' · 未启用'}</small>
@@ -311,9 +329,9 @@ function pcIssues(data,models){
 }
 function projectStandards(){
   const rules=[
-    ['项目与工作区','一个项目使用一个稳定标识。名称应能区分插件、定制后台等不同用途。同一个 Workspace 可以包含多个独立项目。'],
+    ['项目与工作区','工作区按产品命名，以 Workspace 结尾，可与磁盘目录名不同。一个项目使用一个稳定标识。名称应能区分插件、定制后台等不同用途。同一个 Workspace 可以包含多个独立项目。'],
     ['源码与运行目录','长期源码放在 /data/workspace/。项目运行目录沿用 /data/runtime/<项目>/ 或已登记位置。路径别名需要核对，修改登记不会移动文件。'],
-    ['工作树与构建','任务工作树使用 /data/worktrees/<仓库>/<任务>/。临时构建使用 /data/runtime/home-build-<UID>/job.<随机串>/。项目工具登记资源并按约定回收。'],
+    ['工作树与构建','主仓无需固定检出 develop。新任务工作树使用 /data/worktrees/<仓库>/<任务>/。临时构建使用 /data/runtime/home-build-<UID>/job.<随机串>/。项目工具登记资源并按约定回收。'],
     ['健康判断','按异常、待整改、待核实的顺序展示最高优先级问题。入口连接沿用 30 秒有效期。源码保护按匹配目录和策略的最近快照判断，盘 1 有效期 75 分钟，盘 2 为 25 小时。'],
     ['核实与整改','重新体检会检查已启用的入口，并重新读取登记路径、调度和最近盘点。迁移源码、调整脚本和清理文件须由项目负责人核实。']
   ];
@@ -325,9 +343,10 @@ function pcFields(rows){
   return `<dl class="pc-fields">${rows.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
 }
 function pcSummary(data,m){
-  const p=m.p,edit=hubButton('项目关联',{links:m.id},!data.identity);
-  return pcCheckPanel(data,m)+pcFields([['项目标识',esc(m.id)],['Workspace',esc(m.workspace)+'　'+pgButton('assign','调整归属',m.id,!data.operations_enabled||!data.identity?.org)],
-    ['项目类型',esc(projectKinds[m.kind]||'待核对')],['登记目录',pcLink(p,'source',p.directory||'未登记')],
+  const p=m.p,edit=hubButton('核对任务标识',{links:m.id},!data.identity);
+  return pcCheckPanel(data,m)+pcFields([['项目标识',esc(m.id)],['Workspace',esc(m.workspace)+'　'+(m.group==='_none'?'':auditLink(m.group,'工作区体检')+'　')+pgButton('assign','调整归属',m.id,!data.operations_enabled||!data.identity?.org)],
+    ['项目类型',esc(projectKinds[m.kind]||'待核对')],[m.location.runtime?'部署配置':'登记目录',esc(p.directory||'未登记')],
+    ...(m.location.runtime?[['运行目录',esc(m.location.runtime)],['开发源码',esc(m.location.source||'待核实')]]:[]),
     ['网站与服务',pcLink(p,'services',m.sites.length+' 个入口 · '+(p.bound_services||[]).length+' 个服务')],
     ['开发任务',pcLink(p,'resources',data.assessment?.tasks?'近 24 小时提交 '+(m.tasks?.total||0)+' 项':'暂无可用调度记录')],
     ['任务标识',edit+' '+groupTagAction(data,m.id)]]);
@@ -336,6 +355,8 @@ function pcSource(data,m){
   const p=m.p, b=m.backup, loc=m.location;
   const matching=m.problems.filter(i=>['path','shared','identity'].includes(i.category));
   const pathRows=[['登记目录',esc(p.directory||'未登记')],['真实位置',esc(loc.path||'尚未核实')]];
+  if(loc.runtime)pathRows.push(['运行目录',esc(loc.runtime)],['开发源码',esc(loc.source||'待核实')]);
+  for(const [label,path,note] of treeFacts(m))pathRows.push([label,esc(path)+'<small>'+esc(note)+'</small>']);
   if(loc.candidate)pathRows.push(['候选仓库',esc(loc.candidate)+'<small>发现同路径结构的 Git 仓库。请核实身份后编辑登记。</small>']);
   if(b)pathRows.push(['源码盘点',pcTime(data.assessment.backup.scanned)],['Git 状态',b.changed==null?'未提供 Git 信息':
     `${b.remote?'已配置远端':'未配置远端'} · 修改 ${esc(b.changed)} · ${b.remote?'待推送':'本地提交'} ${esc(b.ahead??'未知')}<small>按盘点时的本地记录统计</small>`]);
@@ -394,13 +415,19 @@ function projectPrompt(id,trigger){
     '项目 '+JSON.stringify(m.p.name)+'（'+m.id+'）','工作区 '+JSON.stringify(m.workspace),
     '登记目录 '+JSON.stringify(m.p.directory||'未登记'),'实际位置 '+JSON.stringify(m.location.path||'未核实')];
   if(m.location.candidate)lines.push('候选仓库（待核实） '+JSON.stringify(m.location.candidate));
-  for(const issue of m.problems)lines.push('• '+issue.title+'　'+JSON.stringify(issue.explain));
+  const key=trigger.dataset.audit;
+  if(Object.hasOwn(workspaceRules,key)){
+    const [title,rule,ref]=workspaceRules[key];
+    const item=workspaceItem(serviceHubUI.data,m,key);
+    lines.push(title+' · '+ref,rule,...item.facts.map(f=>JSON.stringify(f)),item.next);
+    if(key==='trees')lines.push('请用 git worktree list --porcelain 和本地引用核对分支、分离 HEAD、领先与落后、未推送及未提交变更。不要切换分支或移动工作树。');
+  }else for(const issue of m.problems)lines.push('• '+issue.title+'　'+JSON.stringify(issue.explain));
   lines.push('请核实 Git 独有内容、运行依赖、脚本与挂载引用。区分仅需修正登记与必须迁移的情况，给出验证步骤和回退办法。',
     '请返回逐项结论、依据和仍需确认的事项。未经授权不得改动文件、服务或登记，不得清理资源。请勿返回凭据。');
   const dialog=document.createElement('dialog');
   dialog.id='project-prompt';dialog.className='hub-dialog';dialog.setAttribute('aria-label','项目核对指令');
   dialog.innerHTML=`<div class="detail-head"><h2>交给项目执行器</h2><button>关闭</button></div>
-    <div class="hub-form-body"><p>复制到 ${esc(m.p.name)} 的 Codex、Claude 或 AGY 会话。完成后回到项目详情重新体检。</p>
+    <div class="hub-form-body"><p>复制到 ${esc(m.p.name)} 的 Codex、Claude 或 AGY 会话。完成后在原页面复查。</p>
     <textarea rows="12" aria-label="只读核对指令" readonly></textarea><p role="status"></p></div>
     <div class="dialog-actions"><button class="primary">复制指令</button></div>`;
   document.body.append(dialog);
@@ -469,6 +496,10 @@ document.addEventListener('click',event=>{
   const el=event.target.closest('.project-center button,.project-center a,.project-center summary');
   if(!el||el.disabled||!loggedIn)return;
   const d=el.dataset,view=moduleViews.projects;
+  if('waRefresh' in d)return refreshWorkspace();
+  if(el.matches('.wa-link')){
+    projectUI.auditBack={href:location.hash||'#projects',title:view==='detail'?'项目详情':view==='groups'?'工作区管理':groupTabs[view]||'项目管理',top:window.scrollY,id:el.id};
+  }
   if(el.hash?.startsWith('#projects/detail/')&&view!=='detail'){
     projectUI.restore={view,id:el.id,top:window.scrollY};
   }
@@ -526,3 +557,161 @@ document.addEventListener('submit',async e=>{
     if(loggedIn&&current==='projects')renderServiceHubPage();
   }
 });
+
+// Workspace checks share the same project evidence, scope and expiry as the list.
+const workspaceRules={
+  directory:['目录与部署','长期源码放在 /data/workspace/。部署配置、运行数据和源码分开核对。临时构建使用 /data/runtime/home-build-<UID>/job.<随机串>/。','目录体检规范 · directory-report.md / PowerX Home 开发约定'],
+  trees:['分支与工作树','主仓可检出已授权的分支。新任务树放在 /data/worktrees/<仓库>/<任务>/。旧树和长期服务树先核实用途。','Home AGENTS.md · Git worktree 全局规范 / 各仓库分支约定'],
+  protection:['源码保护','盘 1 最近 75 分钟、盘 2 最近 25 小时内的快照须覆盖当前源码路径和策略。整盘失败、恢复演练另列。','项目管理 · native-services.md / 源码备份策略'],
+  tasks:['任务归属','只汇总已关联的任务标识，区分大小写。名称相同仅作为线索。','工作站调度 · workstation.md / 项目关联'],
+  identity:['项目登记','项目简称使用小写英文、数字和短横线，避免 xd- 前缀。工作区按产品命名，以 Workspace 结尾，可与磁盘目录名不同。','PowerX 生态项目命名约定 / XDocker 项目管理'],
+  runtime:['运行健康','仅核对已启用网站的绑定和最近 30 秒内的连接。服务登记数不代表容器数。','项目管理 · native-services.md / 入口检查']
+};
+function treeReview(m){
+  const trees=m.backup?.trees||[];
+  return trees.filter(t=>!t.main&&!t.standard);
+}
+function treeFacts(m){
+  return (m.backup?.trees||[]).map(t=>{
+    const role=t.main?'主仓':t.standard?'任务树':'额外工作树 · 核实用途';
+    return [role+' · '+(t.branch==='(detached)'?'分离 HEAD':t.branch)+' · '+(t.head||'').slice(0,10),
+      t.path,'修改 '+(t.changed??'未知')+' 项 · '+(t.upstream?'相对 '+t.upstream+' 领先 '+(t.ahead??'未知')+' 个提交':'无跟踪分支')];
+  });
+}
+function workspaceItem(data,m,key){
+  const a=data.assessment,loc=m.location,b=m.backup;
+  const c=m.checks.find(c=>c.key===key);
+  let level=c?.level||'ok', facts=[],next='',buttons=[];
+  const aliases=()=>hubButton('核对任务标识',{links:m.id},!data.identity);
+  const edit=()=>pcAction(data,m,{action:'edit'});
+  if(key==='directory'){
+    facts.push([loc.runtime?'部署配置':'登记目录',m.p.directory||'未登记']);
+    if(loc.runtime)facts.push(['运行目录',loc.runtime,loc.linked?'实例指向此部署':'未核实实例指向']);
+    if(loc.source&&loc.source!==m.p.directory)facts.push(['开发源码',loc.source,'按 Home 标准布局核对']);
+    if(loc.candidate)facts.push(['候选仓库',loc.candidate,'尚未确认']);
+    if(m.dirs){
+      facts.push(['目录体检','已关联 '+m.dirs.confirmed+' 项 · 可能相关 '+m.dirs.possible+' 项']);
+      for(const r of m.dirs.examples||[])facts.push([r.assigned?'已关联':'归属待确认',r.path,directoryLabels[r.rule]?.[0]]);
+      if(m.dirs.confirmed+m.dirs.possible>5)facts.push(['更多目录','这里只列前 5 项，完整清单见目录体检。']);
+    }
+    next=c.problems.filter(p=>p.title!=='额外工作树需核实用途').map(p=>p.title).join('、');
+    if(!next&&treeReview(m).length)next='在「分支与工作树」核实额外工作树。';
+    if(loc.candidate)next+='。比对仓库远端、部署脚本和挂载后，仅在原登记有误时编辑。';
+    else if(m.dirs)next+='。请项目负责人核实独有文件和使用者，保留仍被引用的目录。';
+    if(c.problems.some(p=>p.category==='path'))buttons.push(edit());
+  }else if(key==='trees'){
+    facts=treeFacts(m);
+    const review=treeReview(m);
+    if(!facts.length){
+      level=cannotVerifySource(m,a)?'unknown':'na';
+      next=level==='na'?'未登记开发源码。':'请核对源码位置和最近的 Git 盘点，无法确认工作树。';
+    }else if(review.length||!b.trees.some(t=>t.main)||b.incomplete||!a.backup.current||!a.backup.scanned){
+      level='unknown';
+      next=review.length?review.length+' 棵工作树在新任务目录之外。核对独有提交、占用和长期服务约定，再决定保留或迁移。':'主仓信息或盘点不完整，请重新核实。';
+    }else next='未发现位置异常。修改数和领先提交仅供交接参考。';
+  }else if(key==='tasks'){
+    const linked=Object.keys(data.identity.links).filter(k=>data.identity.links[k]===m.id);
+    const hints=a?.hints?.[m.id]||[];
+    facts=[['已关联',linked.join('、')||'无'],['近 24 小时',a?.tasks?(m.tasks?.total||0)+' 项，失败 '+(m.tasks?.failed||0)+' 项':'未读取调度记录']];
+    for(const h of hints)facts.push(['待确认',h.label+' · '+h.total+' 项未计入']);
+    const conflict=m.problems.find(p=>p.action==='links');
+    if(!a?.tasks||hints.length||conflict||!linked.length)level='unknown';
+    next=conflict?.explain||(hints.length?'核对任务上报来源，确认后再填入并保存。新任务将沿用组内限制。':!a?.tasks?'请核对工作站调度记录。':'');
+    buttons.push(aliases());
+  }else if(key==='identity'){
+    facts=[['项目标识',m.id],['工作区',m.workspace]];
+    const registration=c.problems.filter(p=>p.action!=='links');
+    level=registration[0]?.level||'ok';
+    next=registration.map(p=>p.title+'。'+p.explain).join(' ');
+    if(c.problems.some(p=>p.action==='edit'))buttons.push(edit());
+    buttons.push(pgButton('assign','调整归属',m.id,!data.operations_enabled));
+  }else if(key==='protection'){
+    if(loc.candidate)facts.push(['候选仓库',loc.candidate,'先核实登记路径，再判断保护范围']);
+    if(loc.source)facts.push(['源码',loc.source]);
+    if(b&&!b.off)for(const [i,d] of ['backup1','backup2'].entries()){
+      facts.push(['盘 '+(i+1),pcTime(b.snapshots[d])+' · '+(m.fresh.includes(d)?'有效':'缺失或过期'),b.verified?.[d]?'已验证恢复':'未见本次恢复演练']);
+    }
+    next=level==='na'?'未登记开发源码。':level!=='ok'?m.backupLabel+'。核对保护范围与最近成功时间，修复后等新快照再复查。':'';
+  }else{
+    facts=m.sites.filter(s=>s.enabled).map(s=>[s.domain||s.id,
+      !s.endpoint_available||s.service_available===false||s.monitor_available===false?'绑定异常':
+      s.health?(s.health.state==='healthy'?'连接正常':'连接异常'):s.last_health?'连接检查已过期':'尚未检查',
+      pcTime((s.health||s.last_health)?.at)]);
+    next=c.problems[0]?.explain||'';
+    if(m.enabled)buttons.push(pcAction(data,m,{action:'check'}));
+  }
+  if(!m.enabled){level='disabled';next='项目未启用。';buttons=[];}
+  if(['unknown','attention','critical'].includes(level))
+    buttons.push(`<button data-pc-prompt="${esc(m.id)}" data-audit="${key}">生成核对指令</button>`);
+  return {m,key,level,facts,next,buttons};
+}
+function cannotVerifySource(m,a){
+  return m.p.delivery==='source'||m.location.runtime||m.location.candidate||!a?.backup;
+}
+function workspaceAudit(data,id,models){
+  const rows=models.filter(m=>m.group===id);
+  return Object.entries(workspaceRules).map(([key,[name,rule,ref]])=>{
+    const items=rows.map(m=>workspaceItem(data,m,key)).sort((a,b)=>pcOrder(a,b)||a.m.id.localeCompare(b.m.id));
+    const issues=items.filter(i=>['critical','attention','unknown'].includes(i.level));
+    return {key,name,rule,ref,items,issues,level:issues[0]?.level||(items.some(i=>i.level==='ok')?'ok':'na')};
+  });
+}
+function auditLink(id,text,extra=''){
+  return `<a class="wa-link" href="#projects/groups/${esc(id)}" ${extra}>${esc(text)}</a>`;
+}
+function workspaceOverview(data,models){
+  const groups=Object.entries(data.identity?.org?.groups||{});
+  if(!groups.length)return '';
+  return '<div class="pc-heading"><strong>Workspace 体检</strong></div><div class="wa-index">'+groups.map(([id,g])=>{
+    const checks=workspaceAudit(data,id,models);
+    const n=checks.filter(c=>c.issues.length).length;
+    const level=checks.filter(c=>c.issues.length).sort(pcOrder)[0]?.level;
+    return auditLink(id,g.name).replace('</a>',badge(n?n+' 项需核对':checks.some(c=>c.level==='ok')?'正常':'暂无数据',level==='critical'?'pc-red':n?'warn':'')+'</a>');
+  }).join('')+'</div>';
+}
+function workspacePage(data,id,key){
+  const org=data.identity.org,group=Object.hasOwn(org.groups,id)&&org.groups[id];
+  const from=projectUI.auditBack||{href:'#projects/list',title:'项目列表'};
+  const back=`<a class="pc-back wa-back" href="${esc(from.href)}">← 返回${esc(from.title)}</a>`;
+  if(!group)return back+'<p class="empty">找不到这个 Workspace，请核对分组。</p>';
+  const checks=workspaceAudit(data,id,projectModels(data)),a=data.assessment;
+  const active=checks.find(c=>c.key===key)||[...checks].sort(pcOrder).find(c=>c.issues.length)||checks[0];
+  const nav=checks.map(c=>`<a href="#projects/groups/${esc(id)}/${c.key}" ${active===c?'aria-current="page"':''}>
+    ${c.name} ${pcAuditBadge(c.level,c.issues.filter(i=>i.level===c.level).length)}</a>`).join('');
+  const time=({trees:a?.backup?.scanned,protection:a?.backup?.scanned,directory:a?.directory?.at})[active.key];
+  const note=active.key==='trees'?'Git 盘点 '+pcTime(time)+' · 本地记录，未拉取远端':active.key==='directory'?'目录盘点 '+pcTime(time):active.key==='protection'?'源码盘点 '+pcTime(time):'读取于 '+pcTime(a?.at);
+  const body=active.items.map(({m,level,facts,next,buttons})=>`<article class="wa-item" data-member="${esc(m.id)}">
+    <div class="wa-title"><strong>${esc(m.p.name)}</strong>${pcAuditBadge(level)}<small>${esc(m.id)}</small></div>
+    <dl>${facts.map(([label,value,other])=>`<dt>${esc(label)}</dt><dd>${esc(value)}${other?`<small>${esc(other)}</small>`:''}</dd>`).join('')}</dl>
+    ${next?`<p>${esc(next)}</p>`:''}${buttons.length?`<div class="pc-actions">${buttons.join('')}</div>`:''}</article>`).join('');
+  return back+panel(esc(group.name)+' · 体检',active.items.length+' 个项目 · '+checks.filter(c=>c.issues.length).length+' / '+checks.length+' 项规范需核对',
+    `<div class="wa-grid"><nav aria-label="工作区检查项">${nav}</nav><div>
+      <div class="wa-rule"><strong>${active.name}</strong><small>${esc(note)}</small>
+        <p>${esc(active.rule)}</p><small>依据 · ${esc(active.ref)}</small>
+        <div class="wa-counts">${['critical','attention','unknown','ok','disabled','na'].map(level=>{
+          const n=active.items.filter(i=>i.level===level).length;
+          return n?badge((projectLevels[level]||'不适用')+' '+n+' 个',({critical:'pc-red',attention:'warn',ok:'good'})[level]||''):'';
+        }).join('')}</div></div>
+      ${body||'<p class="empty">尚无成员。编辑成员后再核对。</p>'}</div></div>`,
+    `<div class="pc-actions">${pgButton('save','编辑工作区',id,!data.operations_enabled)}
+      <button data-wa-refresh ${projectUI.checking?'disabled':''}>重读登记与盘点</button></div>`);
+}
+function pcAuditBadge(level,n){
+  const label=level==='na'?(n===undefined?'不适用':'无适用项'):projectLevels[level];
+  return `<strong class="pc-state pc-state-${level}">${n?label+' '+n:label}</strong>`;
+}
+async function refreshWorkspace(){
+  const ui=projectUI;
+  if(ui.checking)return;
+  ui.checking=true;ui.message='正在读取登记与最近盘点…';renderServiceHubPage();
+  try{
+    if(serviceHubUI.loading)await serviceHubUI.pendingRequest;
+    if(!loggedIn||ui!==projectUI||current!=='projects')return;
+    if(serviceHubUI.data)serviceHubUI.data.assessmentInvalid=true;
+    await loadServiceHub();
+    ui.message=serviceHubUI.error?'读取失败，请重试。':'已读取登记和最近盘点。未启动扫描或备份。';
+  }finally{
+    ui.checking=false;
+    if(loggedIn&&ui===projectUI&&current==='projects')renderServiceHubPage();
+  }
+}

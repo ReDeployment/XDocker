@@ -93,6 +93,54 @@ class ProjectHistoryTests(unittest.TestCase):
         self.assertNotIn('/private/',json.dumps(data))
         self.assertNotIn('internal detail',json.dumps(data))
 
+    def test_workspace_evidence_separates_deployment_and_filters_siblings(self):
+        import project_health as health
+        from unittest.mock import patch
+        self.prepare()
+        base = self.hub.root.parent
+        runtime = base/'runtime'
+        deployment = base/'deploy'
+        source = base/'PowerX'
+        instance = deployment/'instances/powerx-home'
+        instance.mkdir(parents=True)
+        runtime.mkdir()
+        (source/'.git').mkdir(parents=True)
+        marker = runtime/'instance.path'
+        project = dict(id='powerx-home', delivery='image')
+        paths = {'powerx-home': dict(path=str(deployment))}
+        with patch.multiple(health, CORE_DEPLOY=str(deployment), CORE_REPO=str(source), CORE_RUNTIME=runtime):
+            marker.write_text('wrong')
+            health.source_locations([project], paths)
+            self.assertFalse(paths['powerx-home']['linked'])
+            self.assertNotIn('source', paths['powerx-home'])
+            marker.write_text(str(instance)+'\n')
+            health.source_locations([project], paths)
+            self.assertEqual(paths['powerx-home']['source'], str(source))
+        row = dict(common=str(source/'.git'), branch='feature', head='a'*40, ahead=1, changed=2,
+                   upstream='origin/feature', snapshots={}, off=False, incomplete=False)
+        report = dict(rows={str(source): row, str(base/'PowerX-develop'): dict(row, branch='develop'),
+                            '/data/worktrees/PowerX/task': dict(row, branch='(detached)'),
+                            '/private/other': dict(row, common='/private/other/.git')})
+        health.bind_inventory(report, paths)
+        trees = report['projects']['powerx-home']['trees']
+        self.assertEqual([(t['main'], t['standard']) for t in trees],
+                         [(True, False), (False, False), (False, True)])
+        self.assertNotIn('/private', json.dumps(report))
+
+    def test_unassigned_task_is_only_a_hint(self):
+        import project_health as health
+        self.prepare()
+        with ws.database(self.root, write=True) as db:
+            db.execute("UPDATE jobs SET project='PowerX' WHERE id='fixture000'")
+        index = dict(names={'powerx-home':'PowerX'}, links={}, ambiguous={})
+        hints = {}
+        self.assertNotIn('powerx-home', health.scheduled(self.root, index, self.now+3, hints))
+        self.assertEqual(hints, {'powerx-home':[dict(label='PowerX', total=1)]})
+        index['names']['other'] = 'powerx'
+        hints = {}
+        health.scheduled(self.root, index, self.now+3, hints)
+        self.assertFalse(hints)
+
     def test_progress_does_not_resolve_health_or_edit_the_registry(self):
         self.prepare()
         route = '/api/service-hub/projects/craft/follow-up'

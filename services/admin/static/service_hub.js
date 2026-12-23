@@ -385,18 +385,22 @@ function openProjectLinks(id){
  const manual=labels.filter(k=>Object.hasOwn(index.manual,k));
  const auto=labels.filter(k=>!manual.includes(k));
  const uncertain=Object.keys(index.ambiguous).filter(k=>index.ambiguous[k].includes(id)&&!Object.hasOwn(index.manual,k));
- const paths=[...new Set(project.entries.map(e=>e.directory).filter(Boolean))];
+ const hints=data.assessment?.hints?.[id]||[];
+ const paths=data.assessment?.paths?.[id]?.source?[data.assessment.paths[id].source]:[];
  const writable=data.operations_enabled;
  const dialog=hubDialog();
  serviceHubUI.editor={kind:'aliases',id,revision:index.revision};
  dialog.innerHTML=`<form id="hub-alias-form">
-   <div class="detail-head"><h2>项目关联 · ${esc(project.name)}</h2>${hubButton('关闭',{close:'yes'})}</div>
+   <div class="detail-head"><h2>任务标识归属 · ${esc(project.name)}</h2>${hubButton('关闭',{close:'yes'})}</div>
    <div class="hub-form-body">
-     <div class="project-shortcuts"><a href="#workstation/queue" data-station-project="${esc(id)}">任务队列</a>
+     <p>将任务上报的名称对应到本项目，用于汇总任务和应用构建限制。不会移动目录或合并仓库。</p>
+     ${hints.map(h=>`<div class="hub-alert">同名任务待核实 · ${esc(h.label)}（${h.total} 项）
+       ${writable?`<button type="button" data-add-alias="${esc(h.label)}">填入此标识</button>`:''}</div>`).join('')}
+     ${location.hash.startsWith('#projects/groups/')?'':`<div class="project-shortcuts"><a href="#workstation/queue" data-station-project="${esc(id)}">任务队列</a>
        <a href="#workstation/history" data-station-project="${esc(id)}">资源用量</a>
        <a href="#workstation/projects" data-build-owner="${esc(id)}">项目策略</a>
        <a href="#service-hub/services" data-project-services="${esc(id)}">系统服务（${project.bound_services.length}）</a></div>
-     ${paths.map(dir=>`<a href="#source-protection/scope" data-protect-dir="${esc(dir)}">查看保护范围 · ${esc(dir)}</a>`).join('')}
+     ${paths.map(dir=>`<a href="#source-protection/scope" data-protect-dir="${esc(dir)}">查看保护范围 · ${esc(dir)}</a>`).join('')}`}
      <p>已关联标识 · ${auto.map(esc).join('、')}</p>
      ${uncertain.map(k=>`<div class="hub-alert">多个项目共用目录，归属待核对 · ${esc(k)}
        ${writable?`<button type="button" data-add-alias="${esc(k)}">填入此标识</button>`:''}</div>`).join('')}

@@ -192,7 +192,14 @@ for(const w of [1440,390,320]){
  await $('#pg-dialog input[name=title]').fill('Sample '+w);
  await $('#pg-dialog [value=craft]').check();
  await modalSave();
- await wait('[data-station-team][href$=queue]');
+ await wait('.pg-card .wa-link');await click('.pg-card .wa-link');
+ await wait('.wa-grid');await layout('workspace');
+ for(const section of ['trees','tasks','protection','directory','identity','runtime']){
+   await click('.wa-grid nav [href$="/'+section+'"]');
+   await wait('.wa-grid [aria-current][href$="/'+section+'"]');
+   assert.equal(await $('.wa-item[data-member="craft"]').count(),1);
+ }
+ await click('.wa-back');await wait('[data-station-team][href$=queue]');
  await click('[data-station-team][href$=queue]');await wait('#station-queue');
  assert.match(await pager(),/共 77 项/);
  await $('[name=team]').selectOption('_none');await click('#station-queue .primary');await wait('#station-queue');
