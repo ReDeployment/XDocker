@@ -145,10 +145,13 @@ for(const w of [1440,390,320]){
  for(const [key,name] of Object.entries({identity:'项目规范',directory:'目录规范',protection:'源码保护',runtime:'运行健康'})){
    const selector='#check-court-'+key;
    const state=await $(selector+' strong').textContent();
-   if(key==='protection'||key==='directory')assert.equal(state,'待核实');
+   if(key==='protection')assert.equal(state,'待核实');
+   // This fixture deliberately registers a source project outside /data/workspace.
+   if(key==='directory')assert.equal(state,'待整改');
    await click(selector);await wait('.pc-summary-checks [data-check="'+key+'"][aria-current]');
    assert.equal(await $('.pc-evidence h4').textContent(),name+' · '+state);
    assert.equal(await $('.pc-sections').evaluate(el=>getComputedStyle(el).flexDirection),'row');
+   if(key==='directory')assert.match(await $('.pc-evidence').innerText(),/目录用途与规范不符/);
    await layout('check-'+key);
    await click('.pc-back');await wait(selector);
    assert.equal(await $('#pc-search').inputValue(),'court');
