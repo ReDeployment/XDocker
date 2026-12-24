@@ -51,7 +51,7 @@ function groupsPanel(data,org){
         <a data-team-link="${id}" href="#workstation/projects">项目策略</a>
         <a data-team-link="${id}" href="#source-protection/scope">备份覆盖</a>
       </div>
-      <footer>${auditLink(id,'工作区体检')}${pgButton('save','编辑成员和名称',id,disabled)}${!members.length?pgButton('delete','删除空组',id,disabled):''}</footer>
+      <footer>${auditLink(id,'查看工作区报告','id="group-report-'+esc(id)+'"')}${pgButton('save','编辑成员和名称',id,disabled)}${!members.length?pgButton('delete','删除空组',id,disabled):''}</footer>
     </article>`;
   }).join('');
   const intro=`<div class="pg-bar">${pgButton('members','查看未分组项目','_none')}${pgButton('assign','批量归组','',disabled)}<a href="#projects/suggestions">查找关联项目 →</a></div>`;

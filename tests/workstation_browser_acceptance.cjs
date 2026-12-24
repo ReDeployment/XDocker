@@ -22,7 +22,7 @@ const cp=require('child_process'),readline=require('readline');
 const backend=cp.spawn(process.env.PYTHON||'python3',['-u','-B','-c',`
 import sys
 sys.path.insert(0, 'tests')
-from test_project_history import ProjectHistoryTests
+from test_project_history import ProjectHistoryTests, ws
 import json
 f = ProjectHistoryTests('test_queue_past_100_and_multi_filter')
 f.setUp()
@@ -31,6 +31,13 @@ try:
     f.hub.probe = lambda _: dict(state='healthy', at=f.now, status=200, elapsed_ms=1)
     for line in sys.stdin:
         path, body = json.loads(line)
+        if path == 'ownership-fixture':
+            with f.hub.store.connection(write=True) as db:
+                db.execute("UPDATE projects SET name=? WHERE id='court'", ('Court' if body else '项目 court',))
+            with ws.database(f.root, write=True) as db:
+                db.execute("UPDATE jobs SET project=? WHERE id='fixture000'", ('Court' if body else 'craft',))
+            revision = f.client.get('/api/service-hub?links=1').json['identity']['revision']
+            path, body = '/api/service-hub/projects/court/aliases', dict(revision=revision,aliases=['old-name'] if body else [])
         response = f.post(path,body) if body is not None else f.client.get(path)
         print(json.dumps([response.status_code,response.json]))
 finally:
@@ -47,12 +54,22 @@ try{
 for(const w of [1440,390,320]){
  const p=await b.newPage({serviceWorkers:'block'});
  const {$,wait,click,tab,layout}=await controls(p,w);
+ let writes=0,failDetail=true,staleDetail=false,readOnlyDetail=false;
  await p.route('**/*',async route=>{
  const req=route.request(),u=new URL(req.url()),path=u.pathname;
  if(path==='/')return route.fulfill({path:staticPath+'index.html'});
  if(path.startsWith('/assets/'))return route.fulfill({path:staticPath+path.slice(8)});
- if(path.startsWith('/api/resources/workstation')||path==='/api/service-hub'||path==='/api/service-hub/groups'||path.endsWith('/follow-up')||path.endsWith('/health')){
+ if(path.endsWith('/aliases'))writes++;
+ if(path==='/api/resources/workstation'&&u.searchParams.get('project')==='Court'&&failDetail){
+   failDetail=false;
+   return route.fulfill({json:{enabled:false}});
+ }
+ if(path==='/api/resources/temporary/history')return route.fulfill({json:{ready:true,items:[
+   {job:'fixture000',path:'/mock/job',kind:'job'},{job:'other',path:'/wrong',kind:'job'}]}});
+ if(path.endsWith('/aliases')||path.startsWith('/api/resources/workstation')||path==='/api/service-hub'||path==='/api/service-hub/groups'||path.endsWith('/follow-up')||path.endsWith('/health')){
    const [status,json]=await get(path+u.search,req.method()==='POST'?req.postDataJSON():null);
+   if(readOnlyDetail&&path==='/api/service-hub')json.operations_enabled=false;
+   if(staleDetail&&path==='/api/resources/workstation'&&u.searchParams.get('project')==='Court')json.queue.total++;
    if(status!==200)console.log(status,path);
    return route.fulfill({status,json});
  }
@@ -251,9 +268,26 @@ for(const w of [1440,390,320]){
  await click('[data-pg=save]');await wait('#pg-dialog');await layout('edit');
  await $('#pg-dialog input[name=title]').fill('Sample '+w);
  await $('#pg-dialog [value=craft]').check();
+ await $('#pg-dialog [value=court]').check();
  await modalSave();
  await wait('.pg-card .wa-link');await click('.pg-card .wa-link');
  await wait('.wa-grid');await layout('workspace');
+ assert.match(await $('.wa-grid [aria-current]').innerText(),/工作区概况/);
+ await p.getByText(/请核实以下项目是否应共用目录.*court-api/).waitFor(); // shares the directory across groups
+ const reportURL=p.url();
+ const scopeStates=await p.evaluate(()=>{
+   const data=structuredClone(serviceHubUI.data);
+   const org=data.identity.org,group=org.members.craft;
+   const members=projectModels(data).map(m=>({...m,enabled:false}));
+   const disabled=workspaceReport(data,group,members).level;
+   org.members['missing-project']=group;
+   const stale=workspaceReport(data,group,members).level;
+   delete org.members['missing-project'];
+   data.assessment.paths.court={state:'unavailable'};
+   const models=projectModels(data),report=workspaceReport(data,group,models);
+   return {disabled,stale,all:report.level,filtered:pcListRows(data,models.filter(m=>m.id==='craft'),models).includes('pc-state-critical')};
+ });
+ assert.deepEqual(scopeStates,{disabled:'na',stale:'attention',all:'critical',filtered:true});
  for(const section of ['trees','tasks','protection','directory','identity','runtime']){
    await click('.wa-grid nav [href$="/'+section+'"]');
    await wait('.wa-grid [aria-current][href$="/'+section+'"]');
@@ -262,10 +296,28 @@ for(const w of [1440,390,320]){
  await click('.wa-back');await wait('[data-station-team][href$=queue]');
  await p.evaluate(()=>location.hash='projects/list');await wait('#pc-search');
  await $('#pc-search').fill('craft');await click('#pc-filters .primary');
- await click('#project-craft');await click('#pc-workspace');await click('.wa-back');
- await wait('#pc-detail-title');await click('.pc-back');await wait('#pc-search');
+ await wait('.wa-group .wa-link');
+ assert.match(await $('.pc-group-title').innerText(),/共 2 个项目.*本页显示 1 个/s);
+ const groupStatus=await $('.wa-summary .pc-state').innerText();
+ await layout('workspace summary');
+ await click('.pc-group-title');await wait('.pc-group-title[aria-expanded=false]');
+ await click('.wa-group .wa-link');await wait('.wa-grid');
+ assert.equal(p.url(),reportURL);
+ assert.equal(await $('.wa-grid [aria-current] .pc-state').innerText(),groupStatus);
+ await click('.wa-grid nav [href$="/directory"]');await wait('.wa-item[data-member="court"]');
+ assert.equal(await $('.wa-item[data-member]').count(),2);
+ await click('.wa-back');await wait('.pc-group-title[aria-expanded=false]');
+ assert.equal(await $('#pc-search').inputValue(),'craft');
+ await click('.pc-group-title');await click('#project-craft');await wait('#pc-detail-title');
+ assert.equal(await $('#pc-workspace,.pc-identity a,.project-center .wa-link').count(),0);
+ assert.match(await $('.pc-identity').innerText(),/Sample/);
+ assert.ok(await $('.pc-identity [data-pg=assign]').isVisible());
+ await click('.pc-back');await wait('#pc-search');
  assert.equal(await $('#pc-search').inputValue(),'craft');
  await p.evaluate(()=>location.hash='projects/groups');await wait('[data-station-team][href$=queue]');
+ await click('.pg-card [data-pg=save]');await wait('#pg-dialog');
+ await $('#pg-dialog [value=court]').uncheck();await modalSave();
+ await p.waitForFunction(()=>document.querySelector('.pg-card [data-pg=members]')?.textContent.startsWith('1 个项目'));
  await click('[data-station-team][href$=queue]');await wait('#station-queue');
  assert.match(await pager(),/共 77 项/);
  await $('[name=team]').selectOption('_none');await click('#station-queue .primary');await wait('#station-queue');
@@ -293,8 +345,45 @@ for(const w of [1440,390,320]){
  await wait('[data-pg=save]:not([data-pg-id=""])');
  await click('[data-pg=save]:not([data-pg-id=""])');
  await $('#pg-dialog [value=craft]').uncheck();await modalSave();
- await wait('[data-pg=delete]');await click('[data-pg=delete]');await modalSave();
+ await wait('[data-pg=delete]');
+ assert.equal(await p.evaluate(()=>{const data=serviceHubUI.data;return workspaceReport(data,Object.keys(data.identity.org.groups)[0],projectModels(data)).level}),'na');
+ await click('[data-pg=delete]');await modalSave();
  await p.waitForSelector('[data-pg=delete]',{state:'detached'});
+ // Same-name tasks are optional attribution, independent of registration compliance.
+ assert.equal((await get('ownership-fixture',true))[0],200);
+ await p.goto('http://workstation.test/?ownership=1#projects/detail/court/summary/identity');
+ await wait('.pc-evidence');
+ assert.doesNotMatch(await $('.pc-evidence').innerText(),/任务标识|同名任务/);
+ await click('.pc-sections [href$="/resources"]');await wait('[data-pc-jobs]');
+ assert.match(await $('.pc-job-hint').innerText(),/1 项.*Court/);
+ await click('[data-pc-jobs]');await wait('.pc-jobs button');
+ const confirm='.pc-job-review [type=submit]';
+ assert.ok(await $(confirm).isDisabled());
+ await click('.pc-jobs button');await wait('.pc-jobs summary');
+ assert.match(await $('.pc-jobs').innerText(),/重型编译.*1 项/);
+ await click('.pc-jobs summary');await wait('.pc-jobs details div div');
+ assert.match(await $('.pc-jobs').innerText(),/ssh[\s\S]*fixture000[\s\S]*\/mock\/job/);
+ assert.doesNotMatch(await $('.pc-jobs').innerText(),/wrong/);
+ await layout('review jobs');
+ await click('.pc-job-review .dialog-actions [data-hub-close]');
+ assert.equal(writes,0);assert.ok(await $('[data-pc-jobs]').isVisible());
+ staleDetail=true;
+ await click('[data-pc-jobs]');await p.getByText(/任务或归属已变化/).waitFor();
+ assert.ok(await $(confirm).isDisabled());await p.keyboard.press('Escape');
+ await wait('body:not(:has(dialog[open])) [data-pc-jobs]');
+ staleDetail=false;readOnlyDetail=true;
+ await p.reload();await click('[data-pc-jobs]');await wait('.pc-jobs summary');
+ assert.equal(await $(confirm).count(),0);
+ await click('.pc-job-review .dialog-actions [data-hub-close]');
+ assert.equal(writes,0);
+ readOnlyDetail=false;await p.reload();
+ await click('[data-pc-jobs]');await wait(confirm+':enabled');await click(confirm);
+ await p.waitForSelector('[data-pc-jobs]',{state:'detached'});
+ assert.equal(writes,1);
+ const [,after]=await get('/api/service-hub?links=1&assessment=1');
+ assert.deepEqual(after.identity.manual,{'old-name':'court',Court:'court'});
+ assert.equal(after.assessment.tasks.court.total,76);
+ assert.equal((await get('ownership-fixture',false))[0],200);
  console.log(w,'ok');await p.close()
 }
 assert.deepEqual(errors,[]);
