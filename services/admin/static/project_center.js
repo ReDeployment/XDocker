@@ -306,7 +306,7 @@ function pcTools(data,m){
     ${groupTagAction(data,m.id)}${pcMerge(data,m)}
     ${m.sites.length===1?hubButton('检查连接',{health:m.id},!m.sites[0].endpoint_available):pcLink(m.p,'services','检查入口')}</div></details>`;
 }
-function pcListRows(data,page){
+function pcListRows(data,page,models){
   const groups=new Map();
   for(const m of page){
     if(!groups.has(m.group))groups.set(m.group,[]);
@@ -314,8 +314,17 @@ function pcListRows(data,page){
   }
   return `<div class="pc-columns" aria-hidden="true"><span>项目</span>${pcDimensions.map(c=>'<span>'+c.name+'</span>').join('')}<span>操作</span></div>`+[...groups].map(([id,rows])=>{
     const collapsed=projectUI.collapsed.has(id);
+    const report=id==='_none'?null:workspaceReport(data,id,models);
+    const total=report?.rows.length??models.filter(m=>m.group===id).length;
+    const count=`共 ${total} 个项目`+(total===rows.length?'':` · 本页显示 ${rows.length} 个`);
     return `<section class="pc-group">
-      <div class="wa-group"><button class="pc-group-title" data-pc-group="${esc(id)}" aria-expanded="${!collapsed}">${collapsed?'▸':'▾'}　${esc(rows[0].workspace)}<small>本页 ${rows.length} 个</small></button>${id==='_none'?'':auditLink(id,'工作区体检','id="wa-'+esc(id)+'"')}</div>
+      <div class="wa-group">
+        <button class="pc-group-title" data-pc-group="${esc(id)}" aria-expanded="${!collapsed}">
+          ${collapsed?'▸':'▾'}　${esc(rows[0].workspace)}<small>${count}</small>
+        </button>
+        ${report?`<div class="wa-summary">${workspaceBadge(report)}
+          ${auditLink(id,'查看工作区报告',`id="wa-${esc(id)}" aria-label="查看工作区报告 · ${esc(rows[0].workspace)}"`)}</div>`:''}
+      </div>
       ${collapsed?'':rows.map(m=>`<article class="pc-row pc-list-row">
         <div class="pc-title"><strong>${pcLink(m.p,'summary',m.p.name)}</strong>
         <small>${esc(m.id)} · ${esc(projectKinds[m.kind]||'待核对')}${m.enabled?'':' · 未启用'}</small>
@@ -331,7 +340,7 @@ function registeredProjectsPanel(data){
     .sort((a,b)=>Number(a.group==='_none')-Number(b.group==='_none')||a.workspace.localeCompare(b.workspace)||a.p.name.localeCompare(b.p.name));
   const manage=`<div class="pc-actions"><a href="#projects/groups">管理 Workspace</a>${pgButton('assign','批量归组','',!data.operations_enabled||!data.identity?.org)}${pcAdd(data)}</div>`;
   return panel('项目列表',`共 ${list.length} 个主项目 · 已启用 ${list.filter(m=>m.enabled).length} 个`,
-    pcFilters(data,'list')+pcPage(filtered,f,rows=>pcListRows(data,rows)),manage);
+    pcFilters(data,'list')+pcPage(filtered,f,rows=>pcListRows(data,rows,list)),manage);
 }
 function pcIssues(data,models){
   const f=projectUI.issues;
@@ -454,8 +463,7 @@ function pcDetail(data,models){
   if(key==='health')history.replaceState(history.state,'',`#projects/detail/${id}/summary`);
   const tabs=Object.entries(projectSections).map(([k,title])=>pcLink(m.p,k,title,k===active?'aria-current="page"':'')).join('');
   const section={summary:pcCheckPanel,source:pcSource,services:pcServices,resources:pcResources,followup:projectProgress};
-  const report=m.group==='_none'?'':auditLink(m.group,'查看工作区体检报告','id="pc-workspace"');
-  const identity=`<span class="pc-identity"><span>${esc(m.id)}</span><span>${esc(projectKinds[m.kind]||'待核对')}</span><span>${esc(m.workspace)}</span>${report}
+  const identity=`<span class="pc-identity"><span>${esc(m.id)}</span><span>${esc(projectKinds[m.kind]||'待核对')}</span><span>${esc(m.workspace)}</span>
     ${pgButton('assign',m.group==='_none'?'分配工作区':'调整归属',m.id,!data.operations_enabled||!data.identity?.org)}</span>`;
   return pcNotices(data,back)+panel(`<span id="pc-detail-title" tabindex="-1">${esc(m.p.name)}</span>${m.enabled?'':' '+pcBadge('disabled')}`,identity,
     `<nav class="pc-sections" aria-label="项目详情">${tabs}</nav>${section[active](data,m)}`,
@@ -574,7 +582,7 @@ document.addEventListener('click',event=>{
   }
   if('waRefresh' in d)return refreshWorkspace();
   if(el.matches('.wa-link')){
-    projectUI.auditBack={href:location.hash||'#projects',title:view==='detail'?'项目详情':view==='groups'?'工作区管理':groupTabs[view]||'项目管理',top:window.scrollY,id:el.id};
+    projectUI.auditBack={href:location.hash||'#projects',title:view==='groups'?'工作区管理':groupTabs[view]||'项目管理',top:window.scrollY,id:el.id};
   }
   if(el.hash?.startsWith('#projects/detail/')&&view!=='detail'&&!el.matches('.wa-back')){
     projectUI.restore={view,id:el.id,top:window.scrollY};
@@ -727,25 +735,66 @@ function workspaceItem(data,m,key){
 function cannotVerifySource(m,a){
   return m.p.delivery==='source'||m.location.runtime||m.location.candidate||!a?.backup;
 }
-function workspaceAudit(data,id,models){
+function workspaceReport(data,id,models){
   const rows=models.filter(m=>m.group===id);
-  return Object.entries(workspaceRules).map(([key,[name,rule,ref]])=>{
+  const checks=Object.entries(workspaceRules).map(([key,[name,rule,ref]])=>{
     const items=rows.map(m=>workspaceItem(data,m,key)).sort((a,b)=>pcOrder(a,b)||a.m.id.localeCompare(b.m.id));
     const issues=items.filter(i=>['critical','attention','unknown'].includes(i.level));
     return {key,name,rule,ref,items,issues,level:issues[0]?.level||(items.some(i=>i.level==='ok')?'ok':'na')};
   });
+  // Registration is the only membership authority. Never derive a root or required
+  // repository list from the group name, the current filters or the visible page.
+  const enabled=rows.filter(m=>m.enabled);
+  const stale=Object.keys(data.identity.org.members).filter(key=>
+    data.identity.org.members[key]===id&&!rows.some(m=>m.id===key));
+  const conflicts=new Map();
+  for(const m of models.filter(m=>m.enabled)){
+    for(const path of new Set([m.location.path,m.location.source,m.location.runtime].filter(Boolean))){
+      if(!conflicts.has(path))conflicts.set(path,[]);
+      conflicts.get(path).push(m);
+    }
+  }
+  const shared=[...conflicts].filter(([,owners])=>owners.length>1&&owners.some(m=>m.group===id));
+  const {identity,protection}=Object.fromEntries(checks.map(c=>[c.key,c]));
+  const protectedCount=protection.items.filter(i=>i.level==='ok'&&i.m.fresh.length===2).length;
+  const applicable=protection.items.filter(i=>!['na','disabled'].includes(i.level)).length;
+  const sources=enabled.filter(m=>m.location.source);
+  const missing=enabled.filter(m=>(m.p.delivery==='source'||m.location.runtime)&&!m.location.source);
+  const outside=sources.filter(m=>!m.location.source.startsWith('/data/workspace/'));
+  const unresolved=enabled.filter(m=>!m.location.path);
+  const layout=outside.length?'attention':missing.length||unresolved.length?'unknown':sources.length?'ok':'na';
+  const scope=[
+    {name:'成员与登记',level:stale.length?'attention':identity.level,
+      detail:stale.length?'找不到已登记的成员 '+stale.join('、')+'。请编辑工作区核对成员。':
+        identity.issues.length?'需核对名称、标识或归属的项目有 '+identity.issues.map(i=>i.m.id).join('、')+'。':
+        rows.length?rows.map(m=>m.p.name+(m.enabled?'':'（未启用）')).join('、'):'尚未添加项目。'},
+    {name:'源码布局',level:layout,
+      detail:[sources.length?`${sources.length-outside.length} 个项目的源码在 /data/workspace/ 下。`:'',
+        outside.length?'不在长期源码目录内的项目有 '+outside.map(m=>m.id).join('、')+'。请核对源码位置。':'',
+        missing.length?'尚未确认源码位置的项目有 '+missing.map(m=>m.id).join('、')+'。':'',
+        unresolved.length?'请核实登记目录 '+unresolved.map(m=>m.id).join('、')+'。':''].join('')||'没有需要核对的开发源码。'},
+    {name:'共用目录',level:!enabled.length?'na':shared.length||unresolved.length?'unknown':'ok',
+      detail:shared.length?'请核实以下项目是否应共用目录。'+shared.map(([path,owners])=>path+'（'+owners.map(m=>m.id).join('、')+'）').join('，'):
+        !enabled.length?'没有启用的成员。':unresolved.length?'部分路径无法确认，请先核对项目登记目录。':'已核实的路径未发现多个项目共用。'},
+    {name:'源码保护',level:protection.level,
+      detail:applicable?`${applicable} 个适用项目中，${protectedCount} 个项目的双盘快照均在有效期内。`:'暂无适用项目。'}
+  ];
+  const level=[...checks,...scope].filter(c=>c.level!=='na').sort(pcOrder)[0]?.level||'na';
+  return {rows,checks,level,scope};
 }
-function auditLink(id,text,extra=''){
-  return `<a class="wa-link" href="#projects/groups/${esc(id)}" ${extra}>${esc(text)}</a>`;
+function workspaceBadge(report){
+  if(report.level==='na')return badge(report.rows.length?'无启用项目':'暂无成员');
+  return pcAuditBadge(report.level);
+}
+function auditLink(id,text,extra='',status=''){
+  return `<a class="wa-link" href="#projects/groups/${esc(id)}" ${extra}>${esc(text)}${status}</a>`;
 }
 function workspaceOverview(data,models){
   const groups=Object.entries(data.identity?.org?.groups||{});
   if(!groups.length)return '';
-  return '<div class="pc-heading"><strong>Workspace 体检</strong></div><div class="wa-index">'+groups.map(([id,g])=>{
-    const checks=workspaceAudit(data,id,models);
-    const n=checks.filter(c=>c.issues.length).length;
-    const level=checks.filter(c=>c.issues.length).sort(pcOrder)[0]?.level;
-    return auditLink(id,g.name).replace('</a>',badge(n?n+' 项需核对':checks.some(c=>c.level==='ok')?'正常':'暂无数据',level==='critical'?'pc-red':n?'warn':'')+'</a>');
+  return '<div class="pc-heading"><strong>工作区报告</strong></div><div class="wa-index">'+groups.map(([id,g])=>{
+    const report=workspaceReport(data,id,models);
+    return auditLink(id,g.name,'id="overview-'+esc(id)+'"',workspaceBadge(report));
   }).join('')+'</div>';
 }
 function workspacePage(data,id,key){
@@ -753,27 +802,43 @@ function workspacePage(data,id,key){
   const from=projectUI.auditBack||{href:'#projects/list',title:'项目列表'};
   const back=`<a class="pc-back wa-back" href="${esc(from.href)}">← 返回${esc(from.title)}</a>`;
   if(!group)return back+'<p class="empty">找不到这个 Workspace，请核对分组。</p>';
-  const checks=workspaceAudit(data,id,projectModels(data)),a=data.assessment;
-  const active=checks.find(c=>c.key===key)||[...checks].sort(pcOrder).find(c=>c.issues.length)||checks[0];
-  const nav=checks.map(c=>`<a href="#projects/groups/${esc(id)}/${c.key}" ${active===c?'aria-current="page"':''}>
-    ${c.name} ${pcAuditBadge(c.level,c.issues.filter(i=>i.level===c.level).length)}</a>`).join('');
+  const report=workspaceReport(data,id,projectModels(data)),a=data.assessment;
+  const {checks,rows,scope}=report;
+  const active=checks.find(c=>c.key===key);
+  const base='#projects/groups/'+esc(id);
+  const nav=`<a href="${base}" ${active?'':'aria-current="page"'}>工作区概况 ${workspaceBadge(report)}</a>`+
+    checks.map(c=>`<a href="${base}/${c.key}" ${active===c?'aria-current="page"':''}>
+      ${c.name} ${pcAuditBadge(c.level,c.issues.filter(i=>i.level===c.level).length)}</a>`).join('');
+  const summary=`共 ${rows.length} 个项目 · 已启用 ${rows.filter(m=>m.enabled).length} 个 · ${checks.filter(c=>c.issues.length).length} / ${checks.length} 项成员检查需核对`;
+  const priority=checks.find(c=>c.issues.length&&c.level===report.level);
+  const overview=()=>`<div class="wa-rule">
+    ${priority?`<strong>优先核对 · ${priority.name}</strong>
+      <p>${priority.issues.filter(i=>i.level===report.level).map(i=>esc(i.m.p.name)+'（'+esc(i.m.id)+'）').join('、')}
+        <a href="${base}/${priority.key}">查看${priority.name} →</a></p>`:''}
+    <small>报告覆盖全组登记成员。工作区没有指定统一根目录，按各项目实际路径核对。</small></div>
+    ${scope.map(item=>`<article class="wa-item">
+      <div class="wa-title"><strong>${item.name}</strong>${pcAuditBadge(item.level)}</div>
+      <p>${esc(item.detail)}</p>
+    </article>`).join('')}`;
+  return back+panel(esc(group.name)+' · 工作区报告',summary,
+    `<div class="wa-grid"><nav aria-label="工作区检查项">${nav}</nav><div>${active?workspaceDimension(active,a):overview()}</div></div>`,
+    `<div class="pc-actions">${pgButton('save','编辑工作区',id,!data.operations_enabled)}
+      <button data-wa-refresh ${projectUI.checking?'disabled':''}>${projectUI.checking?'读取中…':'重读登记与盘点'}</button></div>`);
+}
+function workspaceDimension(active,a){
   const time=({trees:a?.backup?.scanned,protection:a?.backup?.scanned,directory:a?.directory?.at})[active.key];
   const note=active.key==='trees'?'Git 盘点 '+pcTime(time)+' · 本地记录，未拉取远端':active.key==='directory'?'目录盘点 '+pcTime(time):active.key==='protection'?'源码盘点 '+pcTime(time):'读取于 '+pcTime(a?.at);
   const body=active.items.map(({m,level,facts,next,buttons})=>`<article class="wa-item" data-member="${esc(m.id)}">
     <div class="wa-title"><strong>${esc(m.p.name)}</strong>${pcAuditBadge(level)}<small>${esc(m.id)}</small></div>
     <dl>${facts.map(([label,value,other])=>`<dt>${esc(label)}</dt><dd>${esc(value)}${other?`<small>${esc(other)}</small>`:''}</dd>`).join('')}</dl>
     ${next?`<p>${esc(next)}</p>`:''}${buttons.length?`<div class="pc-actions">${buttons.join('')}</div>`:''}</article>`).join('');
-  return back+panel(esc(group.name)+' · 体检',active.items.length+' 个项目 · '+checks.filter(c=>c.issues.length).length+' / '+checks.length+' 项规范需核对',
-    `<div class="wa-grid"><nav aria-label="工作区检查项">${nav}</nav><div>
-      <div class="wa-rule"><strong>${active.name}</strong><small>${esc(note)}</small>
+  return `<div class="wa-rule"><strong>${active.name}</strong><small>${esc(note)}</small>
         <p>${esc(active.rule)}</p><small>依据 · ${esc(active.ref)}</small>
         <div class="wa-counts">${['critical','attention','unknown','ok','disabled','na'].map(level=>{
           const n=active.items.filter(i=>i.level===level).length;
           return n?badge((projectLevels[level]||'不适用')+' '+n+' 个',({critical:'pc-red',attention:'warn',ok:'good'})[level]||''):'';
         }).join('')}</div></div>
-      ${body||'<p class="empty">尚无成员。编辑成员后再核对。</p>'}</div></div>`,
-    `<div class="pc-actions">${pgButton('save','编辑工作区',id,!data.operations_enabled)}
-      <button data-wa-refresh ${projectUI.checking?'disabled':''}>${projectUI.checking?'读取中…':'重读登记与盘点'}</button></div>`);
+      ${body||'<p class="empty">尚无成员。编辑成员后再核对。</p>'}`;
 }
 function pcAuditBadge(level,n){
   const label=level==='na'?(n===undefined?'不适用':'无适用项'):projectLevels[level];

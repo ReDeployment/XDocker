@@ -251,9 +251,26 @@ for(const w of [1440,390,320]){
  await click('[data-pg=save]');await wait('#pg-dialog');await layout('edit');
  await $('#pg-dialog input[name=title]').fill('Sample '+w);
  await $('#pg-dialog [value=craft]').check();
+ await $('#pg-dialog [value=court]').check();
  await modalSave();
  await wait('.pg-card .wa-link');await click('.pg-card .wa-link');
  await wait('.wa-grid');await layout('workspace');
+ assert.match(await $('.wa-grid [aria-current]').innerText(),/工作区概况/);
+ await p.getByText(/请核实以下项目是否应共用目录.*court-api/).waitFor(); // shares the directory across groups
+ const reportURL=p.url();
+ const scopeStates=await p.evaluate(()=>{
+   const data=structuredClone(serviceHubUI.data);
+   const org=data.identity.org,group=org.members.craft;
+   const members=projectModels(data).map(m=>({...m,enabled:false}));
+   const disabled=workspaceReport(data,group,members).level;
+   org.members['missing-project']=group;
+   const stale=workspaceReport(data,group,members).level;
+   delete org.members['missing-project'];
+   data.assessment.paths.court={state:'unavailable'};
+   const models=projectModels(data),report=workspaceReport(data,group,models);
+   return {disabled,stale,all:report.level,filtered:pcListRows(data,models.filter(m=>m.id==='craft'),models).includes('pc-state-critical')};
+ });
+ assert.deepEqual(scopeStates,{disabled:'na',stale:'attention',all:'critical',filtered:true});
  for(const section of ['trees','tasks','protection','directory','identity','runtime']){
    await click('.wa-grid nav [href$="/'+section+'"]');
    await wait('.wa-grid [aria-current][href$="/'+section+'"]');
@@ -262,10 +279,28 @@ for(const w of [1440,390,320]){
  await click('.wa-back');await wait('[data-station-team][href$=queue]');
  await p.evaluate(()=>location.hash='projects/list');await wait('#pc-search');
  await $('#pc-search').fill('craft');await click('#pc-filters .primary');
- await click('#project-craft');await click('#pc-workspace');await click('.wa-back');
- await wait('#pc-detail-title');await click('.pc-back');await wait('#pc-search');
+ await wait('.wa-group .wa-link');
+ assert.match(await $('.pc-group-title').innerText(),/共 2 个项目.*本页显示 1 个/s);
+ const groupStatus=await $('.wa-summary .pc-state').innerText();
+ await layout('workspace summary');
+ await click('.pc-group-title');await wait('.pc-group-title[aria-expanded=false]');
+ await click('.wa-group .wa-link');await wait('.wa-grid');
+ assert.equal(p.url(),reportURL);
+ assert.equal(await $('.wa-grid [aria-current] .pc-state').innerText(),groupStatus);
+ await click('.wa-grid nav [href$="/directory"]');await wait('.wa-item[data-member="court"]');
+ assert.equal(await $('.wa-item[data-member]').count(),2);
+ await click('.wa-back');await wait('.pc-group-title[aria-expanded=false]');
+ assert.equal(await $('#pc-search').inputValue(),'craft');
+ await click('.pc-group-title');await click('#project-craft');await wait('#pc-detail-title');
+ assert.equal(await $('#pc-workspace,.pc-identity a,.project-center .wa-link').count(),0);
+ assert.match(await $('.pc-identity').innerText(),/Sample/);
+ assert.ok(await $('.pc-identity [data-pg=assign]').isVisible());
+ await click('.pc-back');await wait('#pc-search');
  assert.equal(await $('#pc-search').inputValue(),'craft');
  await p.evaluate(()=>location.hash='projects/groups');await wait('[data-station-team][href$=queue]');
+ await click('.pg-card [data-pg=save]');await wait('#pg-dialog');
+ await $('#pg-dialog [value=court]').uncheck();await modalSave();
+ await p.waitForFunction(()=>document.querySelector('.pg-card [data-pg=members]')?.textContent.startsWith('1 个项目'));
  await click('[data-station-team][href$=queue]');await wait('#station-queue');
  assert.match(await pager(),/共 77 项/);
  await $('[name=team]').selectOption('_none');await click('#station-queue .primary');await wait('#station-queue');
@@ -293,7 +328,9 @@ for(const w of [1440,390,320]){
  await wait('[data-pg=save]:not([data-pg-id=""])');
  await click('[data-pg=save]:not([data-pg-id=""])');
  await $('#pg-dialog [value=craft]').uncheck();await modalSave();
- await wait('[data-pg=delete]');await click('[data-pg=delete]');await modalSave();
+ await wait('[data-pg=delete]');
+ assert.equal(await p.evaluate(()=>{const data=serviceHubUI.data;return workspaceReport(data,Object.keys(data.identity.org.groups)[0],projectModels(data)).level}),'na');
+ await click('[data-pg=delete]');await modalSave();
  await p.waitForSelector('[data-pg=delete]',{state:'detached'});
  console.log(w,'ok');await p.close()
 }
