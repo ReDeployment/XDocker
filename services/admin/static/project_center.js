@@ -294,7 +294,7 @@ function pcPage(items,f,draw){
 function pcMerge(data,m){
   if(!m.p.merge_candidates||projectCatalog(data).length<2)return '';
   const manual=!m.p.merge_candidates.length;
-  return hubButton(manual?'手动归并':'预览归并',{'merge-project':m.id,...(manual?{'merge-manual':'yes'}:{})},!data.configuration_writable);
+  return hubButton('合并项目登记',{'merge-project':m.id,...(manual?{'merge-manual':'yes'}:{})},!data.configuration_writable);
 }
 function pcTools(data,m){
   return `<details class="pc-tools" id="tools-${esc(m.id)}"><summary>更多</summary>
@@ -426,8 +426,7 @@ function pcSource(data,m){
   return pcFields(rows)+`<div class="pc-actions pc-footer">
       ${more>0?`还有 ${more} 个目录，请在「复核目录」中查看。`:''}
       ${m.dirs?pcAction(data,m,{action:'resources'}):''}
-      <button data-pc-prompt="${esc(m.id)}" data-dimension="directory">生成核对指令</button>
-      ${pcMerge(data,m)}</div>`;
+      <button data-pc-prompt="${esc(m.id)}" data-dimension="directory">生成核对指令</button></div>`;
 }
 function pcServices(data,m){
   const services=[...new Set(m.p.bound_services||[])];

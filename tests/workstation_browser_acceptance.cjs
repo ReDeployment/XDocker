@@ -66,7 +66,7 @@ for(const w of [1440,390,320]){
  }
  if(path==='/api/resources/temporary/history')return route.fulfill({json:{ready:true,items:[
    {job:'fixture000',path:'/mock/job',kind:'job'},{job:'other',path:'/wrong',kind:'job'}]}});
- if(path.endsWith('/aliases')||path.startsWith('/api/resources/workstation')||path==='/api/service-hub'||path==='/api/service-hub/groups'||path.endsWith('/follow-up')||path.endsWith('/health')){
+ if(path.endsWith('/merge-preview')||path.endsWith('/aliases')||path.startsWith('/api/resources/workstation')||path==='/api/service-hub'||path==='/api/service-hub/groups'||path.endsWith('/follow-up')||path.endsWith('/health')){
    const [status,json]=await get(path+u.search,req.method()==='POST'?req.postDataJSON():null);
    if(readOnlyDetail&&path==='/api/service-hub')json.operations_enabled=false;
    if(staleDetail&&path==='/api/resources/workstation'&&u.searchParams.get('project')==='Court')json.queue.total++;
@@ -212,6 +212,8 @@ for(const w of [1440,390,320]){
  await click('#project-prompt button');
  await click('.pc-sections [href$="/source"]');await wait('.pc-fields');
  assert.equal(await $('.pc-path .pc-state').first().textContent(),'位置不合规');
+ assert.equal(await $('[data-hub-merge-project]').count(),0);
+ await wait('[data-pc-prompt][data-dimension="directory"]');
  await layout('source-rules');
  await click('.pc-sections [href$="/summary"]');await wait('[data-check="directory"][aria-current]');
  await p.evaluate(()=>connectionState('offline','连接中断'));
@@ -247,6 +249,19 @@ for(const w of [1440,390,320]){
  await click('.pc-back');
  await wait('#project-court');assert.equal(await $('#pc-search').inputValue(),'court');
  await click('#tools-court summary');await wait('[data-hub-links="court"]:enabled');
+ const merge='#tools-court [data-hub-merge-project="court"]';
+ assert.equal(await $(merge).innerText(),'合并项目登记');
+ await click(merge);await wait('#hub-merge-project-form [type=submit]:enabled');
+ assert.equal(await $('#hub-merge-project-form h2').innerText(),'合并项目登记');
+ assert.match(await $('[data-merge-summary]').innerText(),/court-api 的网站入口归到 项目 court/);
+ await layout('merge-preview');
+ await click('#hub-merge-project-form [data-hub-merge-manual]');
+ assert.equal(await $('#hub-merge-project-form [type=submit]').isDisabled(),true);
+ await click('#hub-merge-project-form [value=craft]');
+ await wait('#hub-merge-project-form [type=submit]:enabled');
+ assert.match(await $('[data-merge-preview] h3').innerText(),/craft 的网站入口归到 项目 court/);
+ await layout('merge-choice');await click('#hub-merge-project-form [data-hub-close]');
+ assert.equal(await $('#pc-search').inputValue(),'court');
  await layout('projects');await click('[data-hub-links="court"]');await wait('#hub-alias-form');await layout('links');
  await click('[data-add-alias]');assert.equal(await $('[name=aliases]').inputValue(),'com.powerx.plugin.court');
  await click('dialog[open] [data-station-project][href$="queue"]');await wait('#station-queue');assert.match(await pager(),/共 75 项/);
