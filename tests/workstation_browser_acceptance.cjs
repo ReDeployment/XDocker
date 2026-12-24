@@ -255,7 +255,7 @@ for(const w of [1440,390,320]){
  assert.equal(await $('#hub-merge-project-form h2').innerText(),'合并项目登记');
  assert.match(await $('[data-merge-summary]').innerText(),/court-api 的网站入口归到 项目 court/);
  await layout('merge-preview');
- await click('#hub-merge-project-form [data-hub-merge-manual]');
+ await click('#hub-merge-project-form [data-merge-manual]');
  assert.equal(await $('#hub-merge-project-form [type=submit]').isDisabled(),true);
  await click('#hub-merge-project-form [value=craft]');
  await wait('#hub-merge-project-form [type=submit]:enabled');
