@@ -193,3 +193,20 @@
   #project-catalog .wa-grid nav a{align-items:flex-start;flex-direction:column}
 }
 .wa-counts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+
+.pc-job-hint{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:var(--pc-pad) var(--pc-pad) 0;padding:14px 16px;background:#f5f8fe;border-radius:10px;font-size:14px;line-height:1.55}
+.pc-job-hint>div{flex:1 1 22rem;min-width:0}
+.pc-job-review{font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+.pc-job-review h2{margin:0;font-size:18px;min-width:0}
+.pc-job-review .detail-head button{flex:none}
+.pc-job-review .dialog-actions{flex-wrap:wrap;margin-top:12px}
+.pc-job-review .error:empty{display:none}
+.pc-job-review .pc-job-impact{padding-top:12px;border-top:1px solid var(--line);font-size:13px}
+.pc-jobs details{border-top:1px solid var(--line);padding:10px 0;color:#526785;font-size:13px}
+.pc-jobs summary{cursor:pointer;font-size:14px;color:var(--ink)}
+.pc-jobs summary span{display:block;margin-left:1em;color:#526785}
+.pc-jobs .pc-actions,.pc-jobs>p{padding-bottom:10px}
+@media(max-width:480px){
+  .pc-job-review .dialog-actions button{flex:1 1 auto;padding:8px;font-size:13px}
+  .pc-job-review .detail-head{margin-bottom:10px}
+}

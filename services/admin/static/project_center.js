@@ -76,16 +76,14 @@ function projectModels(data){
     }
     const conflicts=(p.merge_candidates||[]).map(k=>index?.names[k]||k);
     const ambiguous=Object.entries(index?.ambiguous||{}).filter(([k,ids])=>ids.includes(id)&&!Object.hasOwn(index.manual,k));
-    if(!org)add('group','unknown','尚未读取项目归属','请刷新项目登记后核对 Workspace。','links');
+    if(!org)add('group','unknown','尚未读取项目归属','请刷新项目登记后核对 Workspace。');
     if(org&&group==='_none')add('group','attention','尚未分配 Workspace','为项目选择所属的工作区。','assign');
     if(all.some(q=>q.id!==id&&clean(q.name)===clean(p.name)))
       add('identity','attention','显示名称重复','补充业务或组件名称，保留原项目标识。','edit');
-    if(ambiguous.length)add('identity','unknown','任务标识存在多个候选项目',ambiguous.map(([k,ids])=>k+' 同时匹配 '+ids.map(i=>index.names[i]||i).join('、')).join('。')+'。先核实任务来源，再指定唯一归属。','links');
     if(!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)||id.startsWith('xd-'))
-      add('identity','attention','项目标识需规范','核对旧任务标识和入口引用后，安排兼容迁移。');
+      add('identity','attention','项目标识需规范','请使用小写英文、数字和短横线，避免 xd- 前缀。更名前先核对现有引用。');
     if(group!=='_none'&&!workspace.endsWith('Workspace'))
       add('group','attention','工作区名称需规范','按产品命名并使用 Workspace 后缀。');
-    if(a?.hints?.[id]?.length)add('identity','unknown','发现未关联的同名任务',a.hints[id].map(h=>h.label+' · '+h.total+' 项').join('、')+'。请先确认任务来源。','links');
     if(location.runtime&&!location.source)add('path','unknown','运行实例或开发源码尚未确认','请核实 Home 实例指向及标准源码目录。','source');
     const outside=treeReview({backup});
     if(outside.length)add('resources','unknown',`${outside.length} 个 Git 工作树不在标准任务目录`,
@@ -132,6 +130,7 @@ function projectModels(data){
     const issues=enabled?problems.filter(i=>i.action!=='check'):[];
     const level=!enabled?'disabled':problems[0]?.level||'ok';
     const model={p,id,sites,enabled,kind,workspace,group,path,location,connection,backup,backupLabel,dirs,tasks,level,problems,progress,issues,fresh,
+      ambiguous,hints:a?.hints?.[id]||[],linked:Object.keys(index?.links||{}).filter(k=>index.links[k]===id),
       search:[p.name,id,workspace,path,p.directory,...sites.map(e=>e.domain),...(org?.tags[id]||[])].join(' ').toLowerCase()};
     model.checks=pcChecks(data,model);
     return model;
@@ -168,8 +167,7 @@ function pcEvidence(data,m,c){
   const facts=[],actions=new Set();
   const fact=(name,text)=>facts.push(`<li><span>${esc(name)}</span>${esc(text)}</li>`);
   if(c.key==='identity'){
-    if(m.enabled&&c.problems.some(p=>p.action==='links'))actions.add(hubButton('核对任务标识',{links:m.id},!data.identity));
-    if(m.enabled&&!c.problems.length)fact('检查结果','显示名称、工作区归属与任务标识均未发现冲突。');
+    if(m.enabled&&!c.problems.length)fact('检查结果','项目标识和工作区名称符合规范，显示名称无重复。');
     fact('登记核对',pcTime(a?.at));
   }else if(c.key==='directory'){
     if(m.enabled&&!c.problems.length)fact('检查结果','登记路径与当前目录盘点未发现待核对项。');
@@ -241,7 +239,6 @@ function pcAction(data,m,problem){
     case 'check':return `<button data-pc-check="${id}" ${projectUI.checking?'disabled':''}>检查连接</button>`;
     case 'assign':return pgButton('assign','分配工作区',m.id,!data.operations_enabled);
     case 'edit':return hubButton('编辑登记',{edit:m.id},!data.configuration_writable);
-    case 'links':return hubButton('核对关联',{links:m.id},!data.identity);
     case 'shared':return pcLink(p,'source','核对归属');
     case 'source':return pcLink(p,'source','核对路径');
     case 'services':return pcLink(p,'services','查看入口');
@@ -302,7 +299,7 @@ function pcMerge(data,m){
 function pcTools(data,m){
   return `<details class="pc-tools" id="tools-${esc(m.id)}"><summary>更多</summary>
     <div class="pc-actions">${hubButton('编辑',{edit:m.id},!data.configuration_writable)}
-    ${hubButton('核对任务标识',{links:m.id},!data.identity)}
+    ${hubButton('管理关联名称',{links:m.id},!data.identity)}
     ${groupTagAction(data,m.id)}${pcMerge(data,m)}
     ${m.sites.length===1?hubButton('检查连接',{health:m.id},!m.sites[0].endpoint_available):pcLink(m.p,'services','检查入口')}</div></details>`;
 }
@@ -433,12 +430,107 @@ function pcServices(data,m){
     <div class="pc-heading"><strong>系统服务</strong><a data-project-services="${esc(m.id)}" href="#service-hub/services">查看服务状态 →</a></div>
     <p class="pc-note">${esc(services.map(id=>data.services[id]?.unit||id).join('、')||'没有绑定系统服务。入口连接仅反映本次访问结果。')}</p>`;
 }
+async function pcJobPaths(details,id){
+  const body=details.querySelector('div');
+  if(!details.open||body.dataset.loaded)return;
+  body.dataset.loaded='yes';
+  body.textContent='正在读取登记目录…';
+  try{
+    const result=await api('resources/temporary/history?'+new URLSearchParams({scope:'registry',q:id,size:100}));
+    // The registry search is fuzzy. Only display receipts owned by this exact job.
+    const rows=(result.items||[]).filter(r=>r.job===id);
+    body.innerHTML=rows.map(r=>`<div>${r.kind==='job'?'构建区':r.kind==='artifact'?'产物':'登记目录'}${r.removed?'（已回收）':''} · ${esc(r.path)}</div>`).join('')||
+      (result.ready?'未找到该任务的目录记录。':'暂无可用目录记录。');
+    if(result.total>100)body.append('仅核对前 100 条搜索结果。');
+  }catch{
+    delete body.dataset.loaded;
+    body.textContent='目录读取失败，请收起后重试。';
+  }
+}
+
+function pcOpenJobs(id,label,trigger){
+  const data=serviceHubUI.data,index=data?.identity,at=data?.assessment?.at;
+  const hint=data?.assessment?.hints?.[id]?.find(h=>h.label===label);
+  if(!hint||!index||!at||serviceHubUI.busy||Object.hasOwn(index.links,label))return;
+  const dialog=hubDialog();
+  const manual=Object.keys(index.manual).filter(k=>index.manual[k]===id);
+  const editor={kind:'aliases',id,revision:index.revision,label,manual};
+  serviceHubUI.editor=editor;
+  dialog.innerHTML=`<form id="hub-alias-form" class="pc-job-review">
+    <div class="detail-head"><h2>「${esc(label)}」的任务明细</h2>${hubButton('关闭',{close:'yes'})}</div>
+    <div class="hub-form-body">
+      <p>是否把「${esc(label)}」的任务计入 <strong>${esc(index.names[id])}（${esc(id)}）</strong>？</p>
+      <p>展开任务查看编号和目录。来源由提交方填写，临时目录不能证明归属。若名称共用或来源不明，请暂不关联。</p>
+      <div class="pc-jobs" aria-live="polite"></div>
+    </div>
+    <p class="pc-job-impact">确认后，所有使用「${esc(label)}」（区分大小写）的历史和后续任务及读写量都计入本项目。新任务沿用本工作区的构建限制。</p>
+    <p id="hub-form-error" class="error" role="alert"></p>
+    <div class="dialog-actions">${hubButton('暂不关联',{close:'yes'})}
+      ${data.operations_enabled?'<button type="submit" class="primary" disabled>确认属于本项目</button>':'只读模式'}</div>
+  </form>`;
+  const form=dialog.querySelector('form'),body=form.querySelector('.pc-jobs'),save=form.querySelector('[type=submit]');
+  dialog.setAttribute('aria-label',label+' 的任务明细');
+  dialog.addEventListener('close',()=>{
+    if(dialog.open)return;
+    dialog.removeAttribute('aria-label');
+    if(serviceHubUI.editor===editor)serviceHubUI.editor=null;
+    const opener=trigger.isConnected?trigger:[...document.querySelectorAll('[data-pc-jobs]')].find(b=>b.dataset.pcJobs===id&&b.dataset.label===label);
+    opener?.focus({preventScroll:true});
+  },{once:true});
+  dialog.showModal();
+  // Match the assessment window (inclusive end) and keep pagination on one queue snapshot.
+  let anchor;
+  async function load(page){
+    if(save)save.disabled=true;
+    editor.ready=false;
+    body.textContent='正在读取任务…';
+    const params=new URLSearchParams({period:'custom',from:at-86400,to:at+1,project:label,size:100,page});
+    if(anchor!==undefined)params.set('anchor',anchor);
+    try{
+      const result=await api('resources/workstation?'+params);
+      if(!body.isConnected||!dialog.open)return;
+      const {jobs,queue}=result;
+      if(!result.enabled||!queue||!Array.isArray(jobs))throw new Error();
+      if(!jobs.length||queue.total!==hint.total||jobs.some(j=>j.project!==label||j.project_id!==label)){
+        body.textContent='任务或归属已变化。请关闭后刷新页面，再核对最新记录。';
+        return;
+      }
+      anchor=queue.anchor;
+      const kinds=new Map();
+      for(const j of jobs)kinds.set(j.kind,(kinds.get(j.kind)||0)+1);
+      const counts=[...kinds].map(([k,n])=>esc(stationKinds[k]||k)+' '+n+' 项').join(' · ');
+      body.innerHTML=`<strong>近 24 小时共 ${queue.total} 项</strong>
+        <p>${queue.pages>1?'本页 · ':''}${counts}</p>
+        ${queue.pages>1?`<div class="pc-actions"><button type="button" data-page="${page-1}" ${page===1?'disabled':''}>上一页</button>
+          ${page} / ${queue.pages}<button type="button" data-page="${page+1}" ${page===queue.pages?'disabled':''}>下一页</button></div>`:''}
+        ${jobs.map(j=>`<details><summary>${pcTime(j.created)} · ${esc(stationKinds[j.kind]||j.kind)} · ${esc(stationStates[j.status]||j.status)}
+          <span>上报来源　${esc(j.source||'未填写')}</span></summary>
+          任务编号　${esc(j.id)}<div></div></details>`).join('')}`;
+      body.querySelectorAll('details').forEach((d,i)=>d.ontoggle=()=>pcJobPaths(d,jobs[i].id));
+      body.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>load(Number(b.dataset.page)));
+      editor.ready=true;
+      if(save)save.disabled=false;
+    }catch{
+      body.innerHTML='暂时无法读取任务明细。 <button type="button">重试</button>';
+      body.querySelector('button').onclick=()=>load(page);
+    }
+  }
+  load(1);
+}
+
 function pcResources(data,m){
   const a=data.assessment,t=m.tasks,id=esc(m.id);
   const links=(target,title)=>`<a data-station-project="${id}" href="#workstation/${target}">${title} →</a>`;
-  return pcFields([['任务标识',hubButton('核对任务标识',{links:m.id},!data.identity)],
+  const pending=m.hints.map(h=>`<div class="pc-job-hint">
+    <div><strong>有 ${h.total} 项任务使用「${esc(h.label)}」上报，尚未计入本项目</strong>
+      <small>近 24 小时 · 名称相同，但系统无法判断这些任务是否都属于 ${id}。</small></div>
+    <button data-pc-jobs="${id}" data-label="${esc(h.label)}">查看任务明细</button></div>`).join('');
+  return pending+pcFields([
     ['任务调度',`${a?.tasks?`近 24 小时提交 ${t?.total||0} 项，待执行或运行 ${t?.active||0} 项，失败 ${t?.failed||0} 项`:'暂无可用调度记录'}　${links('queue','任务队列')}`],
     ['任务写入',`${t?.measured?stationSize(t.written)+' · 已计量 '+t.measured+' 项':'暂无计量数据'}　${links('history','资源用量')}`],
+    ['任务归属',`<div class="pc-actions">已关联名称　${data.identity?m.linked.map(esc).join('、')||'暂无':'暂时无法读取'}
+      ${hubButton('管理关联名称',{links:m.id},!data.identity)}</div>
+      ${m.ambiguous.map(([label,ids])=>`<small>「${esc(label)}」同时匹配 ${ids.map(esc).join('、')}，需先核对来源。</small>`).join('')}`],
     ['构建策略',`<a data-build-owner="${id}" href="#workstation/projects">核对项目策略 →</a>`],
     ['目录体检',`${a?.directory?`待核对目录中，${m.dirs?.confirmed||0} 个已归属本项目，${m.dirs?.possible||0} 个归属待确认 · ${pcTime(a.directory.at)}`:'最近报告不可用或已过期'}　${pcAction(data,m,{action:'resources'})}`],
     ['项目标签',groupTagAction(data,m.id)]]);
@@ -452,7 +544,9 @@ function pcDetail(data,models){
   if(!m)return pcNotices(data,back)+'<p class="empty">未找到该项目，请重新核对项目登记。</p>';
   const active=Object.hasOwn(projectSections,key)?key:'summary';
   if(key==='health')history.replaceState(history.state,'',`#projects/detail/${id}/summary`);
-  const tabs=Object.entries(projectSections).map(([k,title])=>pcLink(m.p,k,title,k===active?'aria-current="page"':'')).join('');
+  const pending=m.hints.reduce((n,h)=>n+h.total,0);
+  const tabs=Object.entries(projectSections).map(([k,title])=>
+    pcLink(m.p,k,k==='resources'&&pending?title+' · '+pending+' 项待确认':title,k===active?'aria-current="page"':'')).join('');
   const section={summary:pcCheckPanel,source:pcSource,services:pcServices,resources:pcResources,followup:projectProgress};
   const report=m.group==='_none'?'':auditLink(m.group,'查看工作区体检报告','id="pc-workspace"');
   const identity=`<span class="pc-identity"><span>${esc(m.id)}</span><span>${esc(projectKinds[m.kind]||'待核对')}</span><span>${esc(m.workspace)}</span>${report}
@@ -473,7 +567,7 @@ function projectPrompt(id,trigger){
     '项目 '+JSON.stringify(m.p.name)+'（'+m.id+'）','工作区 '+JSON.stringify(m.workspace)];
   const check=m.checks.find(c=>c.key===trigger.dataset.dimension);
   const key=trigger.dataset.audit;
-  const scopes=check?{identity:['identity','tasks'],directory:['directory','trees'],protection:['protection'],runtime:['runtime']}[check.key]:[key];
+  const scopes=check?{identity:['identity'],directory:['directory','trees'],protection:['protection'],runtime:['runtime']}[check.key]:[key];
   if(check){
     lines.push('本次只核对「'+check.name+'」');
     for(const issue of check.problems)lines.push('• '+issue.title+'　'+JSON.stringify(issue.explain));
@@ -568,6 +662,7 @@ document.addEventListener('click',event=>{
   const el=event.target.closest('.project-center button,.project-center a,.project-center summary');
   if(!el||el.disabled||!loggedIn)return;
   const d=el.dataset,view=moduleViews.projects;
+  if('pcJobs' in d)return pcOpenJobs(d.pcJobs,d.label,el);
   if('pcCloseAlert' in d){
     const details=el.closest('details');
     details.open=false;details.querySelector('summary').focus();return;
@@ -661,7 +756,6 @@ function workspaceItem(data,m,key){
   const a=data.assessment,loc=m.location,b=m.backup;
   const c=m.checks.find(c=>c.key===key);
   let level=c?.level||'ok', facts=[],next='',buttons=[];
-  const aliases=()=>hubButton('核对任务标识',{links:m.id},!data.identity);
   const edit=()=>pcAction(data,m,{action:'edit'});
   if(key==='directory'){
     facts.push([loc.runtime?'部署配置':'登记目录',m.p.directory||'未登记']);
@@ -689,19 +783,17 @@ function workspaceItem(data,m,key){
       next=review.length?review.length+' 棵工作树在新任务目录之外。核对独有提交、占用和长期服务约定，再决定保留或迁移。':'主仓信息或盘点不完整，请重新核实。';
     }else next='未发现位置异常。修改数和领先提交仅供交接参考。';
   }else if(key==='tasks'){
-    const linked=Object.keys(data.identity?.links||{}).filter(k=>data.identity.links[k]===m.id);
-    const hints=a?.hints?.[m.id]||[];
+    const {linked,hints}=m;
     facts=[['已关联',linked.join('、')||'无'],['近 24 小时',a?.tasks?(m.tasks?.total||0)+' 项，失败 '+(m.tasks?.failed||0)+' 项':'未读取调度记录']];
     for(const h of hints)facts.push(['待确认',h.label+' · '+h.total+' 项未计入']);
-    const conflict=m.problems.find(p=>p.action==='links');
-    if(!a?.tasks||hints.length||conflict||!linked.length)level='unknown';
-    next=conflict?.explain||(hints.length?'核对任务上报来源，确认后再填入并保存。新任务将沿用组内限制。':!a?.tasks?'请核对工作站调度记录。':'');
-    buttons.push(aliases());
+    for(const [label] of m.ambiguous)facts.push(['匹配多个项目',label]);
+    if(!a?.tasks||hints.length||m.ambiguous.length||!linked.length)level='unknown';
+    next=hints.length?'查看任务明细，确认上报名称是否只用于本项目。':m.ambiguous.length?'先核实共用名称的来源。':!a?.tasks?'请核对工作站调度记录。':'';
+    buttons.push(pcLink(m.p,'resources','查看开发与资源 →'));
   }else if(key==='identity'){
     facts=[['项目标识',m.id],['工作区',m.workspace]];
-    const registration=c.problems.filter(p=>p.action!=='links');
-    level=registration[0]?.level||'ok';
-    next=registration.map(p=>p.title+'。'+p.explain).join(' ');
+    level=c.problems[0]?.level||'ok';
+    next=c.problems.map(p=>p.title+'。'+p.explain).join(' ');
     if(c.problems.some(p=>p.action==='edit'))buttons.push(edit());
     buttons.push(pgButton('assign','调整归属',m.id,!data.operations_enabled));
   }else if(key==='protection'){

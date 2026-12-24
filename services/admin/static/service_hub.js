@@ -385,26 +385,23 @@ function openProjectLinks(id){
  const manual=labels.filter(k=>Object.hasOwn(index.manual,k));
  const auto=labels.filter(k=>!manual.includes(k));
  const uncertain=Object.keys(index.ambiguous).filter(k=>index.ambiguous[k].includes(id)&&!Object.hasOwn(index.manual,k));
- const hints=data.assessment?.hints?.[id]||[];
  const paths=data.assessment?.paths?.[id]?.source?[data.assessment.paths[id].source]:[];
  const writable=data.operations_enabled;
  const dialog=hubDialog();
  serviceHubUI.editor={kind:'aliases',id,revision:index.revision};
  dialog.innerHTML=`<form id="hub-alias-form">
-   <div class="detail-head"><h2>任务标识归属 · ${esc(project.name)}</h2>${hubButton('关闭',{close:'yes'})}</div>
+   <div class="detail-head"><h2>管理关联名称 · ${esc(project.name)}（${esc(id)}）</h2>${hubButton('关闭',{close:'yes'})}</div>
    <div class="hub-form-body">
      <p>将任务上报的名称对应到本项目，用于汇总任务和应用构建限制。不会移动目录或合并仓库。</p>
-     ${hints.map(h=>`<div class="hub-alert">同名任务待核实 · ${esc(h.label)}（${h.total} 项）
-       ${writable?`<button type="button" data-add-alias="${esc(h.label)}">填入此标识</button>`:''}</div>`).join('')}
      ${location.hash.startsWith('#projects/groups/')?'':`<div class="project-shortcuts"><a href="#workstation/queue" data-station-project="${esc(id)}">任务队列</a>
        <a href="#workstation/history" data-station-project="${esc(id)}">资源用量</a>
        <a href="#workstation/projects" data-build-owner="${esc(id)}">项目策略</a>
        <a href="#service-hub/services" data-project-services="${esc(id)}">系统服务（${project.bound_services.length}）</a></div>
      ${paths.map(dir=>`<a href="#source-protection/scope" data-protect-dir="${esc(dir)}">查看保护范围 · ${esc(dir)}</a>`).join('')}`}
-     <p>已关联标识 · ${auto.map(esc).join('、')}</p>
+     <p>自动关联的名称 · ${auto.map(esc).join('、')}</p>
      ${uncertain.map(k=>`<div class="hub-alert">多个项目共用目录，归属待核对 · ${esc(k)}
        ${writable?`<button type="button" data-add-alias="${esc(k)}">填入此标识</button>`:''}</div>`).join('')}
-     <label>手动关联的任务标识<textarea rows="3" name="aliases" ${writable?'':'readonly'} placeholder="填写任务上报的项目标识，每行一个">${esc(manual.join('\n'))}</textarea></label>
+     <label>手动关联的名称<textarea rows="3" name="aliases" ${writable?'':'readonly'} placeholder="填写任务上报的项目标识，每行一个">${esc(manual.join('\n'))}</textarea></label>
      <p>区分大小写。保存后按项目汇总已有和新产生的任务与读写记录。删除一行可解除手动关联。已有任务和备份范围保持不变。新提交会沿用关联项目所在组的构建限制。</p>
      <p id="hub-form-error" class="error" role="alert"></p>
    </div>
@@ -742,11 +739,13 @@ document.addEventListener('submit',async event=>{
  try{
   let message;
   if(e.kind==='aliases'){
-    const aliases=v.aliases.trim()?v.aliases.trim().split(/\s+/):[];
+    if(e.label&&(!e.ready||!serviceHubUI.data.operations_enabled))throw new Error('请先核对任务明细和操作权限。');
+    const aliases=e.label?[...e.manual,e.label]:v.aliases.trim()?v.aliases.trim().split(/\s+/):[];
     await api('service-hub/projects/'+encodeURIComponent(e.id)+'/aliases',{revision:e.revision,aliases});
     if(typeof buildUI!=='undefined')buildUI.data=null;
     if(typeof station!=='undefined')station.view=null;
-    message='项目关联已更新，历史记录和构建策略保持原样。';
+    message=e.label?`已将「${e.label}」关联到 ${e.id}，可在「管理关联名称」中解除。`:'项目关联已更新，历史记录和构建策略保持原样。';
+    if(serviceHubUI.loading)await serviceHubUI.pendingRequest;
   }else if(e.kind==='batch-read-grants'){
     const grants=new FormData(form).getAll('grant').map(index=>e.grants[Number(index)]);
     const result=await api('service-hub/read-grants',{grants,policy_sha256:e.policy});
