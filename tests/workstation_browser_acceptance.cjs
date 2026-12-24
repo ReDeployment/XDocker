@@ -286,8 +286,10 @@ for(const w of [1440,390,320]){
  await $('#pg-dialog [value=court]').check();
  await modalSave();
  await wait('.pg-card .wa-link');await click('.pg-card .wa-link');
- await wait('.wa-grid');await layout('workspace');
- assert.match(await $('.wa-grid [aria-current]').innerText(),/工作区概况/);
+ await wait('.wa-matrix');await layout('workspace');
+ assert.match(await $('#project-catalog h3').first().innerText(),/工作区总览/);
+ assert.equal(await $('.wa-grid,[data-audit],.wa-matrix [data-pc-prompt]').count(),0);
+ await click('#wa-scope-2 summary');
  await p.getByText(/请核实以下项目是否应共用目录.*court-api/).waitFor(); // shares the directory across groups
  const reportURL=p.url();
  const scopeStates=await p.evaluate(()=>{
@@ -303,11 +305,30 @@ for(const w of [1440,390,320]){
    return {disabled,stale,all:report.level,filtered:pcListRows(data,models.filter(m=>m.id==='craft'),models).includes('pc-state-critical')};
  });
  assert.deepEqual(scopeStates,{disabled:'na',stale:'attention',all:'critical',filtered:true});
- for(const section of ['trees','tasks','protection','directory','identity','runtime']){
-   await click('.wa-grid nav [href$="/'+section+'"]');
-   await wait('.wa-grid [aria-current][href$="/'+section+'"]');
-   assert.equal(await $('.wa-item[data-member="craft"]').count(),1);
+ assert.equal(await $('.wa-matrix [data-member]').count(),2);
+ const treeLink=await p.evaluate(()=>{
+   const data=structuredClone(serviceHubUI.data),group=data.identity.org.members.craft;
+   data.assessment.paths.craft={state:'ok',path:'/data/workspace/Craft',source:'/data/workspace/Craft'};
+   data.assessment.backup={enabled:true,current:true,scanned:1,projects:{craft:{snapshots:{},trees:[
+     {main:true,path:'/data/workspace/Craft'},...['one','two','three'].map(path=>({path:'/old/'+path,standard:false}))]}}};
+   const div=document.createElement('div');
+   div.innerHTML=workspacePage(data,group);
+   const link=div.querySelector('[data-member=craft] .wa-next [href$="/source"]');
+   return [link?.textContent,link?.hash,div.textContent.includes('/old/one')];
+ });
+ assert.deepEqual(treeLink,['3 个工作树位置待核实','#projects/detail/craft/source',false]);
+ for(const section of ['identity','directory','protection','runtime']){
+   const id='check-craft-'+section;
+   const label=await $('#'+id+' strong').innerText();
+   await click('#'+id);await wait('.pc-summary-checks [data-check="'+section+'"][aria-current]');
+   assert.equal(await $('.pc-summary-checks [aria-current] strong').innerText(),label);
+   assert.match(await $('.pc-back').innerText(),/返回工作区总览/);
+   await click('.pc-back');await wait('.wa-matrix');
+   assert.equal(p.url(),reportURL);
+   assert.equal(await p.evaluate(()=>document.activeElement.id),id);
  }
+ await p.evaluate(()=>location.hash+='/trees');
+ await p.waitForFunction(url=>location.href===url,reportURL);
  await click('.wa-back');await wait('[data-station-team][href$=queue]');
  await p.evaluate(()=>location.hash='projects/list');await wait('#pc-search');
  await $('#pc-search').fill('craft');await click('#pc-filters .primary');
@@ -316,11 +337,14 @@ for(const w of [1440,390,320]){
  const groupStatus=await $('.wa-summary .pc-state').innerText();
  await layout('workspace summary');
  await click('.pc-group-title');await wait('.pc-group-title[aria-expanded=false]');
- await click('.wa-group .wa-link');await wait('.wa-grid');
+ await click('.wa-group .wa-link');await wait('.wa-matrix');
  assert.equal(p.url(),reportURL);
- assert.equal(await $('.wa-grid [aria-current] .pc-state').innerText(),groupStatus);
- await click('.wa-grid nav [href$="/directory"]');await wait('.wa-item[data-member="court"]');
- assert.equal(await $('.wa-item[data-member]').count(),2);
+ assert.equal(await $('#project-catalog .panel-head .pc-state').innerText(),groupStatus);
+ assert.equal(await $('.wa-matrix [data-member]').count(),2);
+ await click('#wa-member-court');await wait('#pc-detail-title');
+ await click('.pc-sections [href$="/source"]');await wait('.pc-fields');
+ await click('.pc-back');await wait('.wa-matrix');
+ assert.equal(p.url(),reportURL);
  await click('.wa-back');await wait('.pc-group-title[aria-expanded=false]');
  assert.equal(await $('#pc-search').inputValue(),'craft');
  await click('.pc-group-title');await click('#project-craft');await wait('#pc-detail-title');
