@@ -674,15 +674,17 @@ function openProjectMerge(id,manual=false){
  const selection=single
    ?`<p data-merge-summary>将 <strong>${esc(single.name)}</strong> 的网站入口归到 <strong>${esc(root.name)}</strong>。</p>`
    :`<p>保留项目 <strong>${esc(root.name)}</strong></p>
-   <fieldset><legend>选择要归并的旧登记</legend><div class="merge-options">${choices.map(p=>`<label class="hub-check" data-merge-option>
+   <fieldset><legend>选择要合并到此项目的登记</legend><div class="merge-options">${choices.map(p=>`<label class="hub-check" data-merge-option>
      <input type="radio" name="source" value="${esc(p.id)}" required>
      <span><strong>${esc(p.name)}</strong><small>${esc(p.domain)}</small></span></label>`).join('')}</div>
      <small data-merge-empty hidden>未找到匹配的登记。</small>${search}</fieldset>`;
  const manualButton=!manual&&projects.length>choices.length+1
      ?'<button type="button" data-merge-manual>手动选择其他登记</button>':'';
  const dialog=hubDialog();
- dialog.innerHTML=`<form id="hub-merge-project-form"><div class="detail-head"><h2>${manual?'手动归并':'合并项目登记'}</h2></div>
-   <div class="hub-form-body">${selection}${manualButton}
+ dialog.innerHTML=`<form id="hub-merge-project-form"><div class="detail-head"><h2>合并项目登记</h2></div>
+   <div class="hub-form-body">
+     <p>仅用于同一项目的重复登记。合并后，网站入口由保留的项目统一管理，源码目录和 Git 分支保持不变。</p>
+     ${selection}${manualButton}
    <div data-merge-preview></div></div><p id="hub-form-error" class="error" role="alert"></p>
    <div class="dialog-actions">${hubButton('取消',{close:'yes'})}<button type="submit" class="primary" disabled>确认合并</button></div></form>`;
  const form=dialog.querySelector('form');
@@ -699,7 +701,7 @@ function openProjectMerge(id,manual=false){
      const plan=await api('service-hub/projects/'+encodeURIComponent(root.id)+'/merge-preview?'+query);
      if(currentRequest!==request||!form.isConnected||!dialog.open)return;
      const chosen=choices.find(p=>p.id===source);
-     const direction=manual?`<h3>将 ${esc(chosen.name)} 的入口归到 ${esc(root.name)}</h3>`:'<h3>归并后的入口</h3>';
+     const direction=manual?`<h3>将 ${esc(chosen.name)} 的网站入口归到 ${esc(root.name)}</h3>`:'<h3>合并后的网站入口</h3>';
      preview.innerHTML=direction+plan.entries.map(entry=>`<article>
        <strong>${esc(entry.domain)}</strong>
        <small>${entry.target?esc(hubEndpointAddress(entry.target)):'接入地址待核对'}</small>

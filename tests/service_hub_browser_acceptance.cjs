@@ -491,7 +491,7 @@ async function main(){
  await click('[data-hub-merge-project="review-web"]');
  assert(await evaluate(`(()=>{
    const form=document.querySelector('#hub-merge-project-form');
-   return form.textContent.includes('选择要归并的旧登记')&&form.querySelectorAll('[name=source]').length===2&&
+   return form.textContent.includes('选择要合并到此项目的登记')&&form.querySelectorAll('[name=source]').length===2&&
      !form.querySelector('[name=source]:checked')&&form.querySelector('[type=submit]').disabled;
  })()`),'Multiple merge candidates require choosing a source');
  await click('#hub-merge-project-form [value=review-alt]');
@@ -536,8 +536,10 @@ async function main(){
  await until("document.querySelector('#detail-dialog').open&&document.querySelector('#detail-title').textContent==='review-worker.service'");
  await click('#close-detail');
  await hubPage('projects');
+ await click('#tools-review-web summary');
+ assert.equal(await evaluate(`document.querySelector('#tools-review-web [data-hub-merge-manual]').innerText`),'合并项目登记');
  await click('[data-hub-merge-project="review-web"][data-hub-merge-manual]');
- assert(await evaluate("document.querySelector('#hub-merge-project-form h2').textContent==='手动归并'"));
+ assert(await evaluate("document.querySelector('#hub-merge-project-form h2').textContent==='合并项目登记'"));
  assert(await evaluate("!document.querySelector('#hub-merge-project-form [name=source]:checked')"));
  await evaluate(`(()=>{
    const search=document.querySelector('[data-merge-search]');
