@@ -231,6 +231,7 @@ for(const w of [1440,390,320]){
    await p.waitForFunction(route=>location.hash==='#projects/detail/court/'+route,route);
  }
  await click('.pc-sections [href$="/summary"]');await wait('#pc-identity');
+ assert.ok(await $('.pc-pending .pc-state').evaluateAll(badges=>badges.length>0&&badges.every(b=>b.offsetHeight<=parseFloat(getComputedStyle(b).lineHeight)+8)));
  await click('.pc-pending [href$="/source"]');
  await wait('#pc-directory');
  assert.equal(await $('#pc-directory [data-pc-directory="court"]').count(),1);

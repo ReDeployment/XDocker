@@ -126,6 +126,7 @@
 .pc-check:focus-visible{outline:2px solid #6595fb;outline-offset:-2px}
 .pc-pending .pc-problem>a{font-size:13px}
 @container projects (max-width:640px){
+  .pc-pending .pc-problem{grid-template-columns:max-content minmax(0,1fr);align-items:start}
   .pc-pending .pc-problem>a{grid-column:2}
   .pc-check .pc-caption{flex-basis:100%}
 }
