@@ -29,6 +29,8 @@ function carryAssessment(data,old,requested){
   data.assessment=old?.assessment;
 }
 function projectFocus(){
+  // The initial loading screen must not consume a detail deep link.
+  if(moduleViews.projects==='detail'&&!$('pc-detail-title'))return;
   if(projectUI.route===location.hash)return;
   const sameProject=projectUI.route.split('/').slice(0,3).join('/')===location.hash.split('/').slice(0,3).join('/');
   projectUI.route=location.hash;
@@ -48,12 +50,15 @@ function projectFocus(){
     $(back.id)?.focus({preventScroll:true});window.scrollTo(0,back.top);return;
   }
   if(moduleViews.projects==='detail'&&location.hash.endsWith('/source/protection')){
-    const section=$('pc-protection');
-    if(section){
-      section.focus({preventScroll:true});
-      section.scrollIntoView({block:'nearest'});
-      return;
-    }
+    // Position after the module's initial scroll, using the latest rendered content.
+    const target=location.hash;
+    requestAnimationFrame(()=>{
+      if(location.hash!==target)return;
+      const section=$('pc-protection');
+      section?.focus({preventScroll:true});
+      section?.scrollIntoView({block:'nearest'});
+    });
+    return;
   }
   if(sameProject&&moduleViews.projects==='detail'&&$('pc-detail-title')?.getBoundingClientRect().top>=0)return;
   if(moduleViews.projects==='detail'){

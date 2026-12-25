@@ -168,7 +168,7 @@ for(const w of [1440,390,320]){
    assert.equal(await $('#pc-'+key+' .pc-heading .pc-state').innerText(),state);
    assert.equal(await $('.pc-summary-checks,.pc-check-view,#project-catalog [data-check]').count(),0);
    assert.equal(await $('#project-catalog [href^="#source-protection/"]').count(),0);
-   if(key==='protection')assert.ok(await $('#pc-protection').evaluate(el=>el.getBoundingClientRect().top<innerHeight));
+   if(key==='protection')await p.waitForFunction(()=>document.activeElement.id==='pc-protection');
  }
  for(const key of Object.keys(targets)){
    const selector='#check-court-'+key;
@@ -417,6 +417,11 @@ for(const w of [1440,390,320]){
  await p.waitForSelector('[data-pg=delete]',{state:'detached'});
  // Same-name tasks are optional attribution, independent of registration compliance.
  assert.equal((await get('ownership-fixture',true))[0],200);
+ await p.goto('http://workstation.test/?deep=1#projects/detail/court/source/protection');
+ await p.waitForFunction(()=>document.activeElement.id==='pc-protection');
+ await p.reload();
+ await p.waitForFunction(()=>document.activeElement.id==='pc-protection');
+ assert.ok(await $('#pc-protection').evaluate(el=>el.getBoundingClientRect().top<innerHeight));
  await p.goto('http://workstation.test/?ownership=1#projects/detail/court/summary/identity');
  await wait('#pc-identity');
  assert.doesNotMatch(await $('#pc-identity').innerText(),/任务标识|同名任务/);
