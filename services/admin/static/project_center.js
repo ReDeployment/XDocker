@@ -8,7 +8,7 @@ const projectDefaults=()=>({q:'',level:'',type:'',page:1});
 let projectUI;
 function resetProjectCenter(){
   $('project-prompt')?.close();
-  projectUI={checks:new Map(),edits:{},list:projectDefaults(),issues:projectDefaults(),collapsed:new Set(),back:'list',checking:false,route:''};
+  projectUI={edits:{},list:projectDefaults(),issues:projectDefaults(),collapsed:new Set(),back:'list',checking:false,route:''};
 }
 resetProjectCenter();
 function resetProjectFilters(view){
@@ -47,7 +47,15 @@ function projectFocus(){
     const back=projectUI.auditBack;projectUI.auditBack=null;
     $(back.id)?.focus({preventScroll:true});window.scrollTo(0,back.top);return;
   }
-  if(sameProject&&moduleViews.projects==='detail')return;
+  if(moduleViews.projects==='detail'&&location.hash.endsWith('/source/protection')){
+    const section=$('pc-protection');
+    if(section){
+      section.focus({preventScroll:true});
+      section.scrollIntoView({block:'nearest'});
+      return;
+    }
+  }
+  if(sameProject&&moduleViews.projects==='detail'&&$('pc-detail-title')?.getBoundingClientRect().top>=0)return;
   if(moduleViews.projects==='detail'){
     $('pc-detail-title')?.focus({preventScroll:true});
     $('project-catalog')?.scrollIntoView({block:'start'});
@@ -113,7 +121,7 @@ function projectModels(data){
       !a.backup.enabled||!a.backup.current?'备份状态待核实':fresh.length+' / 2 盘快照在有效期内';
     if((source||backup)&&(!backup||backup.off||!a.backup.enabled||!a.backup.current||fresh.length<2||backup.incomplete))
       add('backup',backup&&!backup.off&&a.backup.enabled&&a.backup.current&&!fresh.length?'critical':'unknown',
-        backup?.incomplete?'源码盘点不完整':backupLabel,'按源码路径和当前保护范围核对。请到源码备份核对快照和排除规则。','backup');
+        backup?.incomplete?'源码盘点不完整':backupLabel,'按源码路径和当前保护范围核对。请核对两盘快照时间和目录排除规则。','backup');
     if(dirs){
       const examples=dirs.examples||[], count=dirs.confirmed+dirs.possible;
       const other=examples.filter(r=>!outside.some(t=>t.path===r.path));
@@ -140,10 +148,10 @@ function projectModels(data){
 }
 
 const pcDimensions=[
-  {key:'identity',name:'项目规范',categories:['identity','group'],pass:'合规'},
-  {key:'directory',name:'目录规范',categories:['path','shared','resources'],pass:'合规'},
-  {key:'protection',name:'源码保护',categories:['backup'],pass:'正常'},
-  {key:'runtime',name:'运行健康',categories:['connection'],pass:'正常'}
+  {key:'identity',route:'summary',name:'项目规范',categories:['identity','group'],pass:'合规'},
+  {key:'directory',route:'source',name:'目录规范',categories:['path','shared','resources'],pass:'合规'},
+  {key:'protection',route:'source/protection',name:'源码保护',categories:['backup'],pass:'正常'},
+  {key:'runtime',route:'services',name:'运行健康',categories:['connection'],pass:'正常'}
 ];
 function pcChecks(data,m){
   const a=data.assessment;
@@ -158,57 +166,54 @@ function pcChecks(data,m){
     return {...dim,level,label,problems};
   });
 }
-function pcStatusLink(m,c,selected=false,detail=false){
-  const target='#projects/detail/'+encodeURIComponent(m.id)+'/summary/'+c.key;
-  return `<a class="pc-status" href="${target}" data-check="${c.key}" ${detail?(selected?'aria-current="true"':''):'id="check-'+esc(m.id)+'-'+c.key+'"'}
+function pcStatusLink(m,c){
+  const target='#projects/detail/'+encodeURIComponent(m.id)+'/'+c.route;
+  return `<a class="pc-status" href="${target}" data-check="${c.key}" id="check-${esc(m.id)}-${c.key}"
     aria-label="${esc(m.p.name)} · ${c.name} · ${c.label}，查看依据">
     <span>${c.name}</span><strong class="pc-state pc-state-${c.level}">${c.label}</strong></a>`;
 }
-function pcEvidence(data,m,c){
-  const a=data.assessment,b=m.backup;
-  const facts=[],actions=new Set();
-  const fact=(name,text)=>facts.push(`<li><span>${esc(name)}</span>${esc(text)}</li>`);
-  if(c.key==='identity'){
-    if(m.enabled&&!c.problems.length)fact('检查结果','项目标识和工作区名称符合规范，显示名称无重复。');
-    fact('登记核对',pcTime(a?.at));
-  }else if(c.key==='directory'){
-    if(m.enabled&&!c.problems.length)fact('检查结果','登记路径与当前目录盘点未发现待核对项。');
-    fact('路径检查时间',pcTime(a?.at));
-    if(a?.directory)fact('目录盘点时间',pcTime(a.directory.at));
-    actions.add(pcLink(m.p,'source','逐项查看目录规范 →'));
-  }else if(c.key==='protection'){
-    fact('源码盘点',pcTime(a?.backup?.scanned)+' · '+(c.label==='不适用'?'非源码交付，未匹配源码备份范围':m.backupLabel));
-    for(const [i,d] of ['backup1','backup2'].entries()){
-      const t=b?.snapshots[d],proof=b?.verified?.[d];
-      if(b&&!b.off)fact('备份盘 '+(i+1),t?pcTime(t)+' · '+(m.fresh.includes(d)?'有效期内':'不在有效期内')+
-        ' · '+(proof?'该快照已于 '+pcTime(proof)+' 通过恢复验证':'该快照尚无恢复验证记录'):'未匹配当前保护范围的快照');
-      if(a?.backup?.errors?.includes(d))fact('盘 '+(i+1)+' 告警','最近一次整盘备份异常，已有快照仍按时间及保护范围核对。');
-    }
-    fact('判断依据','盘 1 核对最近 75 分钟，盘 2 核对最近 25 小时。恢复验证单独列出。');
-    if(b&&!b.off&&m.fresh.length===2)actions.add('<a href="#source-protection/verify">查看恢复验证 →</a>');
-    else if(m.enabled&&m.path&&c.label!=='不适用')actions.add(pcAction(data,m,{action:'backup'}));
-  }else{
-    fact('检查范围','只检查已启用的网站入口，连接结果有效期为 30 秒。');
-    for(const e of m.sites.filter(e=>e.enabled)){
-      const h=e.health||e.last_health;
-      fact(e.domain||e.name||e.id,h?pcTime(h.at)+' · '+(e.health?'':'已过期 · 上次')+(h.state==='healthy'?'连接正常':'连接异常')+
-        (h.status?' · HTTP '+h.status:''):'尚未检查');
-    }
-    actions.add(pcLink(m.p,'services','查看入口'));
-  }
-  const notes=c.problems.map(i=>`<p><strong>${esc(i.title)}</strong>　${esc(i.explain)}</p>`);
-  if(m.enabled&&c.problems.length)actions.add(`<button data-pc-prompt="${esc(m.id)}" data-dimension="${c.key}">生成核对指令</button>`);
-  return `<section class="pc-evidence" aria-label="${c.name}检查依据">
-    ${!m.enabled?'<p>项目已停用，以下仅保留登记与历史信息。</p>':notes.join('')}
-    <ul>${facts.join('')}</ul>
-    ${actions.size?`<div class="pc-actions">${[...actions].join('')}</div>`:''}
-    </section>`;
+function pcCheckHeading(m,c,description=''){
+  const prompt=m.enabled&&(c.problems.length||c.key==='directory');
+  return `<div class="pc-heading">
+    <div class="pc-actions"><strong>${c.name}</strong><span class="pc-state pc-state-${c.level}">${c.label}</span>
+      ${description?`<span class="pc-caption">${esc(description)}</span>`:''}</div>
+    ${prompt?`<button data-pc-prompt="${esc(m.id)}" data-dimension="${c.key}" aria-label="生成核对指令 · ${c.name}">生成核对指令</button>`:''}</div>`;
 }
-function pcCheckPanel(data,m){
-  const requested=location.hash.split('/')[4]||projectUI.checks.get(m.id);
-  const active=m.checks.find(c=>c.key===requested)||m.checks.find(c=>c.level===m.level)||m.checks[0];
-  projectUI.checks.set(m.id,active.key);
-  return `<div class="pc-check-view"><div class="pc-summary-checks">${m.checks.map(c=>pcStatusLink(m,c,active===c,true)).join('')}</div>`+pcEvidence(data,m,active)+'</div>';
+function pcSummary(data,m){
+  const identity=m.checks.find(c=>c.key==='identity');
+  const pending=m.checks.filter(c=>c!==identity&&c.problems.length).sort(pcOrder);
+  const notes=identity.problems.map(i=>`<p><strong>${esc(i.title)}</strong>　${esc(i.explain)}</p>`).join('');
+  return `<section id="pc-identity" class="pc-check">
+    ${pcCheckHeading(m,identity,'登记核对 · '+pcTime(data.assessment?.at))}
+    <div class="pc-explanation">${!m.enabled?'项目已停用，仅保留登记与历史信息。':notes||'项目标识和工作区名称符合规范，显示名称无重复。'}</div>
+    </section>`+(m.enabled&&pending.length?`<section class="pc-pending"><div class="pc-heading"><strong>待处理问题</strong></div>
+      ${pending.map(c=>`<div class="pc-problem">
+        <span class="pc-state pc-state-${c.level}">${c.label}</span>
+        <div>${c.problems.map(i=>`<strong>${esc(i.title)}</strong>`).join('')}</div>
+        ${pcLink(m.p,c.route,{directory:'核对目录',protection:'查看源码保护',runtime:'查看网站入口'}[c.key])}</div>`).join('')}
+      </section>`:'');
+}
+function pcProtection(data,m){
+  const c=m.checks.find(c=>c.key==='protection'),b=m.backup,report=data.assessment?.backup;
+  const rows=[];
+  if(b&&!b.off){
+    for(const [i,disk] of ['backup1','backup2'].entries()){
+      const at=b.snapshots[disk],verified=at&&b.verified?.[disk];
+      const snapshot=at?pcTime(at)+' · '+(m.fresh.includes(disk)?'有效期内':'不在有效期内'):'未匹配当前保护范围的快照';
+      const proof=verified?'该快照已于 '+pcTime(verified)+' 通过恢复验证':'该快照尚无恢复验证记录';
+      rows.push(['备份盘 '+(i+1),`${esc(snapshot)}<small>${i?'25 小时':'75 分钟'}内的快照有效${at?' · '+esc(proof):''}</small>
+        ${report.errors?.includes(disk)?'<small>最近一次整盘备份异常，请核对上次成功时间。</small>':''}`]);
+    }
+  }
+  const note=c.label==='不适用'?'非源码交付，未匹配源码备份范围。':
+    !m.enabled?'项目已停用，仅保留历史记录。':
+    !report?'暂时无法读取备份记录，请刷新后重试。':
+    b?.off?'当前源码目录已暂停备份或被排除，请核对保护范围。':
+    c.problems.map(i=>esc(i.title)+'。'+esc(i.explain)).join('');
+  return `<section id="pc-protection" class="pc-check" tabindex="-1" aria-label="本项目源码保护">
+    ${pcCheckHeading(m,c,report?.scanned?'源码盘点 · '+pcTime(report.scanned):'')}
+    ${note?`<div class="pc-explanation">${note}</div>`:''}
+    ${rows.length?pcFields(rows):''}</section>`;
 }
 
 function pcAdd(data){
@@ -221,12 +226,13 @@ function pcNotices(data,back=''){
   const a=data.assessment, b=a?.backup;
   const notes=[];
   const add=(title,detail,link)=>notes.push({title,detail,link});
+  const backupPage=back?null:'#source-protection/overview';
   if(!a)add('体检数据未加载','请点击页头的刷新按钮重试。');
   else{
     if(!a.tasks)add('任务记录未加载','暂时无法核对任务归属，请刷新重试。');
     if(!a.directory)add('目录报告待更新','缺少有效盘点，查看目录体检。','#temporary/report');
-    if(!b||!b.current||!b.enabled)add('备份状态待核实','查看备份配置与最近记录。','#source-protection/overview');
-    for(const disk of b?.errors||[])add(disk+' 备份异常','上次成功 '+pcTime(b.finished[disk])+'，查看备份记录。','#source-protection/overview');
+    if(!b||!b.current||!b.enabled)add('备份状态待核实',back?'全局备份状态暂不可用。请刷新重试。':'查看备份配置与最近记录。',backupPage);
+    for(const disk of b?.errors||[])add(disk+' 备份异常','上次整盘备份成功 '+pcTime(b.finished[disk])+(back?'':'，查看备份记录。'),backupPage);
   }
   const alerts=notes.length?`<details class="pc-attention" id="pc-alerts">
     <summary>⚠ ${esc(notes[0].title)}${notes.length>1?' 等 '+notes.length+' 项':''}</summary>
@@ -245,13 +251,13 @@ function pcAction(data,m,problem){
     case 'source':return pcLink(p,'source','核对路径');
     case 'services':return pcLink(p,'services','查看入口');
     case 'resources':return `<a href="#temporary/report" data-pc-directory="${id}">复核目录</a>`;
-    case 'backup':return `<a href="#source-protection/scope" data-protect-dir="${esc(m.location.source||m.path||m.id)}">核对备份</a>`;
+    case 'backup':return pcLink(p,'source/protection','查看源码保护');
     default:return '';
   }
 }
 function problemSection(problem){
   const dimension=pcDimensions.find(d=>d.categories.includes(problem.category));
-  return dimension?'summary/'+dimension.key:'summary';
+  return dimension?.route||'summary';
 }
 function pcProblem(data,m,problem,detail=false){
   const name=detail?'':pcLink(m.p,problemSection(problem),m.p.name);
@@ -419,26 +425,36 @@ function pcSource(data,m){
     esc(r.role),`<div class="pc-path"><strong class="pc-state pc-state-${r.level}">${r.label}</strong><span>${esc(r.path||'尚未确认')}</span></div>
       ${r.git?`<small>${esc(r.git)}</small>`:''}<small>${esc(r.notes.join(''))}</small>`
   ]);
-  if(b){
-    if(!b.trees?.length&&b.changed!=null)rows.push(['Git 状态',
+  if(b&&!b.trees?.length&&b.changed!=null)rows.push(['Git 状态',
       `${b.remote?'已配置远端':'未配置远端'} · 修改 ${esc(b.changed)} · ${b.remote?'待推送':'本地提交'} ${esc(b.ahead??'未知')}`]);
-    rows.push(['源码盘点',pcTime(data.assessment.backup.scanned)]);
-  }
-  const more=m.dirs?m.dirs.confirmed+m.dirs.possible-(m.dirs.examples?.length||0):0;
-  return pcFields(rows)+`<div class="pc-actions pc-footer">
-      ${more>0?`还有 ${more} 个目录，请在「复核目录」中查看。`:''}
-      ${m.dirs?pcAction(data,m,{action:'resources'}):''}
-      <button data-pc-prompt="${esc(m.id)}" data-dimension="directory">生成核对指令</button></div>`;
+  const count=m.dirs?m.dirs.confirmed+m.dirs.possible:0;
+  const more=count-(m.dirs?.examples?.length||0);
+  const c=m.checks.find(c=>c.key==='directory'),a=data.assessment;
+  const times='路径检查 · '+pcTime(a?.at)+(a?.directory?'　目录盘点 · '+pcTime(a.directory.at):'');
+  const notes=c.problems.filter(i=>i.category==='shared'||(!a?.directory&&i.action==='resources'));
+  return `<section id="pc-directory" class="pc-check">${pcCheckHeading(m,c,times)}
+    ${notes.map(i=>`<div class="pc-explanation">${esc(i.title)}。${esc(i.explain)}</div>`).join('')}
+    ${pcFields(rows)}
+    <div class="pc-actions pc-footer">
+      ${count?`待核对目录中，${m.dirs.confirmed} 个已归属本项目，${m.dirs.possible} 个归属待确认。`:''}
+      ${more>0?`还有 ${more} 个目录未列出。`:''}
+      ${pcAction(data,m,{action:'resources'})}</div></section>`+pcProtection(data,m);
 }
 function pcServices(data,m){
   const services=[...new Set(m.p.bound_services||[])];
   const applied=data.gateway?.runtime_verified&&data.gateway.fingerprint===data.gateway.applied_fingerprint;
-  return `<div class="pc-heading"><strong>网站入口</strong><a href="#sites/overview" data-hub-site-project="${esc(m.id)}">管理网站入口 →</a></div>
-    ${m.sites.map(e=>`<article class="pc-row"><div>${hubEntry(e,data,applied)}<small>${esc(hubEndpoint(e.endpoint,data))}</small></div>
-      <div>${e.enabled?projectHealth(e):badge('未启用')}</div>
-      ${hubButton('检查连接',{health:e.id},!e.endpoint_available||!e.enabled||projectUI.checking)}</article>`).join('')}
+  const c=m.checks.find(c=>c.key==='runtime');
+  return `<section class="pc-check" id="pc-runtime">${pcCheckHeading(m,c,'仅检查已启用的网站入口，结果在 30 秒内有效。')}
+    ${m.enabled?c.problems.map(i=>`<div class="pc-explanation">${esc(i.title)}。${esc(i.explain)}</div>`).join(''):''}
+    <div class="pc-heading"><strong>网站入口</strong><a href="#sites/overview" data-hub-site-project="${esc(m.id)}">管理网站入口 →</a></div>
+    ${m.sites.map(e=>{
+      const observation=e.health||e.last_health;
+      const status=e.enabled&&observation?.state==='healthy'&&observation.status?`<small>HTTP ${esc(observation.status)}</small>`:'';
+      return `<article class="pc-row"><div>${hubEntry(e,data,applied)}<small>${esc(hubEndpoint(e.endpoint,data))}</small></div>
+      <div>${e.enabled?projectHealth(e):badge('未启用')}${status}</div>
+      ${hubButton('检查连接',{health:e.id},!e.endpoint_available||!e.enabled||projectUI.checking)}</article>`;}).join('')}
     <div class="pc-heading"><strong>系统服务</strong><a data-project-services="${esc(m.id)}" href="#service-hub/services">查看服务状态 →</a></div>
-    <p class="pc-note">${esc(services.map(id=>data.services[id]?.unit||id).join('、')||'没有绑定系统服务。入口连接仅反映本次访问结果。')}</p>`;
+    <p class="pc-note">${esc(services.map(id=>data.services[id]?.unit||id).join('、')||'没有绑定系统服务。入口连接仅反映本次访问结果。')}</p></section>`;
 }
 async function pcJobPaths(details,id){
   const body=details.querySelector('div');
@@ -542,22 +558,22 @@ function pcResources(data,m){
       ${hubButton('管理关联名称',{links:m.id},!data.identity)}</div>
       ${m.ambiguous.map(([label,ids])=>`<small>「${esc(label)}」同时匹配 ${ids.map(esc).join('、')}，需先核对来源。</small>`).join('')}`],
     ['构建策略',`<a data-build-owner="${id}" href="#workstation/projects">核对项目策略 →</a>`],
-    ['目录体检',`${a?.directory?`待核对目录中，${m.dirs?.confirmed||0} 个已归属本项目，${m.dirs?.possible||0} 个归属待确认 · ${pcTime(a.directory.at)}`:'最近报告不可用或已过期'}　${pcAction(data,m,{action:'resources'})}`],
     ['项目标签',groupTagAction(data,m.id)]]);
 }
 
 function pcDetail(data,models){
-  const [, ,id,key]=location.hash.slice(1).split('/');
+  const [, ,id,key,legacy]=location.hash.slice(1).split('/');
   const m=models.find(row=>row.id===id);
   const from=projectUI.restore?.project===id?projectUI.restore:null;
   const back=`<a class="pc-back" href="${esc(from?.href||'#projects/list')}">← 返回${esc(from?.title||'项目列表')}</a>`;
   if(!m)return pcNotices(data,back)+'<p class="empty">未找到该项目，请重新核对项目登记。</p>';
-  const active=Object.hasOwn(projectSections,key)?key:'summary';
-  if(key==='health')history.replaceState(history.state,'',`#projects/detail/${id}/summary`);
+  const oldCheck=key==='summary'?pcDimensions.find(c=>c.key===legacy):null;
+  const active=oldCheck?oldCheck.route.split('/')[0]:Object.hasOwn(projectSections,key)?key:'summary';
+  if(key==='health'||oldCheck)history.replaceState(history.state,'',`#projects/detail/${id}/${oldCheck?.route||'summary'}`);
   const pending=m.hints.reduce((n,h)=>n+h.total,0);
   const tabs=Object.entries(projectSections).map(([k,title])=>
     pcLink(m.p,k,k==='resources'&&pending?title+' · '+pending+' 项待确认':title,k===active?'aria-current="page"':'')).join('');
-  const section={summary:pcCheckPanel,source:pcSource,services:pcServices,resources:pcResources,followup:projectProgress};
+  const section={summary:pcSummary,source:pcSource,services:pcServices,resources:pcResources,followup:projectProgress};
   const identity=`<span class="pc-identity"><span>${esc(m.id)}</span><span>${esc(projectKinds[m.kind]||'待核对')}</span><span>${esc(m.workspace)}</span>
     ${pgButton('assign',m.group==='_none'?'分配工作区':'调整归属',m.id,!data.operations_enabled||!data.identity?.org)}</span>`;
   return pcNotices(data,back)+panel(`<span id="pc-detail-title" tabindex="-1">${esc(m.p.name)}</span>${m.enabled?'':' '+pcBadge('disabled')}`,identity,

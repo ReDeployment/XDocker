@@ -98,7 +98,7 @@ function renderProjectSection(body,alerts){
   const content='<div id="project-catalog">'+notes+body+'</div>';
   const viewBody=view==='detail'||(view==='groups'&&location.hash.split('/')[2])?content:verticalTabs('projects','项目管理',tabs,active,content);
   const html='<div class="hub-workspace project-center">'+alerts+viewBody+'</div>';
-  if($('content').firstElementChild?.classList.contains('project-center')&&groupUI.html===html)return;
+  if($('content').firstElementChild?.classList.contains('project-center')&&groupUI.html===html)return projectFocus();
   const open=[...document.querySelectorAll('.project-center details[open][id]')].map(el=>el.id);
   groupUI.html=html;
   $('content').innerHTML=html;

@@ -159,23 +159,31 @@ for(const w of [1440,390,320]){
  await click('[data-pc-filter="list"]');await wait('#project-court');
  await $('#pc-search').fill('court');await click('#pc-filters .primary');
  assert.deepEqual(await p.locator('.pc-columns span').allTextContents(),['项目','项目规范','目录规范','源码保护','运行健康','操作']);
- for(const [key,name] of Object.entries({identity:'项目规范',directory:'目录规范',protection:'源码保护',runtime:'运行健康'})){
+ const targets={identity:'summary',directory:'source',protection:'source/protection',runtime:'services'};
+ async function checkDestination(project,key,state){
+   const route=targets[key];
+   const tab=route.split('/')[0];
+   await wait('.pc-sections [aria-current=page][href$="/'+tab+'"]');
+   assert.ok(p.url().endsWith('#projects/detail/'+project+'/'+route),p.url());
+   assert.equal(await $('#pc-'+key+' .pc-heading .pc-state').innerText(),state);
+   assert.equal(await $('.pc-summary-checks,.pc-check-view,#project-catalog [data-check]').count(),0);
+   assert.equal(await $('#project-catalog [href^="#source-protection/"]').count(),0);
+   if(key==='protection')assert.ok(await $('#pc-protection').evaluate(el=>el.getBoundingClientRect().top<innerHeight));
+ }
+ for(const key of Object.keys(targets)){
    const selector='#check-court-'+key;
    const state=await $(selector+' strong').textContent();
    if(key==='protection')assert.equal(state,'待核实');
    // This fixture deliberately registers a source project outside /data/workspace.
    if(key==='directory')assert.equal(state,'待整改');
-   await click(selector);await wait('.pc-summary-checks [data-check="'+key+'"][aria-current]');
-   assert.equal(await $('.pc-evidence').getAttribute('aria-label'),name+'检查依据');
-   assert.equal(await $('.pc-summary-checks [aria-current] strong').textContent(),state);
-   assert.equal(await $('.pc-fields').count(),0);
+   await click(selector);await checkDestination('court',key,state);
    assert.equal(await $('.pc-identity').count(),1);
    assert.equal(await $('.pc-sections a').count(),5);
    assert.equal(await $('.pc-sections [href$="/health"]').count(),0);
    assert.equal(await $('.pc-progress').count(),0);
    assert.equal(await $('#shell-runtime').isVisible(),false);
    assert.equal(await $('.pc-sections').evaluate(el=>getComputedStyle(el).flexDirection),'row');
-   if(key==='directory')assert.match(await $('.pc-evidence').innerText(),/目录用途与规范不符/);
+   if(key==='directory')assert.match(await $('#pc-directory').innerText(),/位置不合规/);
    await layout('check-'+key);
    await click('.pc-back');await wait(selector);
    assert.equal(await $('#pc-search').inputValue(),'court');
@@ -202,27 +210,47 @@ for(const w of [1440,390,320]){
  assert.deepEqual(results,[['登记目录','位置合规'],['额外工作树','不在标准位置'],['额外工作树','位置合规'],['运行区子目录','归属待确认']]);
  await p.evaluate(()=>location.hash='projects/detail/court/health');
  await p.waitForFunction(()=>location.hash==='#projects/detail/court/summary');
- await click('.pc-summary-checks [data-check="directory"]');
- await wait('[data-dimension="directory"]');
- assert.equal(await $('.pc-evidence a[href$="/source"]').count(),1);
- await click('[data-pc-prompt]');
+ const evidence=await p.evaluate(()=>{
+   const data=structuredClone(serviceHubUI.data),at=data.assessment.at;
+   const backup={snapshots:{backup1:at-60,backup2:at-90001},verified:{backup1:at-10}};
+   data.assessment.backup={enabled:true,current:true,scanned:at,projects:{court:backup},errors:['backup2']};
+   const section=document.createElement('div');
+   const display=()=>{
+     section.innerHTML=pcProtection(data,projectModels(data).find(m=>m.id==='court'));
+     return section.textContent;
+   };
+   const partial=display();
+   backup.off=true;
+   return {partial,paused:display()};
+ });
+ assert.match(evidence.partial,/备份盘 1.*有效期内.*通过恢复验证.*备份盘 2.*不在有效期内.*尚无恢复验证记录.*整盘备份异常/s);
+ assert.match(evidence.paused,/未保护/);
+ assert.doesNotMatch(evidence.paused,/通过恢复验证/);
+ for(const [key,route] of Object.entries(targets)){
+   await p.evaluate(key=>location.hash='projects/detail/court/summary/'+key,key);
+   await p.waitForFunction(route=>location.hash==='#projects/detail/court/'+route,route);
+ }
+ await click('.pc-sections [href$="/summary"]');await wait('#pc-identity');
+ await click('.pc-pending [href$="/source"]');
+ await wait('#pc-directory');
+ assert.equal(await $('#pc-directory [data-pc-directory="court"]').count(),1);
+ await click('[data-pc-prompt][data-dimension="directory"]');
  await wait('#project-prompt[open]');assert.match(await $('#project-prompt textarea').inputValue(),/court/);
  assert.match(await $('#project-prompt textarea').inputValue(),/只核对「目录规范」/);
  assert.doesNotMatch(await $('#project-prompt textarea').inputValue(),/连接检查已过期|未读取备份记录/);
  await click('#project-prompt button');
- await click('.pc-sections [href$="/source"]');await wait('.pc-fields');
  assert.equal(await $('.pc-path .pc-state').first().textContent(),'位置不合规');
  assert.equal(await $('[data-hub-merge-project]').count(),0);
  await wait('[data-pc-prompt][data-dimension="directory"]');
  await layout('source-rules');
- await click('.pc-sections [href$="/summary"]');await wait('[data-check="directory"][aria-current]');
+ await click('.pc-sections [href$="/summary"]');await wait('#pc-identity');
  await p.evaluate(()=>connectionState('offline','连接中断'));
  await wait('#shell-recheck');await layout('connection-error');
  await p.evaluate(()=>connectionState('connected','管理连接正常',true));
  assert.equal(await $('#shell-runtime').isVisible(),false);
  const followup='.pc-sections [href$="/followup"]';
  await click(followup);await wait('#pc-stage');
- assert.equal(await $('.pc-evidence').count(),0);
+ assert.equal(await $('.pc-check').count(),0);
  await layout('followup');
  const readOnly=await p.evaluate(()=>{
    const data=serviceHubUI.data, model=projectModels(data).find(m=>m.id==='court');
@@ -233,9 +261,9 @@ for(const w of [1440,390,320]){
  assert.match(readOnly.view,/只能查看/);assert.doesNotMatch(readOnly.view,/<form/);
  assert.match(readOnly.failed,/读取失败.*刷新/);assert.doesNotMatch(readOnly.failed,/<form/);
  await $('#pc-stage').selectOption('reported');
- await click('.pc-sections [href$="/summary"]');await wait('[data-check="directory"][aria-current]');
- await click('.pc-summary-checks [data-check="protection"]');
- await wait('[data-check="protection"][aria-current]');
+ await click('.pc-sections [href$="/summary"]');await wait('#pc-identity');
+ await click('.pc-pending [href$="/source/protection"]');
+ await wait('#pc-protection');
  assert.equal(await $('#pc-stage').count(),0);
  await click(followup);await wait('#pc-stage');
  assert.equal(await $('#pc-stage').inputValue(),'reported');
@@ -320,8 +348,7 @@ for(const w of [1440,390,320]){
  for(const section of ['identity','directory','protection','runtime']){
    const id='check-craft-'+section;
    const label=await $('#'+id+' strong').innerText();
-   await click('#'+id);await wait('.pc-summary-checks [data-check="'+section+'"][aria-current]');
-   assert.equal(await $('.pc-summary-checks [aria-current] strong').innerText(),label);
+   await click('#'+id);await checkDestination('craft',section,label);
    assert.match(await $('.pc-back').innerText(),/返回工作区总览/);
    await click('.pc-back');await wait('.wa-matrix');
    assert.equal(p.url(),reportURL);
@@ -342,7 +369,7 @@ for(const w of [1440,390,320]){
  assert.equal(await $('#project-catalog .panel-head .pc-state').innerText(),groupStatus);
  assert.equal(await $('.wa-matrix [data-member]').count(),2);
  await click('#wa-member-court');await wait('#pc-detail-title');
- await click('.pc-sections [href$="/source"]');await wait('.pc-fields');
+ await click('.pc-sections [href$="/source"]');await wait('#pc-directory .pc-fields');
  await click('.pc-back');await wait('.wa-matrix');
  assert.equal(p.url(),reportURL);
  await click('.wa-back');await wait('.pc-group-title[aria-expanded=false]');
@@ -391,9 +418,10 @@ for(const w of [1440,390,320]){
  // Same-name tasks are optional attribution, independent of registration compliance.
  assert.equal((await get('ownership-fixture',true))[0],200);
  await p.goto('http://workstation.test/?ownership=1#projects/detail/court/summary/identity');
- await wait('.pc-evidence');
- assert.doesNotMatch(await $('.pc-evidence').innerText(),/任务标识|同名任务/);
+ await wait('#pc-identity');
+ assert.doesNotMatch(await $('#pc-identity').innerText(),/任务标识|同名任务/);
  await click('.pc-sections [href$="/resources"]');await wait('[data-pc-jobs]');
+ assert.equal(await $('[data-pc-directory]').count(),0);
  assert.match(await $('.pc-job-hint').innerText(),/1 项.*Court/);
  await click('[data-pc-jobs]');await wait('.pc-jobs button');
  const confirm='.pc-job-review [type=submit]';
