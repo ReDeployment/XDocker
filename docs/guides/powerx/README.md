@@ -107,7 +107,7 @@ sudo sh scripts/certificates.sh check --report /var/lib/certbot-events/certifica
 
 最后的 check 将真实证书检查结果保存到管理界面读取的报告中；未生成报告时界面显示“待检查”，不代表证书不存在。HTTP 接入可能重新创建 Nginx 以连接实例 ingress 网络，安排好对其他网站的短暂影响。签发失败先保留 HTTP 和应用数据，按证书工具的具体失败原因检查公网 80、DNS 与 ACME 网络，不反复强制签发。
 
-入口把页面代理到 Web Admin，`/api/`、`/ws/`、`/media/` 和 healthz 代理到后端，保留路径、Host 和 X-Forwarded-Proto；支持 WebSocket Upgrade、SSE 和长连接。部署脚本不安装宿主机 Nginx 或 Certbot。
+入口把页面代理到 Web Admin，`/api/`、`/ws/`、`/media/` 和 healthz 代理到后端，保留路径、Host 和 X-Forwarded-Proto；支持 WebSocket Upgrade、SSE 和长连接。部署脚本不安装宿主机 Nginx 或 Certbot。 PowerX HTTPS 入口启用 HTTP/2（自定义网关镜像需使用 Nginx 1.25.1 或更新版本并编译 HTTP/2 模块），只对公开 Nuxt JS/CSS 启用 gzip，不压缩 API、SSE 等动态响应。
 
 ## 6. 登录和验收
 
