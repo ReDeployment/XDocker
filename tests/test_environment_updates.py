@@ -184,7 +184,7 @@ class ReleaseTests(unittest.TestCase):
     def test_auto_and_explicit_rollback(self):
         self.start()
         w=self.worker
-        with patch.object(w,'run') as calls,patch.object(w,'health'),patch('xdocker_update.in_window',return_value=True):
+        with patch.object(w,'run') as calls,patch.object(w,'health',return_value=None),patch('xdocker_update.in_window',return_value=True):
             w.tick()
             self.assertEqual(w.current()['sha'],'2'*40)
             calls.assert_called_once_with('systemctl','--user','restart','xdocker-fixture.service')
@@ -216,7 +216,7 @@ class ReleaseTests(unittest.TestCase):
         w.env.parent.mkdir(parents=True)
         w.env.write_text('EXTRA=preserve\nADMIN_IMAGE='+release.IMAGE+self.first['manifest']['image']+'\nADMIN_DEPLOY_REVISION='+'1'*40+'\n')
         w.env.chmod(0o600)
-        with patch.object(w,'run') as calls,patch.object(w,'verify_image'),patch.object(w,'health'):
+        with patch.object(w,'run') as calls,patch.object(w,'verify_image'),patch.object(w,'health',return_value=None):
             w.switch(w.stage(self.first),w.stage(self.second))
             self.assertIn('EXTRA=preserve',w.env.read_text())
             self.assertEqual(w.current()['sha'],'2'*40)

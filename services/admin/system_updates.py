@@ -85,12 +85,15 @@ def register_updates(app, state, audit):
                     return jsonify(error='版本已变化或有任务在执行，请刷新'),409
                 if action == 'policy' and set(body)=={'action','revision','current','values'}:
                     values = policy(body['values'])
+                    if values['mode']=='auto' and not info['status'].get('installable'):
+                        return jsonify(error='此主机尚未允许自动安装'),409
                     atomic_json(folder/'policy.json',dict(values,revision=info['policy']['revision']+1))
                 elif action in ACTIONS and set(body)=={'action','revision','current','target'}:
                     status = info['status']
                     target = (status.get('previous') if action=='rollback' else
                               (status.get('candidate') or {}).get('sha')) if action!='check' else info['current']
-                    if (not target or target!=body['target'] or
+                    if (action in ('install','rollback') and not status.get('installable') or
+                            not target or target!=body['target'] or
                             action=='install' and status.get('ready')!=target):
                         return jsonify(error='请先检查并下载指定版本'),409
                     atomic_json(folder/'request.json',dict(body,at=int(time.time())))

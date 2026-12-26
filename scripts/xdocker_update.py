@@ -312,6 +312,9 @@ class Updater:
                     new = self.release(target)
                     if action=='install':
                         check(new==candidate and new['sequence']>old['sequence'], '候选版本失效')
+                    if automatic and blockers(self.state/'workstation'):
+                        status['error']='工作站仍有任务，将在维护时段重试'
+                        return
                     self.switch(old,new)
                     status.update(previous=old['sha'],current=target,candidate=None,ready=None,held=action=='rollback')
                 if action:

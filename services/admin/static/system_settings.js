@@ -26,6 +26,9 @@ async function systemRequest(view,body){
     if(s!==systemState[view])return;
     if(body?.action==='preview')s.preview=response;
     else{
+      if(s.data&&s.draft&&!body&&(s.data.revision!==response.revision||s.data.policy?.revision!==response.policy?.revision)){
+        s.preview=null;s.conflict=true;
+      }
       s.data=response;
       if(body?.action==='policy'||body?.action==='apply'){
         s.draft=s.preview=null;
@@ -93,6 +96,7 @@ function updatesPane(s,key){
 function drawSystem(view){
   const s=systemState[view],d=s.data,k=moduleViews[view];
   let alert='';
+  if(s.conflict)alert='网络端配置已有变化，请保留所需输入后放弃旧草稿并重新编辑。'+systemButton('reset','放弃旧草稿');
   if(s.error)alert=`<div class="sys-error" role="alert">${esc(s.error)} ${systemButton('retry','重试读取',s.busy)}</div>`;
   if(view==='updates'&&d){
     const text=d.status.error||(d.pending||d.status.busy?'正在处理更新任务…':!d.online?'主机更新器未接入或版本不匹配，请核对主机配置。':!d.writable?'当前实例仅允许查看。':d.status.held?'自动更新已暂停，核对后重新保存策略可恢复。':!d.status.installable?'主机仅允许检查和下载。':'');
@@ -116,7 +120,7 @@ document.addEventListener('input',e=>{
     if(input.value)s.draft.paths[input.dataset.sysPath]=input.value;
     else delete s.draft.paths[input.dataset.sysPath];
   }else if(k){
-    s.draft[k]=input.type==='number'?input.valueAsNumber:input.value;
+    s.draft[k]=input.type==='number'?(input.value===''?'':input.valueAsNumber):input.value;
     if(input.tagName==='SELECT'){drawSystem(current);document.querySelector('[data-sys-setting="'+k+'"]')?.focus();}
   }else return;
   if(s.preview){s.preview=null;const pos=input.selectionStart;drawSystem(current);const field=input.dataset.sysPath?document.querySelector('[data-sys-path="'+input.dataset.sysPath+'"]'):document.querySelector('[data-sys-root]');field.focus();if(pos!=null)field.setSelectionRange(pos,pos);}
@@ -126,12 +130,19 @@ document.addEventListener('click',e=>{
   if(!action||!systemPages[current])return;
   const s=systemState[current],d=s.data;
   if(s.busy)return;
-  if(action==='retry')return systemRequest(current);
-  if(action==='reset'){s.draft=s.preview=null;s.notice=s.error='';return drawSystem(current);}
+  if(action==='retry'){
+    if(connection.ready)return systemRequest(current);
+    const view=current;
+    return checkConnection().then(()=>{
+      if(connection.ready&&current===view&&!s.busy&&!s.data)systemRequest(view);
+    });
+  }
+  if(action==='reset'){s.conflict=false;s.draft=s.preview=null;s.notice=s.error='';return drawSystem(current);}
   if(action==='edit'||action.startsWith('restore-')){
     if(action!=='edit'){s.draft=structuredClone(d.history[Number(action.slice(8))].spec);s.preview=null;}
     return selectViewModule(current,'edit');
   }
+  if(s.conflict)return drawSystem(current);
   if(current==='environment')return systemRequest(current,{action,spec:s.draft,revision:d.revision,proof:s.preview?.proof});
   const body={action,revision:d.policy.revision,current:d.current};
   if(action==='policy'){

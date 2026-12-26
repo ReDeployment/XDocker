@@ -47,7 +47,7 @@ const routeRoot='http://xdocker.test/';
           const p=document.querySelector('.system-settings .panel').getBoundingClientRect();
           return {width:innerWidth,scroll:document.documentElement.scrollWidth,gap:Math.round(start-top),first:Math.round(p.top)};
         });
-        console.log(m);assert.equal(m.width,m.scroll);assert(m.first<500&&m.gap<100);
+        console.log(m);assert.equal(m.width,m.scroll);assert(m.first<500&&m.gap<48);
       }
       async function navigate(key){
         const toggle=page.locator('#sync-nav-toggle');
@@ -64,7 +64,7 @@ const routeRoot='http://xdocker.test/';
       await page.fill('[data-sys-path=workspace]','workspace');
       await click('#view-environment-history');await click('#view-environment-edit');
       assert.equal(await page.inputValue('[data-sys-path=workspace]'),'workspace');
-      await click('[data-system-action=preview]');await click('[data-system-action=apply]');
+      await click('[data-system-action=preview]');await click('[data-system-action=apply]').catch(async e=>{console.error(await page.locator('#content').innerText(),errors);throw e;});
       await wait('[data-system-action=edit]');assert.equal(apply,1);
       await click('#view-environment-history');await click('[data-system-action=restore-0]');
       assert.equal(await page.inputValue('[data-sys-root]'),'/home/apple');
