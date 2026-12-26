@@ -93,25 +93,65 @@ class ProjectHistoryTests(unittest.TestCase):
         self.assertNotIn('/private/',json.dumps(data))
         self.assertNotIn('internal detail',json.dumps(data))
 
+    def test_standalone_uses_project_and_instance_independently(self):
+        import project_health as health
+        from unittest.mock import patch
+        self.prepare()
+        base = self.hub.root.parent
+        root = base/'standalone'
+        source = base/'PowerX'
+        (source/'.git').mkdir(parents=True)
+        with patch.multiple(health, STANDALONE=root, CORE_REPO=str(source), RUNTIME=base/'runtime'):
+            for key, role in [('powerx', 'default'), ('padelu', 'dev'), ('smart-home', 'prod')]:
+                deployment = root/key
+                instance = deployment/'instances'/role
+                instance.mkdir(parents=True)
+                runtime = base/'runtime'/key
+                runtime.mkdir(parents=True)
+                marker = runtime/'instance.path'
+                marker.write_text(str(instance))
+                def inspect():
+                    loc = dict(path=str(deployment), state='valid')
+                    health.source_locations([dict(id=key, delivery='image')], {key:loc})
+                    return loc
+                loc = inspect()
+                self.assertEqual(loc['instance'], str(instance))
+                self.assertEqual(loc['runtime'], str(runtime))
+                self.assertNotIn('naming', loc)
+                self.assertEqual(loc.get('source'), str(source) if key == 'powerx' else None)
+                marker.write_text(str(root/'powerx/instances/default') if key != 'powerx' else str(source))
+                self.assertFalse(inspect()['linked'])
+                marker.unlink()
+                marker.symlink_to(source)
+                self.assertFalse(inspect()['linked'])
+            loc = dict(path=str(root/'padelu'), state='valid')
+            health.source_locations([dict(id='other', delivery='image')], {'other':loc})
+            self.assertTrue(loc['nameConflict'])
+            self.assertNotIn('runtime', loc)
+
     def test_workspace_evidence_separates_deployment_and_filters_siblings(self):
         import project_health as health
         from unittest.mock import patch
         self.prepare()
         base = self.hub.root.parent
-        runtime = base/'runtime'
-        deployment = base/'deploy'
+        runtime = base/'runtime/powerx-home'
+        deployment = base/'standalone/powerx-home'
         source = base/'PowerX'
         instance = deployment/'instances/powerx-home'
         instance.mkdir(parents=True)
-        runtime.mkdir()
+        runtime.mkdir(parents=True)
         (source/'.git').mkdir(parents=True)
         marker = runtime/'instance.path'
         project = dict(id='powerx-home', delivery='image')
-        paths = {'powerx-home': dict(path=str(deployment))}
-        with patch.multiple(health, CORE_DEPLOY=str(deployment), CORE_REPO=str(source), CORE_RUNTIME=runtime):
+        paths = {'powerx-home': dict(path=str(deployment), state='valid')}
+        with patch.object(health.powerx_evidence, 'CORE_DEPLOY', str(deployment)), patch.multiple(
+                health, CORE_REPO=str(source), RUNTIME=runtime.parent):
             marker.write_text('wrong')
             health.source_locations([project], paths)
             self.assertFalse(paths['powerx-home']['linked'])
+            target = deployment.parent/'powerx'
+            self.assertEqual(paths['powerx-home']['naming'], dict(project='powerx', deployment=str(target),
+                             instance=str(target/'instances/default'), runtime=str(runtime.parent/'powerx')))
             self.assertNotIn('source', paths['powerx-home'])
             marker.write_text(str(instance)+'\n')
             health.source_locations([project], paths)

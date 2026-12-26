@@ -174,7 +174,7 @@ def prepare(state, scanner, result, source, extra, config, previous):
             counts[parent] += 1
             parent = parents.get(parent)
     exceptions = {e['key']:e for e in config['exceptions'] if e['until'] > at}
-    folders = powerx_evidence.report_folders(state, index) if 'powerx-home' in projects else {}
+    folders = powerx_evidence.report_folders(state, index) if powerx_evidence.ROOT.name in projects else {}
     items = []
     for row in rows:
         path = Path(row['path'])
@@ -183,7 +183,7 @@ def prepare(state, scanner, result, source, extra, config, previous):
         owner = projects.get(row['project'])
         hint = hints.get(path)
         if area == 'runtime' and powerx_evidence.report_component(folders, row, hint):
-            owner = projects['powerx-home']
+            owner = projects[powerx_evidence.ROOT.name]
             row['project'] = owner['id']  # local report copy only
         if hint:
             hint = dict(hint, name=projects[hint['project']]['name'])

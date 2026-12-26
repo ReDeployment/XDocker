@@ -15,6 +15,8 @@ from build_config import private
 from temporary_scan import directory
 
 ARCHIVE = Path('/data/backups/migrations/PowerX')
+# Pinned historical adapter only. Never use this path as a naming standard
+# or infer new write/cleanup targets from the project health projection.
 ROOT = Path('/data/runtime/powerx-home')
 TX = r'[0-9]{8}-[0-9]{6}-dev-[0-9a-f]{32}'
 
@@ -37,16 +39,16 @@ def snapshot(component):
     return dict(current=current, previous=previous, protected=sorted(set(internal+protected)))
 
 
-CORE_DEPLOY = '/data/workspace/X/XDocker/data/standalone/powerx-home'
+CORE_DEPLOY = '/data/workspace/X/XDocker/data/standalone/' + ROOT.name
 
 
 def report_folders(state, index):
     """Evidence for display only. Never grant a lease, ownership or cleanup rights."""
-    if set(index.get('directories', {}).get(CORE_DEPLOY, [])) != {'powerx-home'}:
+    if set(index.get('directories', {}).get(CORE_DEPLOY, [])) != {ROOT.name}:
         return {}
     try:
         private(ROOT)
-        instance = Path(CORE_DEPLOY)/'instances/powerx-home'
+        instance = Path(CORE_DEPLOY)/'instances'/ROOT.name
         if read_file(ROOT/'instance.path', limit=512).strip() != os.fsencode(instance):
             return {}
         with directory(instance):
@@ -61,7 +63,7 @@ def report_folders(state, index):
     for client in clients:
         component = client['component']
         path = ROOT/('artifact-'+component)
-        if any(set(index['directories'].get(str(p), []))-{'powerx-home'} for p in (path, *path.parents)):
+        if any(set(index['directories'].get(str(p), []))-{ROOT.name} for p in (path, *path.parents)):
             continue
         try:
             with live_snapshot(client) as (refs, _):
@@ -80,8 +82,8 @@ def report_component(folders, row, hint):
     match = folders.get(row['path'])
     if (match and row.get('kind') == 'artifact' and row.get('identity') == match[1]
             and not row.get('changedDuringScan') and not row.get('job')
-            and row.get('project') in ('', 'powerx-home') and not row.get('parent')
-            and (not hint or hint.get('project') == 'powerx-home')):
+            and row.get('project') in ('', ROOT.name) and not row.get('parent')
+            and (not hint or hint.get('project') == ROOT.name)):
         return match[0]
 
 

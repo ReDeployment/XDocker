@@ -99,7 +99,13 @@ function projectModels(data){
       add('identity','attention','项目标识需规范','请使用小写英文、数字和短横线，避免 xd- 前缀。更名前先核对现有引用。');
     if(group!=='_none'&&!workspace.endsWith('Workspace'))
       add('group','attention','工作区名称需规范','按产品命名并使用 Workspace 后缀。');
-    if(location.runtime&&!location.source)add('path','unknown','运行实例或开发源码尚未确认','请核实 Home 实例指向及标准源码目录。','source');
+    if(location.naming){
+      add('identity','attention','项目标识含主机代号',`当前登记为 ${id}，项目标识应为 ${location.naming.project}。先核对引用，保留现有登记。`,'source');
+      add('path','attention','历史命名待整改','部署与运行目录沿用了主机代号。先核对实例、挂载和脚本，未经授权不得迁移。','source');
+    }
+    if(location.nameConflict)add('path','unknown','部署目录与项目标识不一致','请核实项目与部署配置的对应关系。','source');
+    if(location.runtime&&!location.linked)add('path','unknown','运行实例待核实','请核实 instance.path 与部署配置的对应关系。','source');
+    if(location.expectedSource&&!location.source)add('path','unknown','开发源码尚未确认','请核实实例与源码仓库的对应关系。','source');
     const branches=pcBranchChecks(a,location,backup);
     for(const finding of branches)add('path',finding.level,finding.title,finding.explain,'source');
     const outside=treeReview({backup});
@@ -121,7 +127,7 @@ function projectModels(data){
     else if(invalid)add('connection','critical','接入绑定失效','请核实网站目标、服务授权和监控分组。','services');
     else if(down)add('connection','critical','入口连接异常','查看各入口的检查时间和结果。','services');
     else if(missing.length)add('connection','unknown',connection,'仅检查已启用的网站目标。历史记录无法证明当前可用。','check');
-    const source=p.delivery==='source'||!!location.runtime||!!location.candidate;
+    const source=p.delivery==='source'||!!location.expectedSource||!!location.candidate;
     const disks=['backup1','backup2'];
     const fresh=disks.filter((d,i)=>backup?.snapshots[d]&&a.at>=backup.snapshots[d]&&a.at-backup.snapshots[d]<=(i?90000:4500));
     const backupLabel=!a?.backup?'未读取备份记录':!backup?'未匹配登记目录':backup.off?'已暂停或排除':
@@ -368,9 +374,9 @@ function pcIssues(data,models){
 }
 function projectStandards(){
   const rules=[
-    ['项目与工作区','工作区按产品命名，以 Workspace 结尾，可与磁盘目录名不同。一个项目使用一个稳定标识。名称应能区分插件、定制后台等不同用途。同一个 Workspace 可以包含多个独立项目。'],
-    ['源码与运行目录','长期源码放在 /data/workspace/。项目运行目录沿用 /data/runtime/<项目>/ 或已登记位置。路径别名需要核对，修改登记不会移动文件。'],
-    ['工作树与构建','主仓保留项目约定的集成分支。Home 的 PowerX Core 主仓应检出 develop，功能分支使用独立任务树。其他仓库先核对约定。新任务工作树使用 /data/worktrees/<仓库>/<任务>/。临时构建使用 /data/runtime/home-build-<UID>/job.<随机串>/。项目工具登记资源并按约定回收。'],
+    ['项目与工作区','工作区按产品命名，以 Workspace 结尾，可与磁盘目录名不同。同一项目跨主机使用同一标识，不附加主机代号。名称应能区分插件、定制后台等不同用途。同一个 Workspace 可以包含多个独立项目。'],
+    ['源码与运行目录','长期源码放在 /data/workspace/。独立部署使用 data/standalone/<项目>/，单实例默认 instances/default/，多实例按用途区分。运行根目录为 /data/runtime/<项目>/。路径别名需要核对，修改登记不会移动文件。'],
+    ['工作树与构建','主仓保留项目约定的集成分支。PowerX Core 主仓应检出 develop，功能分支使用独立任务树。其他仓库先核对约定。新任务工作树使用 /data/worktrees/<仓库>/<任务>/。临时构建使用 /data/runtime/home-build-<UID>/job.<随机串>/。项目工具登记资源并按约定回收。'],
     ['健康判断','按异常、待整改、待核实的顺序展示最高优先级问题。入口连接沿用 30 秒有效期。源码保护按匹配目录和策略的最近快照判断，盘 1 有效期 75 分钟，盘 2 为 25 小时。'],
     ['核实与整改','重新体检会检查已启用的入口，并重新读取登记路径、调度和最近盘点。迁移源码、调整脚本和清理文件须由项目负责人核实。']
   ];
@@ -418,20 +424,26 @@ function pcPathRows(data,m){
     rows.set(key,row);
     return row;
   }
+  const target=loc.naming;
   const registration={
     layout:['attention','位置不合规',p.delivery==='source'?'长期源码应放在 /data/workspace/。先核对仓库，再修正登记。':'请核实用途，避免把任务、备份或构建目录登记为长期项目。'],
     unavailable:['critical','无法访问','检查目录是否存在，以及管理服务是否有读取权限。'],
     unset:['unknown','未登记','确认项目使用的目录后再编辑登记。'],
     alias:['unknown','别名待核对','核对链接目标和使用该路径的脚本。'],
-    valid:loc.runtime?['ok','位置合规','XDocker 的部署配置目录，用于管理 Home 实例。']:
+    valid:loc.nameConflict?['unknown','登记待核实','目录名与项目标识不一致，请先核对所属项目。']:
+      target?['attention','历史命名待整改',`项目标识应为 ${target.project}，部署配置应放在 ${target.deployment}。保留现有登记，迁移须另行授权。`]:
+      loc.runtime?['ok','位置合规','部署目录与项目标识一致。']:
       p.delivery==='source'?['ok','位置合规','长期源码位于 /data/workspace/。']:
       ['ok','登记有效','目录可访问，未发现与登记用途冲突。']
   };
   add(p.directory,loc.runtime?'部署配置':'登记目录',...(registration[loc.state]||['unknown','待核实','请重新体检以核实登记目录。']));
   if(loc.path&&loc.path!==p.directory)add(loc.path,'实际位置','unknown','待核实','请确认登记路径应指向这里。');
   if(loc.runtime){
-    add(loc.runtime,'运行目录',...(loc.linked?['ok','位置合规','已核实运行实例指向上述部署配置。']:['unknown','指向待核实','请核对实例与部署配置的对应关系。']));
-    add(loc.source,'开发源码',...(loc.source?['ok','位置合规','已核实 Home 开发源码路径。']:['unknown','待核实','请确认 Home 实例对应的源码仓库。']));
+    const link=loc.linked?'已核实实例指向'+(loc.instance?' '+loc.instance:'上述部署配置')+'。':'实例指向待核实，请检查 instance.path。';
+    const runtime=target?['attention','历史命名待整改',`运行根目录应为 ${target.runtime}。${link}单实例默认使用 ${target.instance}。`]:
+      [loc.linked?'ok':'unknown',loc.linked?'指向已核实':'指向待核实',link];
+    add(loc.runtime,loc.linked?'运行目录':'候选运行目录',...runtime);
+    if(loc.expectedSource)add(loc.source,'开发源码',...(loc.source?['ok','位置合规','已核实开发源码路径。']:['unknown','待核实','请确认实例对应的源码仓库。']));
   }
   for(const finding of m.branches||[])
     add(finding.path,'工作树',finding.level,finding.label,finding.explain);
@@ -453,7 +465,7 @@ function pcPathRows(data,m){
   for(const receipt of m.dirs?.receipts||[]){
     const name=receipt.component==='backend'?'后端':'管理端';
     add(receipt.path,name+'上报目录','ok','归属已核实',
-      '已匹配 PowerX Home 实例、组件登记和当前版本链接。用于保存待上报的切换记录，空目录也要保留。');
+      '已匹配当前实例、组件登记和当前版本链接。用于保存待上报的切换记录，空目录也要保留。');
   }
   const examples=m.dirs?.examples||[];
   for(const r of examples){
@@ -650,12 +662,16 @@ function projectPromptText(data,m,check){
     const [title,rule,ref]=projectRules[scope];
     lines.push(title+' · '+ref,rule,...projectFacts(m,scope,data).map(f=>JSON.stringify(f)));
   }
+  if(m.location.naming&&(scopes.includes('identity')||scopes.includes('directory')))
+    lines.push('现有路径仅为现场记录。核实目标标识、目录占用、实例数量和依赖，另行申请迁移。不得直接改名或移动。');
   if(scopes.includes('trees')){
-    lines.push('在 home-pc-ubuntu 读取全局和项目 AGENTS.md / AGENT.md。以上为盘点快照，现场不一致时报告差异，先更新证据。',
+    lines.push('在已确认的目标主机读取全局和项目 AGENTS.md / AGENT.md。以上为盘点快照，现场不一致时报告差异，先更新证据。',
       '只读核实 Git 公共目录及 git worktree list --porcelain。逐树核对完整 HEAD、分离 HEAD、暂存、未暂存、未跟踪和忽略文件、锁与使用者。',
       '用 git rev-list --left-right --count HEAD...@{u} 核对本地上游引用。缺少上游或未核实最新远端时说明限制。分叉时逐项核实两侧独有提交，不能推断已合并。',
       '先保全变更，核实任务树和分支占用。不要切换分支或移动工作树。不得强制覆盖、清理或重置。');
-    if(m.location.integration)lines.push('对 PowerX Home 的 /data/runtime/powerx-home/artifact-backend 和 /data/runtime/powerx-home/artifact-web-admin 核对 instance.path、home_dev.py 的 report_dir、组件登记、versions.json、current 链接和实际挂载。它们用于切换上报，保留目录及待上报记录。证据冲突时列为待核实。');
+    if(m.location.runtime)lines.push('按当前登记核对 instance.path、实际挂载和组件记录。单实例默认使用 instances/default/，多实例按实际用途区分。不得从主机代号推断实例名。');
+    if(m.location.integration&&m.location.runtime)lines.push('逐项核对上报目录 '+JSON.stringify(['backend','web-admin'].map(c=>m.location.runtime+'/artifact-'+c))+
+      '。对照工具的 report_dir、组件登记、versions.json 和 current 链接。保留目录及待上报记录。证据冲突时列为待核实。');
   }
   if(scopes.includes('trees')||scopes.includes('directory'))lines.push('请核实 Git 独有内容、运行依赖、脚本与挂载引用。区分仅需修正登记与必须迁移的情况，逐路径给出实际情况、规范目标、风险、保全方案、获准后的整改顺序和回退办法。验收须复查工作树、独有提交、未提交内容及服务状态。');
   lines.push('请返回逐项结论、依据和仍需确认的事项。未经授权不得改动文件、服务或登记，不得清理资源。请勿返回凭据。');
@@ -810,10 +826,10 @@ document.addEventListener('submit',async e=>{
 
 // Detailed evidence belongs in the project verification prompt.
 const projectRules={
-  directory:['目录与部署','长期源码放在 /data/workspace/。部署配置、运行数据和源码分开核对。临时构建使用 /data/runtime/home-build-<UID>/job.<随机串>/。','目录体检规范 · directory-report.md / PowerX Home 开发约定'],
-  trees:['分支与工作树','主仓保留项目约定的集成分支，功能分支使用独立任务树。其他仓库须先查明集成分支，不套用 PowerX 约定。新任务树放在 /data/worktrees/<仓库>/<任务>/。旧树和长期服务树先核实用途。','Home AGENTS.md · Git worktree 全局规范 / 各仓库分支约定'],
+  directory:['目录与部署','长期源码放在 /data/workspace/。项目标识不附加主机代号。独立部署按 data/standalone/<项目>/ 和 /data/runtime/<项目>/ 分开核对。','目录体检规范 · directory-report.md / native-services.md'],
+  trees:['分支与工作树','主仓保留项目约定的集成分支，功能分支使用独立任务树。其他仓库须先查明集成分支，不套用 PowerX 约定。新任务树放在 /data/worktrees/<仓库>/<任务>/。旧树和长期服务树先核实用途。','全局 AGENTS.md · Git worktree 全局规范 / 各仓库分支约定'],
   protection:['源码保护','盘 1 最近 75 分钟、盘 2 最近 25 小时内的快照须覆盖当前源码路径和策略。整盘失败、恢复演练另列。','项目管理 · native-services.md / 源码备份策略'],
-  identity:['项目登记','项目简称使用小写英文、数字和短横线，避免 xd- 前缀。工作区按产品命名，以 Workspace 结尾，可与磁盘目录名不同。','PowerX 生态项目命名约定 / XDocker 项目管理'],
+  identity:['项目登记','项目标识在各主机保持一致，使用小写英文、数字和短横线，避免 xd- 前缀，不附加主机代号。工作区按产品命名，以 Workspace 结尾，可与磁盘目录名不同。','PowerX 生态项目命名约定 / XDocker 项目管理'],
   runtime:['运行健康','仅核对已启用网站的绑定和最近 30 秒内的连接。服务登记数不代表容器数。','项目管理 · native-services.md / 入口检查']
 };
 function treeReview(m){
@@ -832,6 +848,10 @@ function treeChanges(t){
 }
 function projectFacts(m,key,data){
   const loc=m.location,b=m.backup,facts=[];
+  if(loc.naming&&(key==='identity'||key==='directory')){
+    facts.push(['当前登记',m.id,m.p.directory,loc.instance||'实例待核实',loc.linked?loc.runtime:'运行目录待核实'],
+      ['规范目标（单实例）',loc.naming.project,loc.naming.deployment,loc.naming.instance,loc.naming.runtime]);
+  }
   if(key==='directory'){
     const a=data.assessment;
     facts.push(['路径检查',pcTime(a?.at),'目录盘点',pcTime(a?.directory?.at),'Git 盘点',pcTime(a?.backup?.scanned)]);
@@ -844,7 +864,7 @@ function projectFacts(m,key,data){
       '本地远程跟踪引用未包含的提交数 '+(t.ahead??'未知'),
       '暂存 '+(t.staged??'未知')+'，未暂存 '+(t.modified??'未知')+'，未跟踪 '+(t.new??'未知')]);
   }else if(key==='identity'){
-    return [['项目标识',m.id],['工作区',m.workspace]];
+    return [...facts,['项目标识',m.id],['工作区',m.workspace]];
   }else if(key==='protection'){
     if(loc.candidate)facts.push(['候选仓库',loc.candidate,'先核实登记路径，再判断保护范围']);
     if(loc.source)facts.push(['源码',loc.source]);
@@ -868,9 +888,9 @@ function workspaceMember(m,data){
   const issue=m.problems[0];
   const review=treeReview(m).length;
   if(issue&&issue.action!=='source')links.set(problemSection(issue),issue.title);
-  if(issue?.action==='source'&&issue.category==='path')links.set('source',issue.title);
+  if(issue?.action==='source')links.set('source',issue.title);
   else if(review)links.set('source',`${review} 个工作树位置待核实`);
-  else if((m.p.delivery==='source'||m.location.runtime||m.location.candidate||m.backup)&&
+  else if((m.p.delivery==='source'||m.location.expectedSource||m.location.candidate||m.backup)&&
       (!m.backup?.trees?.some(t=>t.main)||m.backup.incomplete||!data.assessment?.backup?.current||!data.assessment.backup.scanned))
     links.set('source','工作树盘点待核实');
   const pending=m.hints.reduce((n,h)=>n+h.total,0);
@@ -896,7 +916,7 @@ function workspaceReport(data,id,models){
   }
   const shared=[...conflicts].filter(([,owners])=>owners.length>1&&owners.some(m=>m.group===id));
   const sources=enabled.filter(m=>m.location.source);
-  const missing=enabled.filter(m=>(m.p.delivery==='source'||m.location.runtime)&&!m.location.source);
+  const missing=enabled.filter(m=>(m.p.delivery==='source'||m.location.expectedSource)&&!m.location.source);
   const outside=sources.filter(m=>!m.location.source.startsWith('/data/workspace/'));
   const unresolved=enabled.filter(m=>!m.location.path);
   const layout=outside.length?'attention':missing.length||unresolved.length?'unknown':sources.length?'ok':'na';
