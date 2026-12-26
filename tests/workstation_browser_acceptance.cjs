@@ -227,6 +227,14 @@ for(const w of [1440,390,320]){
      return [check.label,projectPromptText(data,model,check),model.branches.map(f=>f.label)];
    };
    const mismatch=run();
+   a.paths.court.instance='/site/data/standalone/powerx-home/instances/powerx-home';
+   a.paths.court.naming={project:'powerx',deployment:'/site/data/standalone/powerx',
+     instance:'/site/data/standalone/powerx/instances/default',runtime:'/data/runtime/powerx'};
+   const historical=run();
+   const model=projectModels(data).find(m=>m.id==='court');
+   const identity=projectPromptText(data,model,model.checks.find(c=>c.key==='identity'));
+   delete a.paths.court.naming;
+   delete a.paths.court.instance;
    a.backup.scanned=a.at-5000;
    const stale=run();
    a.backup.scanned=a.at;
@@ -235,9 +243,21 @@ for(const w of [1440,390,320]){
    main.branch='(detached)';
    const detached=run();
    delete a.paths.court.integration;
-   return {mismatch,stale,correct,detached,other:run()};
+   a.paths.court.runtime='/data/runtime/court';
+   delete a.paths.court.expectedSource;
+   delete a.directory.rows.court.receipts;
+   return {mismatch,historical,identity,stale,correct,detached,other:run()};
  });
  assert.equal(roles.mismatch[0],'待整改');
+ for(const text of [roles.historical[1],roles.identity]){
+   assert.match(text,/规范目标（单实例）/);
+   assert.ok(text.includes('/site/data/standalone/powerx/instances/default'));
+   assert.ok(text.includes('/data/runtime/powerx"'));
+   assert.doesNotMatch(text,/home-pc-ubuntu|PowerX Home/);
+ }
+ assert.match(roles.historical[1],/历史命名待整改/);
+ assert.match(roles.historical[1],/powerx-home\/artifact-web-admin/);
+ assert.doesNotMatch(roles.other[1],/powerx-home|home-pc-ubuntu|PowerX Home/);
  assert.deepEqual(roles.mismatch[2],['主仓分支不符','集成分支占用']);
  for(const term of ['主仓应检出 develop','/data/worktrees/PowerX/024-ai-engineering-skills','修改 34 项',
    '差异待核实','领先 2、落后 33 个提交','已分叉','旧盘点待复查','归属已核实','a'.repeat(40),

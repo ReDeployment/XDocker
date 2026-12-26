@@ -44,38 +44,62 @@ def location(row):
 
 
 CORE_REPO = '/data/workspace/X/PowerX/Core/PowerX'
-CORE_DEPLOY = powerx_evidence.CORE_DEPLOY
-CORE_RUNTIME = powerx_evidence.ROOT
+STANDALONE = Path(__file__).resolve().parents[2]/'data/standalone'
+RUNTIME = Path('/data/runtime')
+SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
+
+
+def linked_instance(runtime, deployment):
+    """Accept only an existing direct child of the registered instances directory."""
+    marker = runtime/'instance.path'
+    try:
+        if (host_directory(str(runtime)) != runtime or not marker.is_file()
+                or marker.is_symlink() or marker.stat().st_size > 512):
+            return
+        with marker.open('rb') as f:
+            raw = f.read(513)
+        if len(raw) > 512:
+            return
+        value = raw.decode().strip()
+        instance = Path(value)
+        if (instance.parent == deployment/'instances' and SLUG.fullmatch(instance.name)
+                and str(instance) == value and host_directory(value) == instance):
+            return value
+    except (OSError, ValueError, RuntimeError):
+        return
 
 
 def source_locations(projects, paths):
-    """Separate the standard Home instance from its development checkout."""
+    """Keep observed links, known legacy names and suggested targets separate."""
     for project in projects:
-        loc = paths[project['id']]
+        key = project['id']
+        loc = paths[key]
         if project['delivery'] == 'source':
             loc['source'] = loc.get('path')
-        if (project['id'] != 'powerx-home' or project['delivery'] != 'image' or
-                loc.get('path') != CORE_DEPLOY):
             continue
-        loc.update(runtime=str(CORE_RUNTIME), integration='develop', expectedSource=CORE_REPO,
-                   taskRoot='/data/worktrees/PowerX')
-        loc['linked'] = False
-        marker = CORE_RUNTIME/'instance.path'
-        expected = CORE_DEPLOY+'/instances/powerx-home'
-        try:
-            if (host_directory(str(CORE_RUNTIME)) != CORE_RUNTIME or
-                    not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 512):
-                continue
-            with marker.open('rb') as f:
-                if f.read(512).strip() != expected.encode():
-                    continue
-            if host_directory(expected) != Path(expected):
-                continue
-            loc['linked'] = True
-            if host_directory(CORE_REPO) == Path(CORE_REPO) and (Path(CORE_REPO)/'.git').is_dir():
+        deployment = Path(loc.get('path') or '')
+        legacy = str(deployment) == powerx_evidence.CORE_DEPLOY
+        if (project['delivery'] != 'image' or loc.get('state') != 'valid'
+                or (not legacy and deployment.parent != STANDALONE)):
+            continue
+        if not SLUG.fullmatch(key) or deployment.name != key:
+            loc['nameConflict'] = True
+            continue
+        # Only an explicit historical binding identifies a renamed product.
+        # Never strip suffixes or guess an id from a host or display name.
+        stable = 'powerx' if legacy else key
+        runtime = RUNTIME/key
+        instance = linked_instance(runtime, deployment)
+        loc.update(runtime=str(runtime), linked=bool(instance), instance=instance)
+        if legacy:
+            target = deployment.parent/stable
+            loc['naming'] = dict(project=stable, deployment=str(target),
+                                 instance=str(target/'instances/default'), runtime=str(RUNTIME/stable))
+        if stable == 'powerx':
+            loc.update(integration='develop', expectedSource=CORE_REPO, taskRoot='/data/worktrees/PowerX')
+            if (instance and (not legacy or Path(instance).name == key)
+                    and host_directory(CORE_REPO) == Path(CORE_REPO) and (Path(CORE_REPO)/'.git').is_dir()):
                 loc['source'] = CORE_REPO
-        except OSError:
-            continue
 
 
 def bind_inventory(backup, paths):
@@ -185,19 +209,20 @@ def directory_findings(root, index, projects):
     paths = {r['id']: r['path'] for r in rows}
     report['items'] = [i for i in report['items'] if i.get('item') and paths.get(i['item']) == i['path']]
     review_clues(rows, index, active, view)
+    adapter_id = powerx_evidence.ROOT.name
     folders = powerx_evidence.report_folders(root, index) if any(
-        p['id'] == 'powerx-home' and p['enabled'] and p['delivery'] == 'image' for p in projects) else {}
+        p['id'] == adapter_id and p['enabled'] and p['delivery'] == 'image' for p in projects) else {}
     runtime = {i['item']: i for i in report['items'] if i['rule'] == 'runtime'}
     pending = {i['item']: i['rule'] for i in report['items'] if i['status'] in ('issue', 'verify')}
     receipts = []
     found = defaultdict(lambda: dict(confirmed=0, possible=0, examples=[]))
     for row in rows:
         item = runtime.get(row['id'])
-        if item and item.get('project', 'powerx-home') == 'powerx-home':
+        if item and item.get('project', adapter_id) == adapter_id:
             component = powerx_evidence.report_component(folders, row, item.get('hint'))
             route = row['routing']
             if (component and not item.get('incomplete') and item['status'] in ('ok', 'verify')
-                    and route['candidates'] == ['powerx-home'] and route['status'] != 'blocked'):
+                    and route['candidates'] == [adapter_id] and route['status'] != 'blocked'):
                 receipts.append(dict(path=row['path'], component=component))
                 if pending.get(row['id']) == 'runtime':
                     continue
@@ -214,7 +239,7 @@ def directory_findings(root, index, projects):
             if len(examples) < 5:
                 examples.append(dict(path=row['path'], rule=pending[row['id']], assigned=assigned))
     if receipts:
-        found['powerx-home']['receipts'] = receipts
+        found[adapter_id]['receipts'] = receipts
     return dict(rows=dict(found), at=report['at'])
 
 
