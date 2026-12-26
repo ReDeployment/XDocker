@@ -455,7 +455,7 @@ def create_app(settings=None, docker=None):
                        memory_bytes=usage, memory_limit=memory.get('limit'), pids=raw.get('pids_stats', {}).get('current'))
 
     def start_job(kind, target, action, work, prepare=None, finished=None):
-        if not operation_lock.acquire(blocking=False):
+        if (state/'updates/maintenance').exists() or not operation_lock.acquire(blocking=False):
             raise OperationBusy('已有操作正在执行，请等待结果。')
         identifier = secrets.token_hex(16)
         try:

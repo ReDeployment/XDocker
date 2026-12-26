@@ -128,7 +128,7 @@ def schedule(root, docker, stopping, operations=False):
 def watch(root, stopping, docker, operations=False):
     while not stopping.is_set():
         try:
-            if enabled(root) and (root/'usage.sqlite3').is_file():
+            if enabled(root) and (root/'usage.sqlite3').is_file() and not (root.parent/'updates/maintenance').exists():
                 info = read(root/'temporary-state.json')
                 if due(info, time.time()):
                     schedule(root, docker, stopping, operations)

@@ -2,13 +2,13 @@
 from contextlib import closing, contextmanager
 import hashlib
 import os
-from workstation_paths import layout
 from pathlib import Path
 import re
 import sqlite3
 import stat
 import time
 
+from workstation_paths import layout
 from build_config import private
 from host_metrics import read_json
 from resource_leases import registry, STORE

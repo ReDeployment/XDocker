@@ -319,6 +319,8 @@ class CodeSyncWorker:
         self.hub.store.recover();self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
 
     def tick(self,now=None):
+        if (self.hub.root.parent/'updates/maintenance').exists():
+            return
         now=time.time() if now is None else now
         with self.hub.store.db(write=True) as db:db.execute("INSERT INTO metadata VALUES('worker',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(str(now),))
         if len(self.hub.store.all('jobs'))>=270:

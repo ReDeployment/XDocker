@@ -1,4 +1,19 @@
 .system-settings{min-width:0;overflow-wrap:anywhere}
+.workspace:has(.system-settings)>header{height:auto;min-height:64px;padding-block:10px}
+.workspace:has(.system-settings)>header h1{margin:0;font-size:22px}
+.workspace:has(.system-settings) main{padding-top:16px}
+.workspace:has(.system-settings) .eyebrow,.workspace:has(.system-settings) #last-update{display:none}
+@media(max-width:900px){
+  .shell:has(.system-settings) .sidebar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:6px 14px}
+  .shell:has(.system-settings) .nav-label{display:none}
+  .shell:has(.system-settings) #sync-nav-toggle{display:block;min-height:44px;color:#fff;background:transparent;border:0}
+  .shell:has(.system-settings) #workspace-navigation{grid-column:1/-1}
+  .shell:has(.system-settings) #sync-nav-toggle[aria-expanded="false"]+nav{display:none}
+  .workspace:has(.system-settings)>header{flex-direction:row;align-items:center;justify-content:space-between;min-height:52px;padding:8px 14px}
+  .workspace:has(.system-settings)>header h1{font-size:20px}
+  .workspace:has(.system-settings) main{padding:10px 12px}
+  .system-settings .vertical-tab-list button{padding:10px 4px;font-size:13px;min-height:42px;justify-content:center}
+}
 .system-settings .panel-head{align-items:center;flex-wrap:wrap;gap:12px}
 .system-settings .panel-head p{overflow-wrap:anywhere}
 .system-settings .panel{padding-bottom:16px}

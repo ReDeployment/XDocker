@@ -55,6 +55,7 @@ class Updater:
         self.base = private_directory(Path(profile['store']))
         self.folder = private_directory(self.state/'updates')
         self.native = profile['kind']=='native'
+        check(profile.get('scope','user') in ('user','system') and self.state.is_absolute() and self.base.is_absolute(), '更新配置不合法')
         check(profile['kind'] in ('native','docker') and self.state!=self.base
               and not self.base.is_relative_to(self.state) and not self.state.is_relative_to(self.base),
               '更新归档与运行状态须分开')
@@ -75,7 +76,8 @@ class Updater:
     def asset(self,tag,name,limit):
         check(re.fullmatch(r'xdocker-(stable|beta|development)-[0-9]+-'+SHA,tag), '版本号不合法')
         if self.cfg.get('feed'):
-            data = (Path(self.cfg['feed'])/tag/name).read_bytes()
+            with (Path(self.cfg['feed'])/tag/name).open('rb') as stream:
+                data = stream.read(limit+1)
             check(len(data)<=limit, '本地包过大')
             return data
         return fetch(f'https://github.com/{REPOSITORY}/releases/download/{tag}/{name}',limit)
@@ -181,12 +183,17 @@ class Updater:
             check(not plan or actual==plan,'网关配置已变化')
             return actual
 
+    def systemctl(self):
+        if self.cfg.get('scope','user')=='system':
+            return ('systemctl','--no-ask-password')
+        return ('systemctl','--user')
+
     def activate(self,m,plan):
         if self.native:
             temp = self.base/('next-'+os.urandom(8).hex())
             temp.symlink_to(m['sha'])
             os.replace(temp,self.link)
-            self.run('systemctl','--user','restart',self.cfg['unit'])
+            self.run(*self.systemctl(),'restart',self.cfg['unit'])
         else:
             text = self.env.read_text()
             for key,value in [('ADMIN_IMAGE',IMAGE+m['image']),('ADMIN_DEPLOY_REVISION',m['sha'])]:
@@ -205,13 +212,20 @@ class Updater:
 
     def backup(self):
         path = Path(tempfile.mkdtemp(prefix='before-',dir=self.base))
-        for name in ('admin.sqlite3','registry.sqlite3','workstation/usage.sqlite3','workstation/resources.sqlite3'):
+        for name in ('admin.sqlite3','registry.sqlite3','code-sync/control.sqlite3','workstation/usage.sqlite3','workstation/resources.sqlite3'):
             src = self.state/name
             if src.is_file():
                 check(not src.is_symlink(),'数据库路径异常')
                 with closing(sqlite3.connect(src.as_uri()+'?mode=ro',uri=True)) as db:
                     if name=='admin.sqlite3':
                         check(not db.execute("select 1 from jobs where state='running' limit 1").fetchone(),'仍有管理任务')
+                    if name=='code-sync/control.sqlite3':
+                        check(not db.execute("select 1 from jobs where state in ('queued','running','reconcile-queued') limit 1").fetchone(),'代码同步未完成')
+                    if name=='registry.sqlite3':
+                        gateway = db.execute('select enabled,http_port from gateway_settings where singleton=1').fetchone()
+                        if gateway and gateway[0]:
+                            check(self.cfg.get('gateway',{}).get('port')==gateway[1], '未配置当前网关的复验地址')
+                        check(not db.execute("select 1 from native_operations where state='unconfirmed' limit 1").fetchone(),'服务操作尚未确认')
                     with closing(sqlite3.connect(path/src.name)) as target:
                         db.backup(target)
                         check(target.execute('pragma quick_check').fetchone()[0]=='ok','备份异常')
@@ -226,15 +240,19 @@ class Updater:
         info = read_json(self.journal)
         old = self.release(info['previous'])
         self.verify_files(old)
+        check(self.cfg.get('allowInstall') is True,'请人工恢复原版本')
         self.activate(old,info['plan'])
         self.journal.unlink()
         (self.folder/'maintenance').unlink(missing_ok=True)
 
     def switch(self,old,new):
         check(self.cfg.get('allowInstall') is True, '主机未授权安装')
+        check(not self.journal.exists(),'上次更新尚未恢复')
         self.verify_files(old)
         self.verify_files(new)
         check(not self.native or old['requirements']==new['requirements'], '需要更新依赖')
+        if self.native:
+            self.run(*self.systemctl(),'is-active','--quiet',self.cfg['unit'])
         plan = self.health(old['sha'])
         gate = self.folder/'maintenance'
         station = self.state/'workstation'
@@ -286,9 +304,10 @@ class Updater:
                     check(action in ACTIONS and request['current']==old['sha'] and request['revision']==values['revision']
                           and 0<=now-request['at']<900,'请求已失效')
                 automatic = not request and not status.get('held') and values['mode']!='manual'
-                if automatic and now-status.get('checked',0)>=21600:
+                if automatic and now-(status.get('checked') or 0)>=21600:
                     action='check'
                 if action=='check':
+                    status.update(candidate=None,ready=None,checked=None)
                     candidate = self.discover(values,old)
                     status.update(candidate=candidate,checked=now,ready=None)
                 candidate = status.get('candidate')
@@ -312,6 +331,8 @@ class Updater:
                     new = self.release(target)
                     if action=='install':
                         check(new==candidate and new['sequence']>old['sequence'], '候选版本失效')
+                        check((new['sha']==values['pin'] if values['channel']=='pinned' else
+                               new['channel']==values['channel']), '版本渠道已变更')
                     if automatic and blockers(self.state/'workstation'):
                         status['error']='工作站仍有任务，将在维护时段重试'
                         return

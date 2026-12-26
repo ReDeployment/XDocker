@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 
+sys.dont_write_bytecode=True
 ROOT=Path(os.path.abspath(__file__)).parents[1]
 REAL=ROOT.resolve()
 sys.path.insert(0,str(ROOT/'services/admin'))
@@ -31,6 +32,7 @@ def main():
     parser.add_argument('--allow-root',action='append',default=[],help='Additional approved workspace base')
     parser.add_argument('--allow-path',action='append',default=[],metavar='AREA=/path')
     parser.add_argument('--interactive',action='store_true')
+    parser.add_argument('--prepare-directories',action='store_true',help='Create missing approved working directories')
     args=parser.parse_args();state=Path(args.state).resolve()
     if args.action in ('init','environment'):
         import workstation_paths as paths
@@ -50,6 +52,8 @@ def main():
             parser.error('State checkout mismatch')
         result=initialize(state,ROOT) if args.action=='init' else {}
         env=paths.initialize(state/'workstation',spec,args.allow_root,dict(x.split('=',1) for x in args.allow_path))
+        if args.prepare_directories:
+            paths.prepare(env)
         print(json.dumps(dict(result,root=str(env.root),paths=env.paths(),revision=env.revision)))
         return
     if args.action=='token':
@@ -72,6 +76,12 @@ def main():
     env['ADMIN_NATIVE_ANCHOR']=str(ROOT)
     if (REAL/'REVISION').is_file():
         env['ADMIN_DEPLOY_REVISION']=(REAL/'REVISION').read_text().strip()
+    elif (REAL/'.git').exists():
+        try:
+            env['ADMIN_DEPLOY_REVISION']=subprocess.check_output(
+                ['git','-C',str(REAL),'rev-parse','--verify','HEAD'],timeout=3,text=True).strip()
+        except (OSError,subprocess.SubprocessError):
+            pass
     from code_sync import CodeSync,CodeSyncWorker
     sync_worker=CodeSyncWorker(CodeSync(state,operations=args.operations));sync_worker.start()
     command=[sys.executable,'-m','gunicorn','--config','python:native_gunicorn','--bind',f'127.0.0.1:{args.port}','--workers','1','--threads','4','--timeout','30']

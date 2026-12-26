@@ -114,6 +114,24 @@ class EnvironmentTests(unittest.TestCase):
         self.assertTrue(read_json(self.station/'temporary-state.json')['inspection'])
         self.assertFalse(directory_rules.view(self.station,{'environmentRevision':1})['current'])
 
+    def test_install_opt_in_and_split_storage(self):
+        self.prepare()
+        area = self.root/'naco'
+        area.mkdir()
+        spec = dict(root=str(area),paths=dict(workspace='src',build='scratch-{uid}',migrations='archive'))
+        env = paths.resolve(spec)
+        self.assertFalse(env.workspace.exists())
+        paths.prepare(env)
+        self.assertEqual(env.build.stat().st_mode&0o777,0o700)
+        self.assertEqual(env.build.name,'scratch-'+str(os.getuid()))
+        self.assertEqual(env.migrations,area/'archive')
+        self.assertTrue(all(Path(p).is_dir() for p in env.paths().values()))
+        self.assertTrue(directory_rules.standard_task_tree(str(env.worktrees/'naco-airside/change'),
+                        str(env.workspace/'naco-airside/.git'),env))
+        (area/'workspace').mkdir()
+        with patch.object(paths,'DEFAULT',area),patch.object(paths.os.path,'ismount',return_value=True):
+            self.assertEqual(paths.recommended(),area)
+
     def test_intents_only_and_busy(self):
         self.prepare()
         sha='a'*40
@@ -187,13 +205,13 @@ class ReleaseTests(unittest.TestCase):
         with patch.object(w,'run') as calls,patch.object(w,'health',return_value=None),patch('xdocker_update.in_window',return_value=True):
             w.tick()
             self.assertEqual(w.current()['sha'],'2'*40)
-            calls.assert_called_once_with('systemctl','--user','restart','xdocker-fixture.service')
+            calls.assert_called_with('systemctl','--user','restart','xdocker-fixture.service')
             atomic_json(w.folder/'request.json',dict(action='rollback',revision=0,current='2'*40,target='1'*40,at=int(time.time())))
             w.tick()
             self.assertEqual(w.current()['sha'],'1'*40)
             self.assertTrue(read_json(w.folder/'status.json')['held'])
             w.tick()
-            self.assertEqual(calls.call_count,2)
+            self.assertEqual(calls.call_count,4)
 
     def test_failed_health_restores_and_stops_auto(self):
         self.start()
@@ -208,6 +226,42 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse((w.folder/'maintenance').exists())
         self.assertFalse(w.journal.exists())
         self.assertTrue(read_json(w.folder/'status.json')['held'])
+
+    def test_recovery_after_host_interruption(self):
+        self.start()
+        w=self.worker
+        target=w.stage(self.second)
+        atomic_json(w.journal,dict(previous='1'*40,target='2'*40,plan=None))
+        atomic_json(w.folder/'maintenance',dict(current='1'*40))
+        with patch.object(w,'run'),patch.object(w,'health',return_value=None):
+            w.activate(target,None)
+            w.tick()
+        self.assertEqual(w.current()['sha'],'1'*40)
+        self.assertTrue(read_json(w.folder/'status.json')['held'])
+        self.assertFalse(w.journal.exists())
+
+    def test_unsigned_repo_content_does_not_enter_package(self):
+        files={n:(ROOT/n).read_bytes() for n in release.REQUIRED}
+        files['services/admin/.env']=b'secret'
+        files['services/admin/static/config.local.json']=b'private'
+        files['scripts/token.key']=b'private'
+        objects={str(i):raw for i,raw in enumerate(files.values())}
+        sha='a'*40
+        def git(args):
+            if args[1]=='rev-parse':
+                return sha.encode()
+            if args[1]=='ls-tree':
+                return '\n'.join(f'100644 blob {i}\t{p}' for i,p in enumerate(files)).encode()
+            if args[1]=='show':
+                return files[release.REQ]
+            return objects[args[-1]]
+        out=self.root/'signed'
+        with patch.object(release.subprocess,'check_output',side_effect=git):
+            release.package(sha,'stable',50,'',self.key,out)
+        m=release.verify(json.loads((out/'release.json').read_bytes()),self.key.public_key())
+        dest=self.root/'unpack'
+        release.unpack((out/release.ARCHIVE).read_bytes(),m,dest)
+        self.assertEqual({str(p.relative_to(dest)) for p in dest.rglob('*') if p.is_file()},release.REQUIRED|{'REVISION'})
 
     def test_docker_only_admin_and_preserve_other_settings(self):
         checkout=self.root/'checkout'

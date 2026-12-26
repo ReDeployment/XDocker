@@ -115,6 +115,7 @@ def legacy(station):
     config = Path.home()/'.config/xdocker/build-node.json'
     if (station/'enabled').is_file() and config.is_file():
         setting = read_json(config)
+        require(isinstance(setting,dict),'本机构建节点配置无效')
         if setting.get('state') == str(station) and isinstance(setting.get('runtime'),str):
             return dict(root=str(root), paths={'build': setting['runtime']})
     return dict(root=str(root), paths={})
@@ -156,6 +157,8 @@ def initialize(station, spec=None, allowed=(), approved=None):
         if old['revision']:
             require(spec is None or spec == old['spec'], '已有工作环境，请通过变更预览调整')
         else:
+            if spec is not None and (station/'enabled').exists():
+                require(resolve(spec)==resolve(old['spec']), '已启用的节点须先导入原配置，再在界面预览变更')
             old.update(spec=spec or old['spec'], revision=1)
         env = resolve(old['spec'], old['revision'])
         roots = sorted(set(old.get('allowed', [])) | {str(absolute(p)) for p in allowed} | {str(env.root)})
@@ -166,6 +169,29 @@ def initialize(station, spec=None, allowed=(), approved=None):
             grants[key] = sorted(set(grants.get(key, [])) | {str(absolute(path))})
         atomic_json(station/NAME, old)
         return env
+
+
+def prepare(env):
+    """Local operator only. Create missing components without following links or changing permissions."""
+    require(env.root.is_dir(), '请先挂载或准备工作站根目录')
+    for key in KEYS:
+        folder = getattr(env,key)
+        flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+        fd = os.open('/',flags)
+        try:
+            for name in folder.parts[1:]:
+                try:
+                    child = os.open(name,flags,dir_fd=fd)
+                except FileNotFoundError:
+                    os.mkdir(name,mode=0o700,dir_fd=fd)
+                    child = os.open(name,flags,dir_fd=fd)
+                os.close(fd)
+                fd = child
+            info = os.fstat(fd)
+            require(key!='build' or info.st_uid==os.getuid() and not info.st_mode&0o077,
+                    '已有构建目录须由执行用户独占，未修改其权限')
+        finally:
+            os.close(fd)
 
 
 def mounts(env):

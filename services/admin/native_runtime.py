@@ -47,7 +47,7 @@ def create_native_app():
     root=Path(os.environ['ADMIN_NATIVE_STATE']).resolve();checkout=Path(__file__).resolve().parents[2]
     anchor=Path(os.environ.get('ADMIN_NATIVE_ANCHOR',str(checkout)))
     require(anchor.resolve()==checkout and read_json(root/'native-runtime.json')=={'schema':1,'checkout':str(anchor)},'XD_NATIVE_CHECKOUT_MISMATCH')
-    return create_app({'STATE':str(root),'CONFIG':str(root/'native-config'),'HOST_ROOT':str(checkout),
+    return create_app({'STATE':str(root),'CONFIG':str(root/'native-config'),'HOST_ROOT':str(anchor),
         'REPORTS':str(root/'reports'),'BACKUPS':str(root/'backups'),'HOST_METRICS':str(root/'host-metrics'),
         'NATIVE_MODE':True,'NATIVE_OPERATIONS_ENABLED':os.getenv('ADMIN_NATIVE_OPERATIONS')=='true',
         'TRUSTED_HOSTS':native_trusted_hosts(os.getenv('ADMIN_NATIVE_HOSTNAME','')),
