@@ -123,7 +123,7 @@ def legacy(station):
 
 def record(station):
     try:
-        value = read_json(station/NAME, 128*1024)
+        value = read_json(station/NAME)
     except FileNotFoundError:
         return dict(version=1, revision=0, spec=legacy(station), history=[])
     require(isinstance(value, dict) and value.get('version') == 1 and type(value.get('revision')) is int

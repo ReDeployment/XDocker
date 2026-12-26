@@ -153,7 +153,7 @@ tasks:
 ## 第一次安装
 
 1. 节点先按[工作站指南](workstation.md)启用现有 Linux 原生采集与用户控制组。需要 Python 3.11+、Git、systemd、可用的同一服务用户。使用当前版本的 XDocker 仓库，保留 scripts 与 services/admin 的相对位置。无需新增监听端口或数据库服务。
-2. 构建节点以该用户创建 `~/.config/xdocker/build-node.json`，权限 0600。state 指向**已有**的原生工作站状态目录，runtime 是该用户的私有构建根，两者须为实际绝对目录、权限 0700。节点自行设定目录，客户端无法传入。示例中的路径请按实际部署替换，{uid} 会展开为执行用户编号。
+2. 构建节点以该用户创建 `~/.config/xdocker/build-node.json`，权限 0600。state 指向**已有**的原生工作站状态目录，runtime 是该用户的私有构建根，两者须为实际绝对目录、权限 0700。已初始化[工作环境](environment-updates.md)的节点以 build 为准，配置只需保留 state。旧节点继续读取 runtime，版本回退前应核对该值。节点自行设定目录，客户端无法传入。示例中的路径请按实际部署替换，{uid} 会展开为执行用户编号。
 
 ```json
 {

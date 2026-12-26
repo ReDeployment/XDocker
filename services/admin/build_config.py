@@ -32,14 +32,17 @@ def locations(path):
     if not (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077):
         raise ValueError('节点配置须为当前用户的私有文件')
     settings = json.loads(path.read_text())
-    if not isinstance(settings, dict) or not isinstance(settings.get('runtime'), str):
+    if not isinstance(settings, dict) or not isinstance(settings.get('state'),str):
         raise ValueError('节点配置无效')
     state = Path(settings['state'])
-    root = Path(settings['runtime'].replace('{uid}', str(os.getuid())))
     private(state)
     from workstation_paths import NAME, load
     if (state/NAME).exists():
         root = load(state).build
+    elif isinstance(settings.get('runtime'),str):
+        root = Path(settings['runtime'].replace('{uid}',str(os.getuid())))
+    else:
+        raise ValueError('请先初始化工作环境或提供旧节点构建路径')
     private(root)
     if not (enabled(state) and (state/'usage.sqlite3').is_file()):
         raise ValueError('工作站调度未启用')

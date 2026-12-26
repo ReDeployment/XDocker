@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import time
 import unittest
@@ -110,6 +111,8 @@ class EnvironmentTests(unittest.TestCase):
         preview=self.post(ENV,self.body).json
         reply=self.post(ENV,dict(self.body,action='apply',proof=preview['proof']))
         self.assertEqual(reply.status_code,200,reply.json)
+        self.assertEqual(build_config.locations(config)[1],paths.layout(self.b).build)
+        atomic_json(config,dict(state=str(self.station)))
         self.assertEqual(build_config.locations(config)[1],paths.layout(self.b).build)
         self.assertTrue(read_json(self.station/'temporary-state.json')['inspection'])
         self.assertFalse(directory_rules.view(self.station,{'environmentRevision':1})['current'])
@@ -241,7 +244,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(w.journal.exists())
 
     def test_unsigned_repo_content_does_not_enter_package(self):
-        files={n:(ROOT/n).read_bytes() for n in release.REQUIRED}
+        files={str(p.relative_to(ROOT)):p.read_bytes() for part in ('scripts','services/admin')
+               for p in (ROOT/part).rglob('*') if p.is_file() and release.runtime(str(p.relative_to(ROOT)))}
+        expected=set(files)
         files['services/admin/.env']=b'secret'
         files['services/admin/static/config.local.json']=b'private'
         files['scripts/token.key']=b'private'
@@ -261,7 +266,22 @@ class ReleaseTests(unittest.TestCase):
         m=release.verify(json.loads((out/'release.json').read_bytes()),self.key.public_key())
         dest=self.root/'unpack'
         release.unpack((out/release.ARCHIVE).read_bytes(),m,dest)
-        self.assertEqual({str(p.relative_to(dest)) for p in dest.rglob('*') if p.is_file()},release.REQUIRED|{'REVISION'})
+        self.assertEqual({str(p.relative_to(dest)) for p in dest.rglob('*') if p.is_file()},expected|{'REVISION'})
+        # Use the real unpacked installer through the same stable link as the user service.
+        link=self.root/'current'
+        link.symlink_to(dest)
+        account=self.root/'apple'
+        account.mkdir()
+        state=self.root/'app-state'
+        args=[sys.executable,'-IB',str(link/'scripts/admin-native.py'),'init','--state',str(state),
+              '--workspace-root',str(account),'--prepare-directories']
+        for _ in range(2):
+            result=json.loads(subprocess.check_output(args))
+            self.assertEqual(result['paths']['workspace'],str(account/'workspace'))
+            self.assertEqual(read_json(state/'native-runtime.json')['checkout'],str(link))
+        self.assertTrue((account/'workspace').is_dir())
+        self.assertFalse((state/'workstation/enabled').exists())
+        self.assertFalse(list(dest.rglob('__pycache__')))
 
     def test_docker_only_admin_and_preserve_other_settings(self):
         checkout=self.root/'checkout'
