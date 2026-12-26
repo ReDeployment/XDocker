@@ -69,6 +69,60 @@ class ArtifactTests(unittest.TestCase):
             data = dict(data, generation=generation, request_id=request or 'test-'+str(generation))
         return api.dispatch(self.state, self.base, key or self.key, data)
 
+    def test_report_folders_require_matching_instance_version_and_inventory(self):
+        import project_health as health
+        self.root.chmod(0o700)
+        (self.root/'.switch.lock').touch(mode=0o600)
+        deployment = self.state/'deploy'
+        instance = deployment/'instances/powerx-home'
+        instance.mkdir(parents=True)
+        self.dest.mkdir()
+        link = self.releases.parent/'current'
+        link.symlink_to('releases/'+self.name)
+        for file, text in [('instance.path', str(instance)), ('versions.json', json.dumps(
+                {'backend': {'current': {'name': self.name}}}))]:
+            (self.root/file).write_text(text)
+            (self.root/file).chmod(0o600)
+        folder = self.root/'artifact-backend'
+        folder.mkdir(mode=0o700)
+        (self.root/'artifact-web-admin').mkdir(mode=0o700)  # no matching component registration
+        with lease.registry(self.state, write=True) as db:
+            db.execute("UPDATE artifact_clients SET adapter='core'")
+        index = dict(directories={str(deployment): ['powerx-home']}, links={'powerx-home': 'powerx-home'},
+                     org={'members': {}}, names={'powerx-home': 'PowerX'})
+        row = dict(id='a', path=str(folder), kind='artifact', identity=fingerprint(folder.stat()),
+                   parent='', project='', job=None)
+        with patch.multiple(core, ROOT=self.root, CORE_DEPLOY=str(deployment)):
+            with (self.root/'.switch.lock').open('rb') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.assertFalse(core.report_folders(self.state, index))
+            folders = core.report_folders(self.state, index)
+            self.assertEqual(list(folders), [str(folder)])
+            self.assertEqual(core.report_component(folders, row, None), 'backend')
+            for change in [dict(project='other'), dict(identity=[]), dict(changedDuringScan=True)]:
+                self.assertIsNone(core.report_component(folders, dict(row, **change), None))
+            self.assertIsNone(core.report_component(folders, row, {'project': 'other'}))
+            item = dict(item='a', path=str(folder), rule='runtime', status='verify')
+            view = dict(current=True, report=dict(items=[item], at=1))
+            projects = [dict(id='powerx-home', enabled=True, delivery='image')]
+            with patch.object(health, 'enabled', return_value=True), patch.object(
+                    health, 'read_json', return_value=dict(rows=[row])), patch.object(
+                    health.directory_rules, 'view', return_value=view), patch.object(
+                    health, 'review_clues', side_effect=lambda *args: row.update(
+                        routing=dict(candidates=['powerx-home'], status='suggested'))):
+                def finding():
+                    return health.directory_findings(self.state, index, projects)['rows']['powerx-home']
+                self.assertEqual(finding(), dict(confirmed=0, possible=0, examples=[],
+                    receipts=[dict(path=str(folder), component='backend')]))
+                link.unlink()
+                self.assertEqual(finding()['possible'], 1)
+                item.update(status='ok', project='powerx-home')
+                self.assertEqual(finding()['possible'], 1)
+            link.symlink_to('releases/'+self.name)
+            folder.rename(self.root/'other')
+            folder.symlink_to(self.root/'other')
+            self.assertFalse(core.report_folders(self.state, index))
+
     def test_full_lifecycle_and_protected_versions(self):
         self.src.rename(self.dest)
         before = self.call(dict(action='status',job_id=self.owner['id']))

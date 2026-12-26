@@ -19,6 +19,14 @@ EXEMPTIBLE = {'tree', 'copy', 'output', 'layout', 'cache', 'archive'}
 KEY = re.compile(r'[a-f0-9]{32}')
 
 
+def standard_task_tree(path, common, data=Path('/data')):
+    """Only a single task directly under the matching repository qualifies."""
+    repo = Path(common)
+    tree = Path(path)
+    return (repo.name == '.git' and bool(repo.parent.name) and '..' not in tree.parts
+            and tree.parent == data/'worktrees'/repo.parent.name)
+
+
 def require(condition, message='请检查目录规范的参数'):
     if not condition:
         raise ValueError(message)

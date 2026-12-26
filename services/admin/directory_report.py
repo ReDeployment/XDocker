@@ -13,6 +13,7 @@ from host_metrics import MAX_REPORT
 from resource_leases import ledger_view
 from directory_coverage import PROTECTED, INHERITED, PARTIAL_PARENT
 from review_access import catalog
+import powerx_evidence
 from temporary_resources import grouped
 
 ERRORS = (OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error)
@@ -32,7 +33,7 @@ def area_of(path, data):
     return None
 
 
-def inspect(row, scope, info, owner, ready):
+def inspect(row, scope, info, owner, ready, data=Path('/data')):
     """An item can fail multiple independent checks. A path exception never waives registration."""
     name = Path(row['path']).name
     kind = row['kind']
@@ -40,7 +41,8 @@ def inspect(row, scope, info, owner, ready):
                   and info['gitdir'] != info['common'])
     if linked or kind == 'tree':
         # The source catalog is the evidence of linkage, not a folder name.
-        yield 'tree', ('ok' if scope == 'worktrees' else 'issue') if linked else 'verify'
+        standard = linked and rules.standard_task_tree(row['path'], info['common'], data)
+        yield 'tree', ('ok' if standard else 'issue') if linked else 'verify'
         if row['parent'] or scope in ('workspace','worktrees'):
             return
     if row['parent']:
@@ -172,6 +174,7 @@ def prepare(state, scanner, result, source, extra, config, previous):
             counts[parent] += 1
             parent = parents.get(parent)
     exceptions = {e['key']:e for e in config['exceptions'] if e['until'] > at}
+    folders = powerx_evidence.report_folders(state, index) if 'powerx-home' in projects else {}
     items = []
     for row in rows:
         path = Path(row['path'])
@@ -179,9 +182,12 @@ def prepare(state, scanner, result, source, extra, config, previous):
         info = scanner.projects.get(row['path'], {})
         owner = projects.get(row['project'])
         hint = hints.get(path)
+        if area == 'runtime' and powerx_evidence.report_component(folders, row, hint):
+            owner = projects['powerx-home']
+            row['project'] = owner['id']  # local report copy only
         if hint:
             hint = dict(hint, name=projects[hint['project']]['name'])
-        for rule, result_type in inspect(row, area, info, owner, ready):
+        for rule, result_type in inspect(row, area, info, owner, ready, scanner.data):
             add_item(items, row, area, rule, result_type, owner, hint, exceptions, counts)
     supplement = [dict(path=str(p), identity=ident, parent='', id='', job=None)
                   for p, (_, _, ident) in extras.items()]

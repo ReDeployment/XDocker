@@ -76,6 +76,25 @@ class ProtectionTests(unittest.TestCase):
             return classify(dict(row,dir=str(Path('/workspace')/Path(row['dir']).relative_to(root))))
         self.enterContext(patch.object(scope, 'classification', side_effect=classify_workspace))
 
+    def test_upstream_counts_are_independent_of_other_remote_refs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def g(*args):
+                subprocess.run(['git', '-C', tmp, '-c', 'user.name=Example', '-c', 'user.email=dev@example.org',
+                                '-c', 'core.hooksPath=/dev/null', *args], check=True, capture_output=True)
+            g('init', '-b', 'develop')
+            g('commit', '--allow-empty', '-m', 'base')
+            g('remote', 'add', 'origin', '/unused')
+            g('checkout', '-b', 'other')
+            g('commit', '--allow-empty', '-m', 'upstream only')
+            g('update-ref', 'refs/remotes/origin/develop', 'HEAD')
+            g('checkout', 'develop')
+            g('commit', '--allow-empty', '-m', 'also on another remote branch')
+            g('update-ref', 'refs/remotes/origin/other', 'HEAD')
+            self.assertNotIn('upstreamAhead', inv.worktree_state(tmp))
+            g('branch', '-u', 'origin/develop')
+            row = inv.worktree_state(tmp)
+            self.assertEqual((row['ahead'], row['upstreamAhead'], row['upstreamBehind']), (0, 1, 1))
+
     def test_verify_offline(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.production_paths(tmp)

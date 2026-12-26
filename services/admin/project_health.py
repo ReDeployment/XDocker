@@ -6,6 +6,7 @@ import sqlite3
 import time
 
 import directory_rules
+import powerx_evidence
 from host_metrics import atomic_json, read_json
 from native_services import fingerprint
 from native_services import host_directory
@@ -43,8 +44,8 @@ def location(row):
 
 
 CORE_REPO = '/data/workspace/X/PowerX/Core/PowerX'
-CORE_DEPLOY = '/data/workspace/X/XDocker/data/standalone/powerx-home'
-CORE_RUNTIME = Path('/data/runtime/powerx-home')
+CORE_DEPLOY = powerx_evidence.CORE_DEPLOY
+CORE_RUNTIME = powerx_evidence.ROOT
 
 
 def source_locations(projects, paths):
@@ -56,13 +57,14 @@ def source_locations(projects, paths):
         if (project['id'] != 'powerx-home' or project['delivery'] != 'image' or
                 loc.get('path') != CORE_DEPLOY):
             continue
-        loc['runtime'] = str(CORE_RUNTIME)
+        loc.update(runtime=str(CORE_RUNTIME), integration='develop', expectedSource=CORE_REPO,
+                   taskRoot='/data/worktrees/PowerX')
         loc['linked'] = False
         marker = CORE_RUNTIME/'instance.path'
         expected = CORE_DEPLOY+'/instances/powerx-home'
         try:
             if (host_directory(str(CORE_RUNTIME)) != CORE_RUNTIME or
-                    not marker.is_file() or marker.is_symlink()):
+                    not marker.is_file() or marker.is_symlink() or marker.stat().st_size > 512):
                 continue
             with marker.open('rb') as f:
                 if f.read(512).strip() != expected.encode():
@@ -99,10 +101,9 @@ def bind_inventory(backup, paths):
         for directory in by_common[common]:
             r = rows[directory]
             main = directory+'/.git' == common
-            parts = Path(directory).parts
-            standard = (len(parts) == 5 and parts[:3] == ('/', 'data', 'worktrees')
-                        and parts[3] == Path(common).parent.name)
+            standard = directory_rules.standard_task_tree(directory, common)
             trees.append(dict(path=directory, main=main, standard=standard,
+                              **{k: r.get(k) for k in ('upstreamAhead', 'upstreamBehind', 'staged', 'modified', 'new')},
                               **{k: r[k] for k in ('branch', 'head', 'ahead', 'changed', 'upstream',
                                                    'snapshots', 'off', 'incomplete')}))
         info['trees'] = sorted(trees, key=lambda t: (not t['main'], t['branch'] != 'develop', t['path']))
@@ -160,7 +161,8 @@ def protected(base, now):
         rows[directory] = dict(mode=mode, snapshots=pairs, off=mode in source_scope.OFF,
                                verified={d: verified[d] for d in pairs if verified.get(d)},
                                **{k: row.get(k) for k in ('changed', 'ahead', 'remote', 'incomplete',
-                                                         'common', 'branch', 'head', 'upstream')})
+                                                         'common', 'branch', 'head', 'upstream',
+                                                         'upstreamAhead', 'upstreamBehind', 'staged', 'modified', 'new')})
     return dict(rows=rows, scanned=report.get('scanned'), enabled=report['enabled'],
                 current=0 <= now-report['heartbeat'] < 900,
                 errors=[d for d in disks if report.get('errors', {}).get(d)],
@@ -183,9 +185,25 @@ def directory_findings(root, index, projects):
     paths = {r['id']: r['path'] for r in rows}
     report['items'] = [i for i in report['items'] if i.get('item') and paths.get(i['item']) == i['path']]
     review_clues(rows, index, active, view)
+    folders = powerx_evidence.report_folders(root, index) if any(
+        p['id'] == 'powerx-home' and p['enabled'] and p['delivery'] == 'image' for p in projects) else {}
+    runtime = {i['item']: i for i in report['items'] if i['rule'] == 'runtime'}
     pending = {i['item']: i['rule'] for i in report['items'] if i['status'] in ('issue', 'verify')}
+    receipts = []
     found = defaultdict(lambda: dict(confirmed=0, possible=0, examples=[]))
     for row in rows:
+        item = runtime.get(row['id'])
+        if item and item.get('project', 'powerx-home') == 'powerx-home':
+            component = powerx_evidence.report_component(folders, row, item.get('hint'))
+            route = row['routing']
+            if (component and not item.get('incomplete') and item['status'] in ('ok', 'verify')
+                    and route['candidates'] == ['powerx-home'] and route['status'] != 'blocked'):
+                receipts.append(dict(path=row['path'], component=component))
+                if pending.get(row['id']) == 'runtime':
+                    continue
+            elif item['status'] == 'ok' and not row['project']:
+                # A previously verified report folder can lose its live evidence.
+                pending[row['id']] = 'runtime'
         if row['id'] not in pending:
             continue
         route = row['routing']
@@ -195,6 +213,8 @@ def directory_findings(root, index, projects):
             examples = found[project]['examples']
             if len(examples) < 5:
                 examples.append(dict(path=row['path'], rule=pending[row['id']], assigned=assigned))
+    if receipts:
+        found['powerx-home']['receipts'] = receipts
     return dict(rows=dict(found), at=report['at'])
 
 

@@ -18,7 +18,7 @@
 #project-catalog .pc-attention button{float:right;border:0;color:inherit;font-size:18px;padding:3px 8px;margin-left:6px}
 .pc-attention a{text-decoration:underline!important}
 .pc-actions,.pc-pager,.pc-heading,.pc-sections{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px}
-.pc-heading,.pc-pager,.pc-footer,.pc-sections{padding:15px var(--pc-pad)}
+.pc-heading,.pc-pager,.pc-sections{padding:15px var(--pc-pad)}
 .pc-heading{justify-content:space-between;font-size:14px}
 .pc-pager{justify-content:flex-end;border-top:1px solid var(--line)}
 .pc-pager span{margin-right:auto}
