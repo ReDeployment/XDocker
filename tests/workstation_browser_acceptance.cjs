@@ -233,6 +233,14 @@ for(const w of [1440,390,320]){
    const historical=run();
    const model=projectModels(data).find(m=>m.id==='court');
    const identity=projectPromptText(data,model,model.checks.find(c=>c.key==='identity'));
+   const directory=model.checks.find(c=>c.key==='directory');
+   const assignments=pcAssignments(model,directory);
+   const split=assignments.map(a=>projectPromptText(data,model,directory,a));
+   const staleReport=[{stage:'reviewed',at:a.at+1},{stage:'reported',at:a.at}];
+   const staleReview=pcReviewStatus(data,model,staleReport);
+   const freshReview=pcReviewStatus(data,{...model,sites:[]},[{stage:'reported',at:a.at-110}]);
+   const empty=pcCheckHeading(model,{...directory,problems:[]});
+   const noTasks=projectPromptText(data,model,{...directory,problems:[]});
    const naming=model.problems.find(i=>i.title==='项目标识含主机代号');
    const next=workspaceMember({...model,enabled:true,problems:[naming]},data).links.get('source');
    delete a.paths.court.naming;
@@ -248,7 +256,7 @@ for(const w of [1440,390,320]){
    a.paths.court.runtime='/data/runtime/court';
    delete a.paths.court.expectedSource;
    delete a.directory.rows.court.receipts;
-   return {mismatch,historical,identity,next,stale,correct,detached,other:run()};
+   return {mismatch,historical,identity,next,stale,correct,detached,other:run(),split,staleReview,freshReview,empty,noTasks};
  });
  assert.equal(roles.mismatch[0],'待整改');
  for(const text of [roles.historical[1],roles.identity]){
@@ -259,7 +267,19 @@ for(const w of [1440,390,320]){
  }
  assert.equal(roles.next,'项目标识含主机代号');
  assert.match(roles.historical[1],/历史命名待整改/);
- assert.match(roles.historical[1],/powerx-home\/artifact-web-admin/);
+ assert.equal(roles.split.length,2);
+ const [project,admin]=roles.split;
+ assert.equal(project,roles.historical[1]);
+ for(const term of ['【运行路径引用】','【分支与工作树】','不得修改 XDocker 登记','保全','验收条件','artifact-backend','重新体检'])assert.ok(project.includes(term),term);
+ assert.doesNotMatch(project,/【登记与部署配置】|artifact-web-admin/);
+ for(const term of ['XDocker 管理执行器','【登记与部署配置】','不得修改业务仓库','迁移须另行授权','规范目标（单实例）'])assert.ok(admin.includes(term),term);
+ assert.doesNotMatch(admin,/【分支与工作树】|【运行路径引用】|024-ai-engineering-skills|artifact-backend/);
+ assert.match(roles.identity,/XDocker 管理执行器/);
+ assert.doesNotMatch(roles.identity,/024-ai-engineering-skills|artifact-backend/);
+ assert.match(roles.staleReview,/待更新.*重新体检.*目录盘点.*源码盘点/);
+ assert.match(roles.freshReview,/仍有问题/);
+ assert.doesNotMatch(roles.empty,/data-pc-prompt/);
+ assert.equal(roles.noTasks,'');
  assert.doesNotMatch(roles.other[1],/powerx-home|home-pc-ubuntu|PowerX Home/);
  assert.deepEqual(roles.mismatch[2],['主仓分支不符','集成分支占用']);
  for(const term of ['主仓应检出 develop','/data/worktrees/PowerX/024-ai-engineering-skills','修改 34 项',
@@ -311,7 +331,18 @@ for(const w of [1440,390,320]){
  assert.doesNotMatch(limited,/复核目录|待核对目录中/);
  await click('[data-pc-prompt][data-dimension="directory"]');
  await wait('#project-prompt[open]');assert.match(await $('#project-prompt textarea').inputValue(),/court/);
- assert.match(await $('#project-prompt textarea').inputValue(),/只核对「目录规范」/);
+ assert.match(await $('#project-prompt textarea').inputValue(),/整改指令 · 目录规范/);
+ assert.match(await $('#project-prompt textarea').inputValue(),/仅限本项目/);
+ assert.match(await $('#pc-directory').innerText(),/项目执行器/);
+ const recipients=$('#project-prompt .pc-recipients button');
+ if(await recipients.count()){
+   const original=await $('#project-prompt textarea').inputValue();
+   await recipients.last().click();
+   assert.match(await $('#project-prompt textarea').inputValue(),/仅限 XDocker 管理范围/);
+   await recipients.first().click();
+   assert.equal(await $('#project-prompt textarea').inputValue(),original);
+ }
+ await layout('remediation');
  assert.doesNotMatch(await $('#project-prompt textarea').inputValue(),/连接检查已过期|未读取备份记录/);
  await click('#project-prompt button');
  assert.equal(await $('.pc-path .pc-state').first().textContent(),'位置不合规');
@@ -346,6 +377,7 @@ for(const w of [1440,390,320]){
  await wait('#pc-progress[data-number="'+(1440===w?1:390===w?2:3)+'"]');
  assert.match(await $('.pc-progress li').first().textContent(),/已处理/);
  await wait('.pc-progress [role=status]');
+ assert.match(await $('.pc-review').innerText(),/待更新/);
  await click('[data-pc-check=court]');await wait('[data-pc-check=court]:enabled');
  assert.match(await $('#notice').textContent(),/已检查 1 个入口/);
  await click('#notice-close');
