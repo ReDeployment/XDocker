@@ -64,6 +64,15 @@
 .pc-rules summary{padding:14px 0;cursor:pointer;font-weight:600}
 .pc-rules details{border-bottom:1px solid var(--line);margin-bottom:6px}
 .pc-rules p{line-height:1.8}
+#project-prompt{overflow-wrap:anywhere}
+#project-prompt .pc-recipients{display:flex;flex-wrap:wrap;gap:6px}
+#project-prompt .pc-recipients button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#project-prompt [aria-pressed=true]{background:#eaf1ff;color:#184bb8;border-color:#84aafe;font-weight:600}
+#project-prompt .pc-scope,#project-prompt [role=status],.pc-review{font-size:13px;line-height:1.65;color:#435977;margin:10px 0}
+#project-prompt [role=status]:empty{display:none}
+#project-prompt .primary{grid-column:1/-1;white-space:normal}
+#project-catalog .pc-owner{font-size:12px;color:#435977}
+.pc-review a{display:inline-block;margin-right:10px}
 #project-prompt textarea{width:100%;resize:vertical;box-sizing:border-box;padding:12px;border:1px solid #cfd9e9;border-radius:8px;font:inherit;line-height:1.6;color:var(--ink)}
 @container projects (max-width:1000px){
  .pc-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
