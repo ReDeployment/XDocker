@@ -233,6 +233,8 @@ for(const w of [1440,390,320]){
    const historical=run();
    const model=projectModels(data).find(m=>m.id==='court');
    const identity=projectPromptText(data,model,model.checks.find(c=>c.key==='identity'));
+   const naming=model.problems.find(i=>i.title==='项目标识含主机代号');
+   const next=workspaceMember({...model,enabled:true,problems:[naming]},data).links.get('source');
    delete a.paths.court.naming;
    delete a.paths.court.instance;
    a.backup.scanned=a.at-5000;
@@ -246,7 +248,7 @@ for(const w of [1440,390,320]){
    a.paths.court.runtime='/data/runtime/court';
    delete a.paths.court.expectedSource;
    delete a.directory.rows.court.receipts;
-   return {mismatch,historical,identity,stale,correct,detached,other:run()};
+   return {mismatch,historical,identity,next,stale,correct,detached,other:run()};
  });
  assert.equal(roles.mismatch[0],'待整改');
  for(const text of [roles.historical[1],roles.identity]){
@@ -255,6 +257,7 @@ for(const w of [1440,390,320]){
    assert.ok(text.includes('/data/runtime/powerx"'));
    assert.doesNotMatch(text,/home-pc-ubuntu|PowerX Home/);
  }
+ assert.equal(roles.next,'项目标识含主机代号');
  assert.match(roles.historical[1],/历史命名待整改/);
  assert.match(roles.historical[1],/powerx-home\/artifact-web-admin/);
  assert.doesNotMatch(roles.other[1],/powerx-home|home-pc-ubuntu|PowerX Home/);

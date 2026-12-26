@@ -888,7 +888,7 @@ function workspaceMember(m,data){
   const issue=m.problems[0];
   const review=treeReview(m).length;
   if(issue&&issue.action!=='source')links.set(problemSection(issue),issue.title);
-  if(issue?.action==='source'&&issue.category==='path')links.set('source',issue.title);
+  if(issue?.action==='source')links.set('source',issue.title);
   else if(review)links.set('source',`${review} 个工作树位置待核实`);
   else if((m.p.delivery==='source'||m.location.expectedSource||m.location.candidate||m.backup)&&
       (!m.backup?.trees?.some(t=>t.main)||m.backup.incomplete||!data.assessment?.backup?.current||!data.assessment.backup.scanned))
