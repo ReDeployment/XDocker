@@ -89,6 +89,14 @@ class DirectoryTests(unittest.TestCase):
         self.assertNotIn('details',history)
         self.assertNotIn('verified',history)
 
+    def test_task_path_requires_the_same_repository_and_one_task(self):
+        info = dict(common=str(self.repo/'.git'), gitdir=str(self.repo/'.git/worktrees/valid'))
+        for path, expected in [(self.good, 'ok'), (self.good/'nested', 'issue'),
+                               (self.data/'worktrees/Other/task', 'issue')]:
+            row = dict(path=str(path), kind='tree', parent='')
+            self.assertEqual(list(reports.inspect(row, 'worktrees', info, None, True, self.data)),
+                             [('tree', expected)])
+
     def test_outer_counts_and_evidence_only(self):
         report = self.inspect()
         self.assertEqual(self.item(self.tree)['rule'],'tree')

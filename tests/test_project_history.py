@@ -116,13 +116,16 @@ class ProjectHistoryTests(unittest.TestCase):
             marker.write_text(str(instance)+'\n')
             health.source_locations([project], paths)
             self.assertEqual(paths['powerx-home']['source'], str(source))
+            self.assertEqual(paths['powerx-home']['integration'], 'develop')
+            self.assertEqual(paths['powerx-home']['taskRoot'], '/data/worktrees/PowerX')
         row = dict(common=str(source/'.git'), branch='feature', head='a'*40, ahead=1, changed=2,
-                   upstream='origin/feature', snapshots={}, off=False, incomplete=False)
+                   upstream='origin/feature', upstreamAhead=3, upstreamBehind=4, snapshots={}, off=False, incomplete=False)
         report = dict(rows={str(source): row, str(base/'PowerX-develop'): dict(row, branch='develop'),
                             '/data/worktrees/PowerX/task': dict(row, branch='(detached)'),
                             '/private/other': dict(row, common='/private/other/.git')})
         health.bind_inventory(report, paths)
         trees = report['projects']['powerx-home']['trees']
+        self.assertEqual((trees[0]['ahead'], trees[0]['upstreamAhead'], trees[0]['upstreamBehind']), (1, 3, 4))
         self.assertEqual([(t['main'], t['standard']) for t in trees],
                          [(True, False), (False, False), (False, True)])
         self.assertNotIn('/private', json.dumps(report))

@@ -96,10 +96,16 @@ def worktree_state(path):
     flags = [row[:2] for row in status if row]
     upstream = git(path, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}', optional=True)
     ahead = int(git(path, 'rev-list', '--count', 'HEAD', '--not', '--remotes')) if head else None
+    # ahead protects commits absent from *all* remote refs. Upstream divergence is different.
+    comparison = git(path, 'rev-list', '--left-right', '--count', 'HEAD...@{u}',
+                     optional=True).split() if head and upstream else []
+    divergence = {}
+    if len(comparison) == 2 and all(n.isdecimal() for n in comparison):
+        divergence = dict(upstreamAhead=int(comparison[0]), upstreamBehind=int(comparison[1]))
     return dict(dir=str(path), head=head, branch=branch or '(detached)', remote=bool(origin),
                 staged=sum(flag[0] not in ' ?' for flag in flags),
                 modified=sum(flag[1] not in ' ?' for flag in flags), new=flags.count('??'),
-                changed=len(flags), upstream=upstream, ahead=ahead)
+                changed=len(flags), upstream=upstream, ahead=ahead, **divergence)
 
 
 def discover(roots, explicit, missing):

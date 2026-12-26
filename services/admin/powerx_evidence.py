@@ -37,6 +37,54 @@ def snapshot(component):
     return dict(current=current, previous=previous, protected=sorted(set(internal+protected)))
 
 
+CORE_DEPLOY = '/data/workspace/X/XDocker/data/standalone/powerx-home'
+
+
+def report_folders(state, index):
+    """Evidence for display only. Never grant a lease, ownership or cleanup rights."""
+    if set(index.get('directories', {}).get(CORE_DEPLOY, [])) != {'powerx-home'}:
+        return {}
+    try:
+        private(ROOT)
+        instance = Path(CORE_DEPLOY)/'instances/powerx-home'
+        if read_file(ROOT/'instance.path', limit=512).strip() != os.fsencode(instance):
+            return {}
+        with directory(instance):
+            pass
+        with registry(state) as db:
+            clients = db.execute("""SELECT adapter,project,instance,component,root,dev,ino FROM artifact_clients
+                WHERE adapter='core' AND project='PowerX' AND instance='dev'
+                AND component IN ('backend','web-admin')""").fetchall()
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        return {}
+    result = {}
+    for client in clients:
+        component = client['component']
+        path = ROOT/('artifact-'+component)
+        if any(set(index['directories'].get(str(p), []))-{'powerx-home'} for p in (path, *path.parents)):
+            continue
+        try:
+            with live_snapshot(client) as (refs, _):
+                validate_root(client)
+                with directory(Path(client['root'])/refs['current']):
+                    pass
+                private(path)
+                st = path.lstat()
+                result[str(path)] = (component, [st.st_dev, st.st_ino, st.st_uid, st.st_mtime_ns])
+        except (OSError, ValueError, RuntimeError, TypeError, AttributeError, KeyError):
+            continue
+    return result
+
+
+def report_component(folders, row, hint):
+    match = folders.get(row['path'])
+    if (match and row.get('kind') == 'artifact' and row.get('identity') == match[1]
+            and not row.get('changedDuringScan') and not row.get('job')
+            and row.get('project') in ('', 'powerx-home') and not row.get('parent')
+            and (not hint or hint.get('project') == 'powerx-home')):
+        return match[0]
+
+
 def transaction(name, component, candidate=False):
     check(valid(name, TX), '切换归档标识无效')
     raw = read_file(ARCHIVE/name/'switch.json')

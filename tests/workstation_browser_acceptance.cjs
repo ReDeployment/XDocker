@@ -208,6 +208,45 @@ for(const w of [1440,390,320]){
    return pcPathRows({assessment:{backup:{scanned:1,current:true}}},m).map(r=>[r.role,r.label]);
  });
  assert.deepEqual(results,[['登记目录','位置合规'],['额外工作树','不在标准位置'],['额外工作树','位置合规'],['运行区子目录','归属待确认']]);
+ const roles=await p.evaluate(()=>{
+   const data=structuredClone(serviceHubUI.data),a=data.assessment;
+   const source='/data/workspace/X/PowerX/Core/PowerX',taskRoot='/data/worktrees/PowerX';
+   const main={main:true,path:source,branch:'024-ai-engineering-skills',head:'a'.repeat(40),changed:34,
+     upstream:'origin/024-ai-engineering-skills',ahead:3};
+   const task={path:taskRoot+'/develop',branch:'develop',head:'b'.repeat(40),standard:true,
+     upstream:'origin/develop',upstreamAhead:2,upstreamBehind:33,changed:0};
+   a.paths.court={state:'valid',integration:'develop',expectedSource:source,source,taskRoot,
+     runtime:'/data/runtime/powerx-home',linked:true};
+   a.backup={enabled:true,current:true,scanned:a.at,projects:{court:{trees:[main,task],snapshots:{}}}};
+   a.directory={at:a.at-100,rows:{court:{confirmed:0,possible:1,
+     examples:[{rule:'tree',path:source+'-develop'}],
+     receipts:[{component:'backend',path:'/data/runtime/powerx-home/artifact-backend'}]}}};
+   const run=()=>{
+     const model=projectModels(data).find(m=>m.id==='court');
+     const check=model.checks.find(c=>c.key==='directory');
+     return [check.label,projectPromptText(data,model,check),model.branches.map(f=>f.label)];
+   };
+   const mismatch=run();
+   a.backup.scanned=a.at-5000;
+   const stale=run();
+   a.backup.scanned=a.at;
+   main.branch='develop';task.branch='feature';task.path=taskRoot+'/feature';
+   const correct=run();
+   main.branch='(detached)';
+   const detached=run();
+   delete a.paths.court.integration;
+   return {mismatch,stale,correct,detached,other:run()};
+ });
+ assert.equal(roles.mismatch[0],'待整改');
+ assert.deepEqual(roles.mismatch[2],['主仓分支不符','集成分支占用']);
+ for(const term of ['主仓应检出 develop','/data/worktrees/PowerX/024-ai-engineering-skills','修改 34 项',
+   '差异待核实','领先 2、落后 33 个提交','已分叉','旧盘点待复查','归属已核实','a'.repeat(40),
+   '不要切换分支或移动工作树','git worktree list --porcelain'])assert.ok(roles.mismatch[1].includes(term),term);
+ assert.doesNotMatch(roles.mismatch[1],/领先 3|归属待确认|当前分支不决定/);
+ assert.deepEqual(roles.stale[2],['分支待核实']);
+ assert.deepEqual(roles.correct[2],[]);
+ assert.match(roles.detached[1],/分离 HEAD/);
+ assert.deepEqual(roles.other[2],[]);
  await p.evaluate(()=>location.hash='projects/detail/court/health');
  await p.waitForFunction(()=>location.hash==='#projects/detail/court/summary');
  const evidence=await p.evaluate(()=>{
@@ -234,7 +273,19 @@ for(const w of [1440,390,320]){
  assert.ok(await $('.pc-pending .pc-state').evaluateAll(badges=>badges.length>0&&badges.every(b=>b.offsetHeight<=parseFloat(getComputedStyle(b).lineHeight)+8)));
  await click('.pc-pending [href$="/source"]');
  await wait('#pc-directory');
- assert.equal(await $('#pc-directory [data-pc-directory="court"]').count(),1);
+ assert.equal(await $('#project-catalog [href^="#temporary/report"],#pc-directory .pc-footer').count(),0);
+ assert.doesNotMatch(await $('#pc-directory').innerText(),/复核目录|待核对目录中/);
+ assert.equal(await $('[data-pc-check="court"]').count(),1);
+ const limited=await p.evaluate(()=>{
+   const data=serviceHubUI.data,m=projectModels(data).find(m=>m.id==='court');
+   const examples=Array.from({length:5},(_,i)=>({path:'/data/runtime/court/dir-'+i,rule:'runtime',assigned:false}));
+   const div=document.createElement('div');
+   div.innerHTML=pcSource(data,{...m,dirs:{confirmed:0,possible:6,examples}});
+   return div.querySelector('#pc-directory').textContent;
+ });
+ assert.match(limited,/仅列出前 5 条目录线索/);
+ assert.match(limited,/归属待确认.*dir-4/s);
+ assert.doesNotMatch(limited,/复核目录|待核对目录中/);
  await click('[data-pc-prompt][data-dimension="directory"]');
  await wait('#project-prompt[open]');assert.match(await $('#project-prompt textarea').inputValue(),/court/);
  assert.match(await $('#project-prompt textarea').inputValue(),/只核对「目录规范」/);
