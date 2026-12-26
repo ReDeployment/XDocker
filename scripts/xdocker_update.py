@@ -3,6 +3,7 @@ import argparse
 import base64
 from contextlib import closing
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -32,9 +33,9 @@ def fetch(url, limit):
     return data
 
 
-def probe(port, path, header, status=200, host='127.0.0.1'):
-    with closing(http.client.HTTPConnection('127.0.0.1',port,timeout=3)) as client:
-        client.request('GET',path,headers={'Host':host})
+def probe(port, path, header, status=200, address='127.0.0.1', host=None):
+    with closing(http.client.HTTPConnection(address,port,timeout=3)) as client:
+        client.request('GET',path,headers={'Host':host} if host else {})
         response = client.getresponse()
         check(response.status==status and response.getheader(header), '健康检查失败')
         return response.getheader(header)
@@ -179,8 +180,14 @@ class Updater:
         check(probe(self.cfg['port'],'/healthz','X-XDocker-Revision')==sha, '运行版本不符')
         if self.cfg.get('gateway'):
             gateway = self.cfg['gateway']
-            actual = probe(gateway['port'],'/__xdocker_gateway_status','X-XDocker-Plan',204,gateway['host'])
+            address = str(ipaddress.ip_address(gateway['listen']))
+            address = {'0.0.0.0':'127.0.0.1','::':'::1'}.get(address,address)
+            # The plan marker belongs to nginx's default server, never the Admin virtual host.
+            actual = probe(gateway['port'],'/__xdocker_gateway_status','X-XDocker-Plan',204,address)
             check(not plan or actual==plan,'网关配置已变化')
+            if gateway.get('host'):
+                check(probe(gateway['port'],'/healthz','X-XDocker-Revision',200,address,gateway['host'])==sha,
+                      '管理域名未指向目标版本')
             return actual
 
     def systemctl(self):
@@ -222,9 +229,10 @@ class Updater:
                     if name=='code-sync/control.sqlite3':
                         check(not db.execute("select 1 from jobs where state in ('queued','running','reconcile-queued') limit 1").fetchone(),'代码同步未完成')
                     if name=='registry.sqlite3':
-                        gateway = db.execute('select enabled,http_port from gateway_settings where singleton=1').fetchone()
+                        gateway = db.execute('select enabled,http_port,listen from gateway_settings where singleton=1').fetchone()
                         if gateway and gateway[0]:
-                            check(self.cfg.get('gateway',{}).get('port')==gateway[1], '未配置当前网关的复验地址')
+                            expected = self.cfg.get('gateway',{})
+                            check((expected.get('port'),expected.get('listen'))==gateway[1:], '未配置当前网关的复验地址')
                         check(not db.execute("select 1 from native_operations where state='unconfirmed' limit 1").fetchone(),'服务操作尚未确认')
                     with closing(sqlite3.connect(path/src.name)) as target:
                         db.backup(target)

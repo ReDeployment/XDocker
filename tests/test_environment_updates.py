@@ -230,6 +230,19 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(w.journal.exists())
         self.assertTrue(read_json(w.folder/'status.json')['held'])
 
+    def test_gateway_marker_uses_listener_and_admin_uses_domain(self):
+        w=self.worker
+        w.cfg['gateway']=dict(port=80,listen='192.0.2.10',host='xdocker.office.test')
+        sha='1'*40
+        with patch('xdocker_update.probe',side_effect=[sha,'old-plan',sha]) as request:
+            self.assertEqual(w.health(sha,'old-plan'),'old-plan')
+            self.assertEqual(request.call_args_list[1].args,(80,'/__xdocker_gateway_status','X-XDocker-Plan',204,'192.0.2.10'))
+            self.assertEqual(request.call_args_list[2].args,(80,'/healthz','X-XDocker-Revision',200,'192.0.2.10','xdocker.office.test'))
+        w.cfg['gateway']=dict(port=8088,listen='0.0.0.0')
+        with patch('xdocker_update.probe',side_effect=[sha,'other']) as request, self.assertRaises(ValueError):
+            w.health(sha,'old-plan')
+        self.assertEqual(request.call_args.args[-1],'127.0.0.1')
+
     def test_recovery_after_host_interruption(self):
         self.start()
         w=self.worker

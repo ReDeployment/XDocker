@@ -81,7 +81,7 @@
 }
 ```
 
-- 省略 feed 使用公开 GitHub Releases。系统单元使用 scope 为 system，仅支持已授权非交互重启指定单元的账户。已启用原生网关时补上 `"gateway":{"port":80,"host":"xdocker.office.test"}`，按现场替换。预检和复验会比对网关计划。
+- 省略 feed 使用公开 GitHub Releases。系统单元使用 scope 为 system，仅支持已授权非交互重启指定单元的账户。已启用原生网关时补上 `"gateway":{"listen":"192.0.2.10","port":80,"host":"xdocker.office.test"}`，按实际登记替换。更新器以监听地址访问默认站点，比对网关计划。管理域名使用 HTTP 直通时，填写 host 还会单独验证该域名转发的管理版本。
 - 仅在新建的受管安装中，用 `"$PYTHON" -IB "$TOOLS/scripts/xdocker_update.py" --profile "$PROFILE" --bootstrap "$BASELINE"` 导入已签名基线包。原生安装通过 `<store>/current/scripts/admin-native.py` 执行 init 和 serve，启动脚本用稳定的 current 绝对路径，依赖环境和状态在版本目录之外。直接运行 Git 工作树的旧实例须先单独制定迁移方案，保留旧检出、私有配置、身份和服务单元，禁止直接替换运行仓库。
 - Docker 使用 kind 为 docker，checkout 为实际部署根，state 为其 data/admin，port 为实际回环端口。先核对现有 services/admin/.env 中 ADMIN_IMAGE 已锁定签名基线摘要，ADMIN_DEPLOY_REVISION 是同一完整提交。bootstrap 只校验与缓存基线，不重建容器。正式切换调用原有 hosting.sh，仅作用于 admin，保留其他服务与卷。
 - 用独立的 systemd 用户定时器，每分钟执行一次 `"$PYTHON" -IB "$TOOLS/scripts/xdocker_update.py" --profile "$PROFILE"`。更新器心跳超过 5 分钟或实际健康版本不符时页面禁写。先核实公钥、基线、更新源、版本、空间、单元和恢复能力，再由主机管理员决定是否打开 allowInstall。没有定时器时，页面请求留在队列，超过 15 分钟失效。
