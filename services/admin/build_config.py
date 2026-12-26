@@ -36,8 +36,11 @@ def locations(path):
         raise ValueError('节点配置无效')
     state = Path(settings['state'])
     root = Path(settings['runtime'].replace('{uid}', str(os.getuid())))
-    private(root)
     private(state)
+    from workstation_paths import NAME, load
+    if (state/NAME).exists():
+        root = load(state).build
+    private(root)
     if not (enabled(state) and (state/'usage.sqlite3').is_file()):
         raise ValueError('工作站调度未启用')
     return state, root

@@ -6,6 +6,10 @@ const projectCategories={path:'目录位置',shared:'共用目录',identity:'项
 const projectSections={summary:'项目概况',source:'源码与目录',services:'服务与入口',resources:'开发与资源',followup:'跟进记录'};
 const projectDefaults=()=>({q:'',level:'',type:'',page:1});
 let projectUI;
+function pcPath(key){
+  const configured=typeof serviceHubUI!=='undefined'&&serviceHubUI.data?.assessment?.environment;
+  return configured?.[key] || (key==='build'?'/data/runtime/home-build-<UID>':'/data/'+key);
+}
 function resetProjectCenter(){
   $('project-prompt')?.close();
   projectUI={edits:{},list:projectDefaults(),issues:projectDefaults(),collapsed:new Set(),back:'list',checking:false,route:''};
@@ -111,7 +115,7 @@ function projectModels(data){
     for(const finding of branches)add('path',finding.level,finding.title,finding.explain,'source','trees');
     const outside=treeReview({backup});
     if(outside.length)add('resources','unknown',`${outside.length} 个 Git 工作树不在标准任务目录`,
-      '新任务应放在 /data/worktrees/<仓库>/<任务>/。先确认现有工作树是否供长期服务使用，再决定是否迁移。','source','trees');
+      `新任务应放在 ${pcPath('worktrees')}/<仓库>/<任务>/。先确认现有工作树是否供长期服务使用，再决定是否迁移。`,'source','trees');
     if(conflicts.length)add('shared','unknown','多个项目共用目录','与 '+conflicts.join('、')+' 共用目录。核实是否属于同一项目，共用运行目录的独立项目应保留。','shared');
     if(location.state==='unavailable')add('path','critical','登记目录无法访问',p.directory+' · 请核实目录是否存在及读取权限。','source');
     if(location.state==='unset')add('path','unknown','未登记项目目录','请先确认项目交付方式和目录用途。','edit');
@@ -376,8 +380,8 @@ function pcIssues(data,models){
 function projectStandards(){
   const rules=[
     ['项目与工作区','工作区按产品命名，以 Workspace 结尾，可与磁盘目录名不同。同一项目跨主机使用同一标识，不附加主机代号。名称应能区分插件、定制后台等不同用途。同一个 Workspace 可以包含多个独立项目。'],
-    ['源码与运行目录','长期源码放在 /data/workspace/。独立部署使用 data/standalone/<项目>/，单实例默认 instances/default/，多实例按用途区分。运行根目录为 /data/runtime/<项目>/。路径别名需要核对，修改登记不会移动文件。'],
-    ['工作树与构建','主仓保留项目约定的集成分支。PowerX Core 主仓应检出 develop，功能分支使用独立任务树。其他仓库先核对约定。新任务工作树使用 /data/worktrees/<仓库>/<任务>/。临时构建使用 /data/runtime/home-build-<UID>/job.<随机串>/。项目工具登记资源并按约定回收。'],
+    ['源码与运行目录',`长期源码放在 ${pcPath('workspace')}/。独立部署使用 data/standalone/<项目>/，单实例默认 instances/default/，多实例按用途区分。运行根目录为 ${pcPath('runtime')}/<项目>/。路径别名需要核对，修改登记不会移动文件。`],
+    ['工作树与构建',`主仓保留项目约定的集成分支。PowerX Core 主仓应检出 develop，功能分支使用独立任务树。其他仓库先核对约定。新任务工作树使用 ${pcPath('worktrees')}/<仓库>/<任务>/。临时构建使用 ${pcPath('build')}/job.<随机串>/。项目工具登记资源并按约定回收。`],
     ['健康判断','按异常、待整改、待核实的顺序展示最高优先级问题。入口连接沿用 30 秒有效期。源码保护按匹配目录和策略的最近快照判断，盘 1 有效期 75 分钟，盘 2 为 25 小时。'],
     ['整改与复验','项目执行器负责本项目源码、工作树和工具引用，XDocker 负责登记和受管配置。分开复制整改指令。处理后先更新相关盘点，再重新体检。跟进记录不能替代验收。']
   ];
@@ -427,14 +431,14 @@ function pcPathRows(data,m){
   }
   const target=loc.naming;
   const registration={
-    layout:['attention','位置不合规',p.delivery==='source'?'长期源码应放在 /data/workspace/。先核对仓库，再修正登记。':'请核实用途，避免把任务、备份或构建目录登记为长期项目。'],
+    layout:['attention','位置不合规',p.delivery==='source'?`长期源码应放在 ${pcPath('workspace')}/。先核对仓库，再修正登记。`:'请核实用途，避免把任务、备份或构建目录登记为长期项目。'],
     unavailable:['critical','无法访问','检查目录是否存在，以及管理服务是否有读取权限。'],
     unset:['unknown','未登记','确认项目使用的目录后再编辑登记。'],
     alias:['unknown','别名待核对','核对链接目标和使用该路径的脚本。'],
     valid:loc.nameConflict?['unknown','登记待核实','目录名与项目标识不一致，请先核对所属项目。']:
       target?['attention','历史命名待整改',`项目标识应为 ${target.project}，部署配置应放在 ${target.deployment}。保留现有登记，迁移须另行授权。`]:
       loc.runtime?['ok','位置合规','部署目录与项目标识一致。']:
-      p.delivery==='source'?['ok','位置合规','长期源码位于 /data/workspace/。']:
+      p.delivery==='source'?['ok','位置合规',`长期源码位于 ${pcPath('workspace')}/。`]:
       ['ok','登记有效','目录可访问，未发现与登记用途冲突。']
   };
   add(loc.state==='layout'&&p.delivery==='source'?'source':'path',p.directory,loc.runtime?'部署配置':'登记目录',...(registration[loc.state]||['unknown','待核实','请重新体检以核实登记目录。']));
@@ -452,9 +456,9 @@ function pcPathRows(data,m){
   const trees=backup?.trees||[];
   const repo=trees.find(t=>t.main)?.path.split('/').pop()||'<仓库>';
   for(const t of trees){
-    const rule=t.main?(t.path.startsWith('/data/workspace/')?['ok','位置合规']:['unknown','位置待核实','请核对长期源码位置。']):
+    const rule=t.main?(t.path.startsWith(`${pcPath('workspace')}/`)?['ok','位置合规']:['unknown','位置待核实','请核对长期源码位置。']):
       t.standard?['ok','位置合规','符合任务工作树目录规范。']:
-      ['attention','不在标准位置',`新任务应放在 /data/worktrees/${repo}/<任务>/。先确认是否有长期服务依赖。`];
+      ['attention','不在标准位置',`新任务应放在 ${pcPath('worktrees')}/${repo}/<任务>/。先确认是否有长期服务依赖。`];
     const finding=m.branches?.find(f=>f.path===t.path);
     const row=add('trees',t.path,t.main?'主仓':'额外工作树',...(finding&&t.standard?rule.slice(0,2):rule));
     if(!t.main&&finding)row.role='额外工作树';
@@ -697,7 +701,7 @@ function projectPromptText(data,m,check,assignment=pcAssignments(m,check)[0]){
   if(tasks.includes('trees'))scopes.push('trees');
   lines.push('','【规范与现场依据】','读取时间　'+pcTime(data.assessment?.at));
   for(const scope of scopes){
-    const [title,rule,ref]=projectRules[scope];
+    const [title,rule,ref]=projectRules()[scope];
     lines.push(title+' · '+ref,rule,...projectFacts(m,scope,data,assignment).map(f=>JSON.stringify(f)));
   }
   if(m.location.naming&&tasks.some(t=>['identity','path','references'].includes(t))){
@@ -894,13 +898,13 @@ document.addEventListener('submit',async e=>{
 });
 
 // Detailed evidence belongs in the project verification prompt.
-const projectRules={
-  directory:['目录与部署','长期源码放在 /data/workspace/。项目标识不附加主机代号。独立部署按 data/standalone/<项目>/ 和 /data/runtime/<项目>/ 分开核对。','目录体检规范 · directory-report.md / native-services.md'],
-  trees:['分支与工作树','主仓保留项目约定的集成分支，功能分支使用独立任务树。其他仓库须先查明集成分支，不套用 PowerX 约定。新任务树放在 /data/worktrees/<仓库>/<任务>/。旧树和长期服务树先核实用途。','全局 AGENTS.md · Git worktree 全局规范 / 各仓库分支约定'],
+const projectRules=()=>({
+  directory:['目录与部署',`长期源码放在 ${pcPath('workspace')}/。项目标识不附加主机代号。独立部署按 data/standalone/<项目>/ 和 ${pcPath('runtime')}/<项目>/ 分开核对。`,'目录体检规范 · directory-report.md / native-services.md'],
+  trees:['分支与工作树',`主仓保留项目约定的集成分支，功能分支使用独立任务树。其他仓库须先查明集成分支，不套用 PowerX 约定。新任务树放在 ${pcPath('worktrees')}/<仓库>/<任务>/。旧树和长期服务树先核实用途。`,'全局 AGENTS.md · Git worktree 全局规范 / 各仓库分支约定'],
   protection:['源码保护','盘 1 最近 75 分钟、盘 2 最近 25 小时内的快照须覆盖当前源码路径和策略。整盘失败、恢复演练另列。','项目管理 · native-services.md / 源码备份策略'],
   identity:['项目登记','项目标识在各主机保持一致，使用小写英文、数字和短横线，避免 xd- 前缀，不附加主机代号。工作区按产品命名，以 Workspace 结尾，可与磁盘目录名不同。','PowerX 生态项目命名约定 / XDocker 项目管理'],
   runtime:['运行健康','仅核对已启用网站的绑定和最近 30 秒内的连接。服务登记数不代表容器数。','项目管理 · native-services.md / 入口检查']
-};
+});
 function treeReview(m){
   const trees=m.backup?.trees||[];
   return trees.filter(t=>!t.main&&!t.standard);
@@ -925,7 +929,7 @@ function projectFacts(m,key,data,{owner,tasks}){
     const a=data.assessment;
     facts.push(['路径检查',pcTime(a?.at),'目录盘点',pcTime(a?.directory?.at)]);
     if(tasks.includes('trees'))facts.push(['Git 盘点',pcTime(a?.backup?.scanned)]);
-    if(tasks.includes('source'))facts.push(['源码路径',loc.source||m.p.directory||'待核实','预期位置',loc.expectedSource||'/data/workspace/']);
+    if(tasks.includes('source'))facts.push(['源码路径',loc.source||m.p.directory||'待核实','预期位置',loc.expectedSource||`${pcPath('workspace')}/`]);
     if(owner==='admin'&&!loc.naming)facts.push(['登记目录',m.p.directory||'未登记']);
     for(const row of pcPathRows(data,m)){
       if(pcTasks[row.task][0]!==owner)continue;
@@ -994,7 +998,7 @@ function workspaceReport(data,id,models){
   const shared=[...conflicts].filter(([,owners])=>owners.length>1&&owners.some(m=>m.group===id));
   const sources=enabled.filter(m=>m.location.source);
   const missing=enabled.filter(m=>(m.p.delivery==='source'||m.location.expectedSource)&&!m.location.source);
-  const outside=sources.filter(m=>!m.location.source.startsWith('/data/workspace/'));
+  const outside=sources.filter(m=>!m.location.source.startsWith(`${pcPath('workspace')}/`));
   const unresolved=enabled.filter(m=>!m.location.path);
   const layout=outside.length?'attention':missing.length||unresolved.length?'unknown':sources.length?'ok':'na';
   const scope=[
@@ -1003,7 +1007,7 @@ function workspaceReport(data,id,models){
       detail:stale.length?'找不到 '+stale.join('、')+'。请编辑工作区核对成员。':''},
     {name:'源码布局',level:enabled.length?layout:'na',
       text:outside.length?`${outside.length} 个位置不合规`:missing.length||unresolved.length?'待核实':sources.length?'符合规范':'无可核对源码',
-      detail:[outside.length?'长期源码应位于 /data/workspace/ 下，请核对 '+outside.map(m=>m.id).join('、')+'。':'',
+      detail:[outside.length?`长期源码应位于 ${pcPath('workspace')}/ 下，请核对 `+outside.map(m=>m.id).join('、')+'。':'',
         missing.length?'未确认源码位置的项目有 '+missing.map(m=>m.id).join('、')+'。':'',
         unresolved.length?'未确认登记路径的项目有 '+unresolved.map(m=>m.id).join('、')+'。':''].join('')},
     {name:'共用目录',level:!enabled.length?'na':shared.length||unresolved.length?'unknown':'ok',

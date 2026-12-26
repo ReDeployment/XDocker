@@ -21,12 +21,15 @@ INCOMPLETE = '部分目录未能核实，暂停隔离和移除'
 LIMIT = 384
 
 
+from workstation_paths import layout
+
+
 def category(path, info, data):
     """Only a known, service-private directory can be treated as an opaque boundary."""
-    if (not path.is_relative_to(data) or '..' in path.parts or not stat.S_ISDIR(info.st_mode)
+    if (not layout(data).scope(path) or '..' in path.parts or not stat.S_ISDIR(info.st_mode)
             or info.st_uid == os.getuid() or info.st_mode & 0o077):
         return ''
-    parts = path.relative_to(data).parts
+    parts = layout(data).relative(path).parts
     if len(parts)<3 or parts[0] not in ('runtime','workspace','worktrees'):
         return ''
     if probe.private_root(info) and probe.permitted(parts, os.getuid()):
@@ -122,10 +125,12 @@ class Coverage:
         paths = [p for p, (_, group, _) in self.boundaries.items() if group=='output']
         if not paths:
             return {}
-        request = [(str(p.relative_to(self.data)),probe.identity(self.boundaries[p][0])) for p in paths]
+        request = [(str(layout(self.data).relative(p)),probe.identity(self.boundaries[p][0])) for p in paths]
         try:
             if len(request)>probe.LIMIT:
                 raise OverflowError
+            if any(probe.ROOT/rel != path for (rel,_),path in zip(request,paths)):
+                raise PermissionError
             response = supplement(request)
             self.helper = 'ready'
             return dict(zip(paths, response))
@@ -156,7 +161,7 @@ class Coverage:
             row = row or next((by_path[q] for q in (path,*path.parents) if q in by_path), None)
             # Outside an inventory item, only an already public development output can be named.
             if not row and (kind!='output' or not all(safe_directory(n) or n=='.runtime'
-                    for n in path.relative_to(self.data).parts)):
+                    for n in layout(self.data).relative(path).parts)):
                 self.warnings.add('有受限目录无法关联到盘点项')
                 self.unassociated[path] = 'unassigned'
                 continue

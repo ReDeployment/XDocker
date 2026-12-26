@@ -12,6 +12,7 @@ from flask import jsonify, request
 from host_metrics import atomic_json, read_json
 from project_identity import identities
 from workstation import database, enabled
+from workstation_paths import layout, load, lock
 from resource_leases import ledger_view, task_coverage
 import retention
 import project_review
@@ -136,7 +137,7 @@ def watch(root, stopping, docker, operations=False):
         stopping.wait(10)
 
 
-def grouped(rows, index):
+def grouped(rows, index, data=Path('/data')):
     """Use confirmed identities only. A similar directory basename is not proof of ownership."""
     org = index.get('org', {})
     names = index['names']
@@ -145,12 +146,13 @@ def grouped(rows, index):
     workspace_names = {g['name'].casefold(): key for key, g in org.get('groups', {}).items()
                        if g['name'].endswith('Workspace')}
     scopes = {}
+    env = layout(data)
     def scope(p):
-        if len(p.parts) < 4 or p.parts[1] != 'data' or p.parts[2] not in ('runtime','workspace','worktrees'):
+        if env.scope(p) not in ('runtime','workspace','worktrees') or '..' in p.parts:
             return None
-        if p.parts[2] == 'workspace' and p.parts[3] == 'X':
-            return p.parts[:5] if len(p.parts) >= 5 else None
-        return p.parts[:4]
+        parts = env.relative(p).parts
+        n = 3 if parts[:2] == ('workspace','X') else 2
+        return parts[:n] if len(parts) >= n else None
     for path, projects in by_dir.items():
         if scope(path):
             scopes.setdefault(scope(path), set()).update(org.get('members', {}).get(k) for k in projects)
@@ -187,6 +189,7 @@ def grouped(rows, index):
 
 def review_clues(rows, index, projects, directory):
     """Read-only routing hints. No change to a job, owner, registry or authorization check."""
+    env = layout(directory.get('root','/data'), directory.get('paths'))
     active = {p['id']:p for p in projects or []}
     org = index.get('org',{})
     by_group, labels = {}, {}
@@ -200,7 +203,7 @@ def review_clues(rows, index, projects, directory):
     for folder, owners in index['directories'].items():
         path = Path(folder)
         # A former home/workspace spelling is a possible match, never a confirmed symlink.
-        if path.parts[1:2]==('home',) and path.parts[3:4]==('workspace',):
+        if env.workspace == Path('/data/workspace') and path.parts[1:2]==('home',) and path.parts[3:4]==('workspace',):
             path = Path('/data',*path.parts[3:])
         roots.setdefault(path,set()).update(owners)
     hints = {i['item']:i['hint'] for i in (directory.get('report') or {}).get('items',[])
@@ -212,7 +215,8 @@ def review_clues(rows, index, projects, directory):
         hint = hints.get(row['id'])
         parent = routes.get(row['parent'])
         possible = next((roots[p] for p in (path,*path.parents) if p in roots),set())
-        scope = path.parts[3] if path.parts[1:3] in (('data','runtime'),('data','worktrees')) and len(path.parts)>3 else ''
+        parts = env.relative(path).parts if env.scope(path) in ('runtime','worktrees') else ()
+        scope = parts[1] if len(parts)>1 else ''
         direct = labels.get(scope.casefold(),set()) if scope and not scope.startswith('home-build-') else set()
         if owner:
             keys = {owner} & active.keys()
@@ -342,6 +346,12 @@ def register_temporary(app, state, audit):
 
     @app.route(ROUTE, methods=['GET', 'POST'])
     def temporary_status():
+        if request.method == 'POST' and app.config.get('NATIVE_MODE') and enabled(root):
+            with lock(root,exclusive=False):
+                return temporary_response()
+        return temporary_response()
+
+    def temporary_response():
         if not app.config.get('NATIVE_MODE') or not enabled(root):
             if request.method == 'GET':
                 return jsonify(enabled=False)
@@ -349,6 +359,9 @@ def register_temporary(app, state, audit):
         writable = app.config.get('NATIVE_OPERATIONS_ENABLED', False)
         try:
             status = read(root/'temporary-state.json')
+            env = load(root)
+            report = read(root/'temporary.json')
+            stale = bool(report) and report.get('environmentRevision',0) != env.revision
             now = int(time.time())
             if request.method == 'POST':
                 body = request.get_json()
@@ -367,6 +380,8 @@ def register_temporary(app, state, audit):
                         info.update(requested=now, inspection=inspection)
                     audit('temporary.'+body['action'], 'workstation', '请求目录体检' if inspection else '请求盘点')
                     return jsonify(queued=True), 202
+                if stale:
+                    return jsonify(error='工作环境已变更，请重新盘点'),409
                 action = body.get('action')
                 fields = {'preview': {'action','revision','ids'},
                           'decide': {'action','revision','ids','token','decision','owner','reason','days'},
@@ -406,7 +421,8 @@ def register_temporary(app, state, audit):
                         return after_action(retention.case_action(root,body,now,snapshot),action,root,audit)
                 except ValueError as exc:
                     return jsonify(error=str(exc)),409
-            report = read(root/'temporary.json')
+            if stale:
+                report = {}
             items = report.get('rows', [])
             if request.method == 'POST' and (
                     not report or body['revision'] != report['revision'] or not 0 <= now-report['at'] <= INTERVAL+RETRY):
@@ -440,7 +456,7 @@ def register_temporary(app, state, audit):
                         if read(root/'temporary.json').get('revision') != report['revision']:
                             return jsonify(error='已重新盘点，请重新预览'),409
                         if not files:
-                            grouped(items,identities(app))
+                            grouped(items,identities(app),env)
                         if action in ('review-open','file-review-open'):
                             done = project_review.assign(root,snapshot,report,result,reviews,body,now)
                         else:
@@ -451,7 +467,7 @@ def register_temporary(app, state, audit):
                 except OSError:
                     return jsonify(error='原路径已变化或无法核对，请重新盘点'),409
             index = identities(app)
-            grouped(items, index)
+            grouped(items, index, env)
             warnings = list(report.get('warnings', []))
             if reviews is not None:
                 try:

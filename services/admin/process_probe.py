@@ -53,14 +53,14 @@ def token(nonce, path):
     return hashlib.sha256(nonce + os.fsencode(path)).hexdigest()
 
 
-def mark(tags, nonce, target, kind):
+def mark(tags, nonce, target, kind, scopes=SCOPES):
     # Include ancestors so a file inside a candidate protects that whole tree.
     # Never expose the link target, its basename or any text from /proc.
-    if not target.startswith(SCOPES):
+    if not target.startswith(scopes):
         return
     for path in {target, target.removesuffix(' (deleted)')}:
         depth = 0
-        while path and path != '/data':
+        while path and (path+'/').startswith(scopes):
             depth += 1
             if depth > 128 or len(tags) >= 16384:
                 raise OverflowError
@@ -69,12 +69,12 @@ def mark(tags, nonce, target, kind):
             path = path.rpartition('/')[0]
 
 
-def inspect(proc, nonce, tags):
+def inspect(proc, nonce, tags, scopes=SCOPES):
     """Read links only. A descriptor that closed between list and read is normal."""
     failed = 0
     for field, kind in (('cwd', CWD), ('exe', EXE)):
         try:
-            mark(tags, nonce, os.readlink(proc/field), kind)
+            mark(tags, nonce, os.readlink(proc/field), kind, scopes)
         except PermissionError:
             failed |= kind
     try:
@@ -83,7 +83,7 @@ def inspect(proc, nonce, tags):
                 if n >= 32768:
                     raise OverflowError
                 try:
-                    mark(tags, nonce, os.readlink(link.path), OPEN)
+                    mark(tags, nonce, os.readlink(link.path), OPEN, scopes)
                 except FileNotFoundError:
                     continue
                 except PermissionError:

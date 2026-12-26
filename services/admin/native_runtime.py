@@ -14,7 +14,7 @@ def native_trusted_hosts(hostname):
 
 
 def initialize(state,checkout):
-    root=private_directory(Path(state).resolve());checkout=Path(checkout).resolve()
+    root=private_directory(Path(state).resolve());checkout=Path(checkout).absolute()
     marker=root/'native-runtime.json'
     if marker.exists():
         value=read_json(marker)
@@ -45,7 +45,8 @@ def create_native_app():
     class NoDocker:
         def request(self,*args,**kwargs):raise DockerError('Docker disabled for this native instance')
     root=Path(os.environ['ADMIN_NATIVE_STATE']).resolve();checkout=Path(__file__).resolve().parents[2]
-    require(read_json(root/'native-runtime.json')=={'schema':1,'checkout':str(checkout)},'XD_NATIVE_CHECKOUT_MISMATCH')
+    anchor=Path(os.environ.get('ADMIN_NATIVE_ANCHOR',str(checkout)))
+    require(anchor.resolve()==checkout and read_json(root/'native-runtime.json')=={'schema':1,'checkout':str(anchor)},'XD_NATIVE_CHECKOUT_MISMATCH')
     return create_app({'STATE':str(root),'CONFIG':str(root/'native-config'),'HOST_ROOT':str(checkout),
         'REPORTS':str(root/'reports'),'BACKUPS':str(root/'backups'),'HOST_METRICS':str(root/'host-metrics'),
         'NATIVE_MODE':True,'NATIVE_OPERATIONS_ENABLED':os.getenv('ADMIN_NATIVE_OPERATIONS')=='true',

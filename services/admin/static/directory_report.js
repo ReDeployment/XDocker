@@ -21,9 +21,11 @@ const directoryProblems={registry:'构建区登记需核对',tree:'工作树位�
   layout:'构建目录命名偏离规范',archive:'迁移归档命名偏离规范'};
 const directoryPending=item=>['issue','verify'].includes(item.status);
 const directoryPaths=d=>({
-  workspace:d.root+'/workspace/',worktrees:d.root+'/worktrees/<仓库>/<任务>/',
-  build:d.root+'/runtime/'+d.build+'/',runtime:d.root+'/runtime/<项目>/',
-  migrations:d.root+'/backups/migrations/<项目>/YYYYMMDD-HHMMSS-<任务>/'
+  workspace:(d.paths?.workspace||d.root+'/workspace')+'/',
+  worktrees:(d.paths?.worktrees||d.root+'/worktrees')+'/<仓库>/<任务>/',
+  build:(d.paths?.build||d.root+'/runtime/'+d.build)+'/',
+  runtime:(d.paths?.runtime||d.root+'/runtime')+'/<项目>/',
+  migrations:(d.paths?.migrations||d.root+'/backups/migrations')+'/<项目>/YYYYMMDD-HHMMSS-<任务>/'
 });
 function directoryExpected(d,rule){
   const base=directoryPaths(d)[directoryLabels[rule][2]];

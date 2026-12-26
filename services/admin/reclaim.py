@@ -273,7 +273,8 @@ def execute(state,base,cid,report,docker,now):
             check(fingerprint(handles[3])==json.loads(c['identity']) and manifest(handles,item)[0]==c['seal'],
                   '目录或内容已变化')
             warnings = set()
-            refs, mounts = references(docker,warnings)
+            from workstation_paths import load
+            refs, mounts = references(docker,warnings,load(state))
             check(not warnings,'进程、服务或挂载核对不完整')
             mounted(original,refs,mounts)
             mounted(staged,refs,mounts)

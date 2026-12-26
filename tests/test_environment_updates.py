@@ -1,0 +1,224 @@
+"""Isolated state, disposable keys, no live systemd, GitHub, Docker or gateway."""
+import base64
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT/'scripts'),str(ROOT/'services/admin')]
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.exceptions import InvalidSignature
+import test_admin
+import workstation_paths as paths
+import workstation
+import system_updates as api
+import xdocker_release as release
+from xdocker_update import Updater
+from host_metrics import atomic_json, private_directory, read_json
+import directory_rules
+import process_probe
+import temporary_scan
+import project_health
+import build_config
+
+ENV = '/api/resources/environment'
+UPDATES = '/api/resources/system-updates'
+
+
+class EnvironmentTests(unittest.TestCase):
+    setUp = test_admin.AdminTests.setUp
+    post = test_admin.AdminTests.post
+    login = test_admin.AdminTests.login
+
+    def prepare(self):
+        self.login()
+        self.app.config.update(NATIVE_MODE=True,NATIVE_OPERATIONS_ENABLED=True)
+        self.station = self.root/'state/workstation'
+        self.a,self.b = self.root/'office', self.root/'home'
+        for base in (self.a,self.b):
+            for p in paths.layout(base).paths().values():
+                Path(p).mkdir(mode=0o700,parents=True,exist_ok=True)
+        self.env = paths.initialize(self.station,dict(root=str(self.a)),[str(self.b)])
+        self.body = dict(action='preview',revision=1,spec=dict(root=str(self.b)))
+
+    def test_home_and_office_no_global_root(self):
+        self.prepare()
+        self.assertEqual(self.env.workspace,self.a/'workspace')
+        self.assertEqual(paths.load(self.station),self.env)
+        self.assertEqual(self.env.migrations,self.a/'backups/migrations')
+        checkout = self.env.workspace/'naco-airside'
+        checkout.mkdir()
+        self.assertEqual(project_health.location(dict(delivery='source',directory=str(checkout)),self.env)['state'],'valid')
+        self.assertEqual(self.client.get(ENV).json['paths']['build'],str(self.env.build))
+        (self.env.build/'job.abcdef').mkdir()
+        found = temporary_scan.discover(self.env,{},set())
+        self.assertIn(self.env.build/'job.abcdef',found)
+        tags={}
+        nonce=os.urandom(16)
+        process_probe.mark(tags,nonce,str(checkout/'main.py'),1,self.env.scopes())
+        self.assertIn(process_probe.token(nonce,str(checkout)),tags)
+        self.assertNotIn(process_probe.token(nonce,str(self.a)),tags)
+        for spec in ({'root':'/'},{'root':'/etc/foo'},{'root':'/home/../data'},
+                     {'root':str(self.a),'paths':{'runtime':'workspace/tmp'}}):
+            with self.assertRaises(ValueError):
+                paths.resolve(spec)
+        link=self.a/'linked'
+        link.symlink_to(checkout)
+        with self.assertRaises(ValueError):
+            paths.resolve(dict(root=str(link)))
+
+    def test_preview_apply_history_stale_and_preservation(self):
+        self.prepare()
+        original=self.env.workspace/'private.txt'
+        original.write_text('preserve')
+        self.assertEqual(self.post(ENV,self.body,csrf=False).status_code,403)
+        self.assertEqual(self.post(ENV,dict(self.body,spec={'root':str(self.root)})).status_code,400)
+        self.assertEqual(self.post(ENV,dict(self.body,spec={'root':str(self.b),'paths':{'workspace':'unapproved'}})).status_code,400)
+        preview=self.post(ENV,self.body).json
+        self.assertEqual(len(preview['changes']),6)
+        self.assertEqual(self.post(ENV,dict(self.body,action='apply',proof='bad')).status_code,409)
+        apply=dict(self.body,action='apply',proof=preview['proof'])
+        result=self.post(ENV,apply)
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertEqual(result.json['revision'],2)
+        self.assertEqual(self.post(ENV,apply).status_code,409)
+        self.assertEqual(original.read_text(),'preserve')
+        old=result.json['history'][0]['spec']
+        back=dict(self.body,spec=old,revision=2)
+        proof=self.post(ENV,back).json['proof']
+        self.assertEqual(self.post(ENV,dict(back,action='apply',proof=proof)).json['spec'],old)
+        self.app.config['NATIVE_OPERATIONS_ENABLED']=False
+        self.assertEqual(self.post(ENV,back).status_code,403)
+
+    def test_running_blocks_and_node_tracks_change(self):
+        self.prepare()
+        (self.station/'enabled').write_text('auto')
+        config=self.root/'node.json'
+        atomic_json(config,dict(state=str(self.station),runtime=str(self.env.build)))
+        with workstation.database(self.station,init=True) as db:
+            db.execute("INSERT INTO jobs(id,status) values('fixture','running')")
+        self.assertTrue(self.post(ENV,self.body).json['blocked'])
+        with workstation.database(self.station,write=True) as db:
+            db.execute("UPDATE jobs SET status='done'")
+        preview=self.post(ENV,self.body).json
+        reply=self.post(ENV,dict(self.body,action='apply',proof=preview['proof']))
+        self.assertEqual(reply.status_code,200,reply.json)
+        self.assertEqual(build_config.locations(config)[1],paths.layout(self.b).build)
+        self.assertTrue(read_json(self.station/'temporary-state.json')['inspection'])
+        self.assertFalse(directory_rules.view(self.station,{'environmentRevision':1})['current'])
+
+    def test_intents_only_and_busy(self):
+        self.prepare()
+        sha='a'*40
+        folder=private_directory(self.root/'state/updates')
+        atomic_json(folder/'status.json',dict(current=sha,heartbeat=int(time.time()),revision=0))
+        req=dict(action='check',current=sha,revision=0,target=sha)
+        with patch.dict(os.environ,XDOCKER_REVISION=sha):
+            self.assertTrue(self.client.get(UPDATES).json['online'])
+            self.assertEqual(self.post(UPDATES,dict(req,url='https://example.invalid')).status_code,400)
+            self.assertEqual(self.post(UPDATES,req,csrf=False).status_code,403)
+            self.assertEqual(self.post(UPDATES,req).status_code,202)
+            self.assertEqual(self.post(UPDATES,req).status_code,409)
+            self.assertEqual(read_json(folder/'request.json')['target'],sha)
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)
+        self.key=Ed25519PrivateKey.generate()
+        self.profile=dict(state=str(self.root/'state'),store=str(self.root/'versions'),kind='native',
+                          publicKey=base64.b64encode(self.key.public_key().public_bytes_raw()).decode(),
+                          allowInstall=True,unit='xdocker-fixture.service',port=19081,feed=str(self.root/'feed'))
+        self.worker=Updater(self.profile)
+        self.first=self.fixture(1)
+        self.second=self.fixture(2)
+
+    def fixture(self,n,extra=None):
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w') as z:
+            for name in release.REQUIRED:
+                z.writestr(name,b'fixture')
+            if extra:
+                z.writestr(extra,b'blocked')
+        sha=str(n)*40
+        tag=f'xdocker-stable-{n}-{sha}'
+        m=dict(repo=release.REPOSITORY,tag=tag,sha=sha,sequence=n,channel='stable',schema=1,
+               archive=release.digest(buf.getvalue()),requirements=release.digest(b'fixture'),
+               compatibility='admin-v1-no-migration',image='sha256:'+str(n)*64)
+        envelope=dict(manifest=m,signature=base64.b64encode(self.key.sign(release.canonical(m))).decode())
+        folder=self.root/'feed'/tag
+        folder.mkdir(parents=True)
+        (folder/release.ARCHIVE).write_bytes(buf.getvalue())
+        (folder/'release.json').write_text(json.dumps(envelope))
+        return envelope
+
+    def start(self):
+        m=self.worker.stage(self.first)
+        self.worker.link.symlink_to(m['sha'])
+        atomic_json(self.worker.state/'native-runtime.json',dict(schema=1,checkout=str(self.worker.link)))
+        atomic_json(self.worker.folder/'policy.json',dict(api.DEFAULT,mode='auto',start=0,end=23))
+
+    def test_trust_and_window(self):
+        self.assertTrue(api.in_window(dict(start=23,end=2),0))
+        self.assertFalse(api.in_window(dict(start=23,end=2),2))
+        with self.assertRaises(ValueError):
+            api.policy(dict(api.DEFAULT,channel='pinned',pin='main'))
+        with self.assertRaises(ValueError):
+            self.worker.stage(self.fixture(3,'../outside'))
+        with self.assertRaises(ValueError):
+            self.worker.stage(self.second,b'corrupt')
+        self.second['manifest']['channel']='development'
+        with self.assertRaises(InvalidSignature):
+            self.worker.stage(self.second)
+        self.assertFalse((self.root/'outside').exists())
+
+    def test_auto_and_explicit_rollback(self):
+        self.start()
+        w=self.worker
+        with patch.object(w,'run') as calls,patch.object(w,'health'),patch('xdocker_update.in_window',return_value=True):
+            w.tick()
+            self.assertEqual(w.current()['sha'],'2'*40)
+            calls.assert_called_once_with('systemctl','--user','restart','xdocker-fixture.service')
+            atomic_json(w.folder/'request.json',dict(action='rollback',revision=0,current='2'*40,target='1'*40,at=int(time.time())))
+            w.tick()
+            self.assertEqual(w.current()['sha'],'1'*40)
+            self.assertTrue(read_json(w.folder/'status.json')['held'])
+            w.tick()
+            self.assertEqual(calls.call_count,2)
+
+    def test_failed_health_restores_and_stops_auto(self):
+        self.start()
+        w=self.worker
+        def health(sha,*args):
+            if sha=='2'*40:
+                raise ValueError('unhealthy')
+        with patch.object(w,'run'),patch.object(w,'health',side_effect=health),patch('xdocker_update.time.sleep'), \
+                patch('xdocker_update.in_window',return_value=True),self.assertRaises(RuntimeError):
+            w.tick()
+        self.assertEqual(w.current()['sha'],'1'*40)
+        self.assertFalse((w.folder/'maintenance').exists())
+        self.assertFalse(w.journal.exists())
+        self.assertTrue(read_json(w.folder/'status.json')['held'])
+
+    def test_docker_only_admin_and_preserve_other_settings(self):
+        checkout=self.root/'checkout'
+        w=Updater(dict(self.profile,kind='docker',checkout=str(checkout),store=str(self.root/'docker'),
+                       state=str(checkout/'data/admin')))
+        w.env.parent.mkdir(parents=True)
+        w.env.write_text('EXTRA=preserve\nADMIN_IMAGE='+release.IMAGE+self.first['manifest']['image']+'\nADMIN_DEPLOY_REVISION='+'1'*40+'\n')
+        w.env.chmod(0o600)
+        with patch.object(w,'run') as calls,patch.object(w,'verify_image'),patch.object(w,'health'):
+            w.switch(w.stage(self.first),w.stage(self.second))
+            self.assertIn('EXTRA=preserve',w.env.read_text())
+            self.assertEqual(w.current()['sha'],'2'*40)
+            self.assertIn('--no-deps',calls.call_args.args)
+            self.assertEqual(calls.call_args.args[-1],'admin')

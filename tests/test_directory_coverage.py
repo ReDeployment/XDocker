@@ -155,7 +155,7 @@ class DirectoryCheck(unittest.TestCase):
         warnings = set()
         test = coverage.Coverage(self.data,warnings)
         with patch.object(coverage.os,'getuid',return_value=1000),patch.object(coverage,'boundary_stat',return_value=self.info), \
-                patch.object(coverage,'supplement',side_effect=[result] if isinstance(result,list) else result) as probe_request:
+                patch.object(probe,'ROOT',self.data),patch.object(coverage,'supplement',side_effect=[result] if isinstance(result,list) else result) as probe_request:
             self.assertTrue(test.boundary(self.output,row))
             self.assertTrue(test.boundary(self.output,row))  # Multiple discovery passes.
             for key in ('config','postgres','uploads','logs','runtime'):

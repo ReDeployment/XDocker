@@ -15,6 +15,7 @@ from directory_coverage import PROTECTED, INHERITED, PARTIAL_PARENT
 from review_access import catalog
 import powerx_evidence
 from temporary_resources import grouped
+from workstation_paths import layout
 
 ERRORS = (OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error)
 PENDING = ('verify', 'issue')
@@ -22,15 +23,7 @@ MAX_UNSEEN = 500
 
 
 def area_of(path, data):
-    build = data/'runtime'/('home-build-'+str(os.getuid()))
-    if path.is_relative_to(build):
-        return 'build'
-    if path.is_relative_to(data/'backups/migrations'):
-        return 'migrations'
-    for scope in ('workspace', 'runtime', 'worktrees'):
-        if path.is_relative_to(data/scope):
-            return scope
-    return None
+    return layout(data).scope(path)
 
 
 def inspect(row, scope, info, owner, ready, data=Path('/data')):
@@ -161,7 +154,7 @@ def prepare(state, scanner, result, source, extra, config, previous):
         rows, ready = deepcopy(result['rows']), False
     if not ready and 'build' in scopes:
         warnings.add('资源登记不可用，构建目录待核实')
-    grouped(rows, index)
+    grouped(rows, index, scanner.data)
     rows = [row for row in rows if area_of(Path(row['path']), scanner.data) in scopes]
     metadata = Metadata(scanner, scopes, checks, warnings)
     extras = metadata.collect()
@@ -191,7 +184,7 @@ def prepare(state, scanner, result, source, extra, config, previous):
             add_item(items, row, area, rule, result_type, owner, hint, exceptions, counts)
     supplement = [dict(path=str(p), identity=ident, parent='', id='', job=None)
                   for p, (_, _, ident) in extras.items()]
-    grouped(supplement, index)
+    grouped(supplement, index, scanner.data)
     for row in supplement:
         scope, rule, _ = extras[Path(row['path'])]
         status = {'source':'ok', 'archive':'issue', 'cache':'issue'}.get(rule, 'verify')

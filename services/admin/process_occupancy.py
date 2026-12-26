@@ -61,7 +61,8 @@ def label(proc):
 
 
 class References(defaultdict):
-    def __init__(self):
+    def __init__(self, scopes=None):
+        self.scopes = scopes or probe.SCOPES
         super().__init__(set)
         self.tags = {}
         self.labels = {}
@@ -95,6 +96,9 @@ class References(defaultdict):
         blocked = blocked[:probe.LIMIT]
         requested = [(pid, tick) for pid, tick, _ in blocked]
         try:
+            # An installed privileged helper only covers its pinned host paths.
+            if any(not p.startswith(probe.SCOPES) for p in self.scopes):
+                raise PermissionError
             salt, rows = supplement(requested)
         except FileNotFoundError:
             self.summary['helper'] = 'absent'
@@ -137,7 +141,8 @@ class References(defaultdict):
                         self.summary['gone'] += 1
                     continue
                 self.labels[pid] = label(proc)
-                denied = probe.inspect(proc, nonce, tags)
+                denied = (probe.inspect(proc, nonce, tags) if self.scopes == probe.SCOPES
+                          else probe.inspect(proc, nonce, tags, self.scopes))
                 if probe.identity(proc)[0] != tick or proc.stat().st_uid != uid:
                     self.detail(pid, 0, 'changed')
                 elif denied:
@@ -171,7 +176,7 @@ def matched(refs, path):
 
 def covered(refs, path):
     # Never treat an out-of-scope lookup as evidence that a live target is idle.
-    return not isinstance(refs, References) or (str(path).startswith(probe.SCOPES) and '..' not in path.parts)
+    return not isinstance(refs, References) or (str(path).startswith(refs.scopes) and '..' not in path.parts)
 
 
 def mark_directory(refs, path, row):

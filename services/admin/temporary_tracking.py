@@ -2,6 +2,7 @@
 from contextlib import closing, contextmanager
 import hashlib
 import os
+from workstation_paths import layout
 from pathlib import Path
 import re
 import sqlite3
@@ -171,7 +172,7 @@ def reconcile(state, scanner, report, started):
     missing = []
     for name, identity in pending:
         path = Path(name)
-        if (not path.is_relative_to(scanner.data) or '..' in path.parts or
+        if (not layout(scanner.data).scope(path) or '..' in path.parts or
                 extra_mount(scanner.data,path,scanner.mounts)):
             continue
         try:

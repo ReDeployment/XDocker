@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import time
 
+from workstation_paths import layout, load
 from host_metrics import read_json, atomic_json
 
 VERSION = 1
@@ -24,7 +25,7 @@ def standard_task_tree(path, common, data=Path('/data')):
     repo = Path(common)
     tree = Path(path)
     return (repo.name == '.git' and bool(repo.parent.name) and '..' not in tree.parts
-            and tree.parent == data/'worktrees'/repo.parent.name)
+            and tree.parent == layout(data).worktrees/repo.parent.name)
 
 
 def require(condition, message='请检查目录规范的参数'):
@@ -98,14 +99,15 @@ def view(state, inventory):
     records = index(state)
     report = snapshot(state, records)
     now = int(time.time())
-    current = bool(report and report['revision'] == inventory.get('revision')
+    env = load(state)
+    current = bool(inventory.get('environmentRevision',0) == env.revision and report and report['revision'] == inventory.get('revision')
                    and report['version'] == VERSION and report['policy'] == saved['revision']
                    and 0 <= now-report['at'] <= 6*3600+900
                    and not any(report['at'] < e['until'] <= now for e in saved['exceptions']))
     failed = bool(inventory.get('directoryExpected') and
                   (not report or report['revision'] != inventory.get('revision')))
     return dict(report=report, current=current, failed=failed, settings=saved, history=records,
-                root='/data', build='home-build-'+str(os.getuid()), version=VERSION)
+                root=str(env.root), paths=env.paths(), build=env.build.name, version=VERSION)
 
 
 def change(state, body, now=None):
@@ -144,7 +146,7 @@ def change(state, body, now=None):
             require(len(remaining) < 100, '请先撤销已到期或不用的例外')
             # Only use a server-supplied, reviewed item. A replaced directory cannot inherit an exception.
             from temporary_scan import directory, extra_mount, fingerprint, mountpoints
-            require(not extra_mount(Path('/data'), Path(row['path']), set(mountpoints())),
+            require(not extra_mount(load(state), Path(row['path']), set(mountpoints())),
                     '原路径有额外挂载，请重新核实')
             with directory(Path(row['path'])) as fd:
                 require(digest(fingerprint(os.fstat(fd))) == row['observation'], '原目录已变化，请重新体检')

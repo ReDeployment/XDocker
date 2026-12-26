@@ -59,6 +59,10 @@ static/**
 !static/build_config.css
 !static/build_config.js
 !workstation.py
+!workstation_paths.py
+!system_updates.py
+!static/system_settings.js
+!static/system_settings.css
 !temporary_resources.py
 !temporary_scan.py
 !process_probe.py

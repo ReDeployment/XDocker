@@ -1,0 +1,86 @@
+// Real Admin shell with intercepted requests. No listening ports or real updates.
+'use strict';
+const {chromium}=require('playwright-core');
+const assert=require('node:assert/strict');
+const base='services/admin/static/';
+const fallback={csrf:'test',revision:'0'.repeat(40),engine:{Version:'none'},jobs:[],events:[],instances:[],services:[],sites:[],certificates:[],notifications:[],projects:[]};
+const routeRoot='http://xdocker.test/';
+(async()=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true,args:['--no-proxy-server','--disable-dev-shm-usage']});
+  try{
+    for(const width of [1440,390,320]){
+      const page=await browser.newPage({viewport:{width,height:850},serviceWorkers:'block'});
+      page.setDefaultTimeout(6000);
+      const errors=[];
+      page.on('pageerror',e=>errors.push(e.message));
+      const click=s=>page.locator(s).first().click();
+      const wait=s=>page.locator(s).first().waitFor({state:'visible'});
+      let fail=true,apply=0,checked=0;
+      const env={enabled:true,writable:true,spec:{root:'/home/apple',paths:{}},revision:1,history:[],mounts:[],
+        paths:{workspace:'/home/apple/workspace',build:'/home/apple/runtime/home-build-1000'},exists:{workspace:true},allowed:['/home/apple','/srv/xdocker']};
+      const update={online:true,writable:true,current:'a'.repeat(40),policy:{mode:'notify',pin:'',channel:'stable',revision:0,start:2,end:4},status:{installable:true},pending:''};
+      await page.route('**/*',async route=>{
+        const req=route.request(),path=new URL(req.url()).pathname;
+        if(path==='/')return route.fulfill({path:base+'index.html'});
+        if(path.startsWith('/assets/'))return route.fulfill({path:base+path.slice(8)});
+        const body=req.method()==='POST'?req.postDataJSON():{};
+        if(path==='/api/resources/environment'){
+          if(fail){fail=false;return route.fulfill({status:503,json:{error:'fixture'}});}
+          if(body.action==='preview')return route.fulfill({json:{changes:[{key:'workspace',before:env.paths.workspace,after:'/srv/xdocker/workspace'}],blocked:[],message:'保留旧文件',proof:'preview'}});
+          if(body.action==='apply'){
+            assert.equal(body.proof,'preview');apply++;
+            env.history.push({spec:env.spec,revision:1,at:1234567});env.spec=body.spec;env.revision++;env.paths.workspace='/srv/xdocker/workspace';
+          }
+          return route.fulfill({json:env});
+        }
+        if(path==='/api/resources/system-updates'){
+          if(body.action==='policy')update.policy=body.values;
+          if(body.action==='check'){checked++;update.status.checked=1234567;}
+          return route.fulfill({json:update});
+        }
+        return route.fulfill({json:fallback});
+      });
+      async function layout(){
+        const m=await page.evaluate(()=>{
+          const top=document.querySelector('.workspace header').getBoundingClientRect().bottom;
+          const start=document.querySelector('.system-settings').getBoundingClientRect().top;
+          const p=document.querySelector('.system-settings .panel').getBoundingClientRect();
+          return {width:innerWidth,scroll:document.documentElement.scrollWidth,gap:Math.round(start-top),first:Math.round(p.top)};
+        });
+        console.log(m);assert.equal(m.width,m.scroll);assert(m.first<500&&m.gap<100);
+      }
+      async function navigate(key){
+        const toggle=page.locator('#sync-nav-toggle');
+        if(await toggle.isVisible()&&await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
+        const link=page.locator('.sidebar [data-tab="'+key+'"]');
+        if(!await link.isVisible())await link.evaluate(b=>b.closest('details').open=true);
+        await link.click();
+      }
+      await page.goto(routeRoot+'#environment');
+      await click('[data-system-action=retry]');await wait('[data-system-action=edit]');
+      await layout();
+      await click('[data-system-action=edit]');
+      await page.selectOption('[data-sys-root]',{label:'/srv/xdocker'});
+      await page.fill('[data-sys-path=workspace]','workspace');
+      await click('#view-environment-history');await click('#view-environment-edit');
+      assert.equal(await page.inputValue('[data-sys-path=workspace]'),'workspace');
+      await click('[data-system-action=preview]');await click('[data-system-action=apply]');
+      await wait('[data-system-action=edit]');assert.equal(apply,1);
+      await click('#view-environment-history');await click('[data-system-action=restore-0]');
+      assert.equal(await page.inputValue('[data-sys-root]'),'/home/apple');
+      await navigate('updates');await wait('[data-system-action=check]');await layout();
+      await click('[data-system-action=check]');await wait('[data-system-action=check]:enabled');assert.equal(checked,1);
+      await click('#view-updates-policy');
+      await page.selectOption('[data-sys-setting=mode]','auto');
+      const rects=await page.locator('.sys-fields input,.sys-fields select').evaluateAll(nodes=>nodes.map(n=>{const r=n.getBoundingClientRect();return [r.top,r.bottom,r.height];}));
+      assert.equal(new Set(rects.map(r=>r[2])).size,1);
+      if(width>760){assert.deepEqual(rects[0],rects[1]);assert.deepEqual(rects[2],rects[3]);}
+      await page.fill('[data-sys-setting=start]','23');await click('#view-updates-history');await click('#view-updates-policy');
+      assert.equal(await page.inputValue('[data-sys-setting=start]'),'23');
+      page.once('dialog',dialog=>dialog.accept());
+      await click('[data-system-action=policy]');await wait('[data-system-action=check]');
+      assert.equal(update.policy.start,23);
+      assert.deepEqual(errors,[]);await page.close();
+    }
+  }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1});

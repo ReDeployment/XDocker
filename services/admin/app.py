@@ -31,6 +31,8 @@ from resource_monitor import register_resources
 from service_hub_api import register_service_hub
 from code_sync_api import register_code_sync
 from workstation import register_workstation
+from workstation_paths import register_environment
+from system_updates import register_updates, running
 from temporary_resources import register_temporary
 from build_config import register_build_config
 from source_protection_api import register_source_protection
@@ -173,6 +175,8 @@ def create_app(settings=None, docker=None):
     register_code_sync(app,state,audit)
     register_source_protection(app,state,audit)
     register_workstation(app,state,audit)
+    register_environment(app,state,audit)
+    register_updates(app,state,audit)
     register_temporary(app,state,audit)
     register_build_config(app,state,audit)
 
@@ -191,6 +195,8 @@ def create_app(settings=None, docker=None):
             row = connection.execute('SELECT * FROM sessions WHERE hash=? AND expires>?', (digest, time.time())).fetchone()
         if not row:
             return jsonify(error='请先登录管理控制台。'), 401
+        if request.method == 'POST' and request.path != '/api/logout' and (state/'updates/maintenance').exists():
+            return jsonify(error='管理端正在更新，请稍后刷新'),503
         g.session_hash = digest
         g.csrf = row['csrf']
         if request.method == 'POST' and not hmac.compare_digest(request.headers.get('X-CSRF-Token', ''), g.csrf):
@@ -222,7 +228,9 @@ def create_app(settings=None, docker=None):
 
     @app.get('/healthz')
     def health():
-        return jsonify(status='ok')
+        response = jsonify(status='ok')
+        response.headers['X-XDocker-Revision'] = running()
+        return response
 
     @app.post('/api/login')
     def login():

@@ -1,0 +1,20 @@
+.system-settings{min-width:0;overflow-wrap:anywhere}
+.system-settings .panel-head{align-items:center;flex-wrap:wrap;gap:12px}
+.system-settings .panel-head p{overflow-wrap:anywhere}
+.system-settings .panel{padding-bottom:16px}
+.system-settings .panel>:is(.actions,details,.sys-preview,.muted,p){margin:14px 18px 0}
+.system-settings .actions{justify-content:flex-end;flex-wrap:wrap}
+.system-settings .sys-row{display:grid;grid-template-columns:minmax(7em,20%) minmax(0,1fr) minmax(6em,26%);align-items:center;gap:12px;margin:0 18px;padding:14px 0;border-bottom:1px solid #e2e8f0}
+.system-settings .sys-row small{color:#526278}
+.system-settings .sys-row strong{font-weight:500}
+.system-settings .sys-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;border:none;padding:18px 18px 0;min-width:0;margin:0}
+.system-settings .sys-fields label{display:grid;align-content:end;gap:7px;min-width:0}
+.system-settings .sys-wide{grid-column:1/-1}
+.system-settings .sys-fields :is(select,input){box-sizing:border-box;width:100%;min-width:0;height:40px;padding:0 10px;border:1px solid #acb9c8;background:white;color:#152a43;border-radius:8px}
+.system-settings .sys-error{margin:0 0 12px;padding:10px 14px;border-radius:8px;background:#fff4da;color:#744506}
+.system-settings summary{cursor:pointer}
+@media(max-width:760px){
+  .system-settings .sys-fields,.system-settings .sys-row{grid-template-columns:minmax(0,1fr);gap:8px}
+  .system-settings .sys-fields{gap:14px}
+  .system-settings .sys-row button{justify-self:start}
+}

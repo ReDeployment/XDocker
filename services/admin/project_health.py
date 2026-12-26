@@ -14,9 +14,11 @@ import source_scope
 from source_protection_api import project_rows
 from temporary_resources import grouped, review_clues
 from workstation import database, enabled
+from workstation_paths import layout, load
 
 
-def location(row):
+def location(row, data=Path('/data')):
+    env = layout(data)
     raw = row.get('directory')
     if not raw:
         return dict(state='unset')
@@ -25,17 +27,16 @@ def location(row):
     if resolved is None:
         result = dict(state='unavailable')
         # A common older layout omitted X. Suggest an existing repository only.
-        root = Path('/data/workspace')
-        if path.is_relative_to(root) and '..' not in path.parts and path.parts[3:4] != ('X',):
+        root = env.workspace
+        if path.is_relative_to(root) and '..' not in path.parts and path.relative_to(root).parts[:1] != ('X',):
             candidate = root / 'X' / path.relative_to(root)
             if host_directory(str(candidate)) == candidate and (candidate/'.git').exists():
                 result['candidate'] = str(candidate)
         return result
-    zone = next((z for z in ('workspace', 'runtime', 'worktrees', 'backups')
-                 if resolved.is_relative_to('/data/'+z)), 'other')
+    zone = env.scope(resolved) or ('backups' if resolved.is_relative_to(env.backups) else 'other')
     state = 'valid'
-    if zone in ('worktrees', 'backups') or resolved.parent == Path('/data') or (
-            zone == 'runtime' and re.match(r'^home-build-\d+$', resolved.parts[3])) or (
+    if zone in ('worktrees','backups','build','migrations') or resolved.parent == env.root or (
+            zone == 'runtime' and re.match(r'^home-build-\d+$', str(resolved.relative_to(env.runtime)).split('/')[0])) or (
             row['delivery'] == 'source' and zone != 'workspace'):
         state = 'layout'
     elif path != resolved:
@@ -69,7 +70,9 @@ def linked_instance(runtime, deployment):
         return
 
 
-def source_locations(projects, paths):
+def source_locations(projects, paths, env=None):
+    run = env.runtime if env else RUNTIME
+    core = str(env.workspace/'X/PowerX/Core/PowerX') if env else CORE_REPO
     """Keep observed links, known legacy names and suggested targets separate."""
     for project in projects:
         key = project['id']
@@ -88,21 +91,21 @@ def source_locations(projects, paths):
         # Only an explicit historical binding identifies a renamed product.
         # Never strip suffixes or guess an id from a host or display name.
         stable = 'powerx' if legacy else key
-        runtime = RUNTIME/key
+        runtime = run/key
         instance = linked_instance(runtime, deployment)
         loc.update(runtime=str(runtime), linked=bool(instance), instance=instance)
         if legacy:
             target = deployment.parent/stable
             loc['naming'] = dict(project=stable, deployment=str(target),
-                                 instance=str(target/'instances/default'), runtime=str(RUNTIME/stable))
+                                 instance=str(target/'instances/default'), runtime=str(run/stable))
         if stable == 'powerx':
-            loc.update(integration='develop', expectedSource=CORE_REPO, taskRoot='/data/worktrees/PowerX')
+            loc.update(integration='develop', expectedSource=core, taskRoot=str((env or layout()).worktrees/'PowerX'))
             if (instance and (not legacy or Path(instance).name == key)
-                    and host_directory(CORE_REPO) == Path(CORE_REPO) and (Path(CORE_REPO)/'.git').is_dir()):
-                loc['source'] = CORE_REPO
+                    and host_directory(core) == Path(core) and (Path(core)/'.git').is_dir()):
+                loc['source'] = core
 
 
-def bind_inventory(backup, paths):
+def bind_inventory(backup, paths, data=Path('/data')):
     """Only project exact roots and their Git siblings, never the host inventory."""
     rows = backup.pop('rows')
     by_common = defaultdict(list)
@@ -125,7 +128,7 @@ def bind_inventory(backup, paths):
         for directory in by_common[common]:
             r = rows[directory]
             main = directory+'/.git' == common
-            standard = directory_rules.standard_task_tree(directory, common)
+            standard = directory_rules.standard_task_tree(directory, common, data)
             trees.append(dict(path=directory, main=main, standard=standard,
                               **{k: r.get(k) for k in ('upstreamAhead', 'upstreamBehind', 'staged', 'modified', 'new')},
                               **{k: r[k] for k in ('branch', 'head', 'ahead', 'changed', 'upstream',
@@ -201,7 +204,7 @@ def directory_findings(root, index, projects):
     if not view['current']:
         return None
     rows = inventory['rows']
-    grouped(rows, index)
+    grouped(rows, index, load(root))
     members = index['org']['members']
     active = [dict(id=p['id'], group=members.get(p['id'], '_none')) for p in projects if p['enabled']]
     report = view['report']
@@ -248,8 +251,9 @@ def assessment(state, data):
     root = Path(state)/'workstation'
     projects = data['project_groups']
     index = data['identity']
-    result = dict(at=now, paths={p['id']: location(p) for p in projects})
-    source_locations(projects, result['paths'])
+    env = load(root)
+    result = dict(at=now, environment=env.paths(), paths={p['id']: location(p,env) for p in projects})
+    source_locations(projects, result['paths'], env)
     result['hints'] = {}
     try:
         records = read_progress(Path(state)/'service-hub')
@@ -266,7 +270,7 @@ def assessment(state, data):
             # An unavailable source must not turn everything green or break project editing.
             result[name] = None
     if result['backup']:
-        bind_inventory(result['backup'], result['paths'])
+        bind_inventory(result['backup'], result['paths'], env)
     if result['tasks'] is None:
         result['hints'] = {}
     return result

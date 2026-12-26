@@ -71,7 +71,10 @@ def project_component(name):
 class Metadata:
     """Inspect only predefined positions. Do not traverse other disks or symlinks."""
     def __init__(self, scanner, scopes, checks, warnings):
+        from workstation_paths import layout
         self.data, self.mounts = scanner.data, scanner.mounts
+        env = layout(scanner.data)
+        self.migrations = env.migrations
         self.scopes, self.checks = scopes, checks
         self.warnings = warnings
         self.probes = 0
@@ -79,12 +82,12 @@ class Metadata:
         self.known = {Path(r['path']) for r in scanner.rows}
         self.by_path = scanner.projects
         self.projects = {Path(k) for k, v in scanner.projects.items() if v.get('category')=='project'
-                         and Path(k).is_relative_to(self.data/'workspace') and '..' not in Path(k).parts
-                         and Path(k) not in (self.data/'workspace',self.data/'workspace/X')
-                         and all(project_component(name) for name in Path(k).relative_to(self.data).parts)}
-        self.workspace = self.data/'workspace'
-        self.runtime = self.data/'runtime'
-        self.build = self.runtime/('home-build-'+str(os.getuid()))
+                         and Path(k).is_relative_to(env.workspace) and '..' not in Path(k).parts
+                         and Path(k) not in (env.workspace,env.workspace/'X')
+                         and all(project_component(name) for name in env.relative(Path(k)).parts)}
+        self.workspace = env.workspace
+        self.runtime = env.runtime
+        self.build = env.build
         self.extras = {}
 
     def allowed(self, path):
@@ -166,7 +169,7 @@ class Metadata:
 
     def archives(self):
         # Count compliant archives without retaining a list of their names.
-        for project in self.children(self.data/'backups/migrations'):
+        for project in self.children(self.migrations):
             for path in self.children(project):
                 if archive_name(path.name):
                     if self.allowed(path):

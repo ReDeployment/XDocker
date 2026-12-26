@@ -15,6 +15,7 @@ from temporary_scan import directory, discover, extra_mount, fingerprint, mountp
 from temporary_scope import (candidate, configured, file_type, safe_name, safe_directory, STAGING, AVOID,
                              ARCHIVE_LEVELS, boundary_type, summary_group, summary_parent, visible_file)
 from workstation import enabled
+from workstation_paths import layout, load
 
 CLOSE_WRITE, FROM, TO, CREATE, DELETE = 8, 64, 128, 256, 512
 DELETE_SELF, MOVE_SELF, UNMOUNT, OVERFLOW, IGNORED = 1024, 2048, 8192, 16384, 32768
@@ -78,7 +79,7 @@ class Observer:
 
     def attach(self,p,roles,parent='',depth=0,catch=False,verified=None):
         if (extra_mount(self.data,p,self.mounts)
-                or not p.is_relative_to(self.data) or '..' in p.parts or depth>4):
+                or not layout(self.data).scope(p) or '..' in p.parts or depth>4):
             return
         try:
             with directory(p) as fd:
@@ -309,7 +310,7 @@ class Observer:
         self.flush()
 
 
-def watch(state,stopping,data=Path('/data')):
+def watch(state,stopping,data=None):
     """Run inside --collect. A disabled workstation never creates a watcher or an index."""
     while not stopping.is_set():
         if not enabled(state):
@@ -318,9 +319,12 @@ def watch(state,stopping,data=Path('/data')):
         observer = None
         try:
             tracking.start(state)
-            observer = Observer(state,data)
+            active = data or load(state)
+            observer = Observer(state,active)
             refresh = heartbeat = 0
             while not stopping.is_set() and enabled(state):
+                if data is None and active != load(state):
+                    break
                 now = time.monotonic()
                 if now>=refresh or observer.rebuild and now>=refresh-110:
                     observer.refresh()

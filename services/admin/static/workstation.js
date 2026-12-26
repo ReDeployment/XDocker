@@ -59,7 +59,7 @@ function stationOverview(d){
     ${metric('可用内存',stationSize(s.free),`CPU 使用率 ${s.cpu}%`)}
     ${metric('平均磁盘响应',s.ready?s.latency.toFixed(2)+' ms':'计算中',`近一分钟完全阻塞 ${s.psi}%`)}
     ${metric('磁盘写入',s.seconds?stationSize(s.wr/s.seconds)+'/s':'计算中','待写回 '+stationSize(s.dirty))}
-    ${metric('数据分区',s.disks['/data']+'%',`系统分区 ${s.disks['/']}%`)}</div>`);
+    ${metric('磁盘最高占用',Math.max(...Object.values(s.disks))+'%',Object.entries(s.disks).map(([p,v])=>esc(p)+' '+v+'%').join(' · '))}</div>`);
   const slots=Object.entries(stationKinds).map(([key,label])=>{
     const live=count('running',key);
     const full=key==='test'?live>=d.policy.tests:running>count('running','test');

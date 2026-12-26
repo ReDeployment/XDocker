@@ -1,0 +1,370 @@
+"""One tick of a user-owned, independent systemd timer. Never import the active release."""
+import argparse
+import base64
+from contextlib import closing
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'services/admin'))
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from host_metrics import private_directory, atomic_json, read_json
+from system_updates import guard, read, policy, DEFAULT, ACTIONS, in_window
+from workstation_paths import blockers, lock
+from xdocker_release import check, verify, unpack, digest, ARCHIVE, LIMIT, REPOSITORY, SHA, IMAGE
+
+
+def fetch(url, limit):
+    with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'XDocker-updater/1'}),timeout=20) as r:
+        check(r.geturl().startswith('https://'), '下载来源不安全')
+        data = r.read(limit+1)
+    check(len(data)<=limit, '下载超出上限')
+    return data
+
+
+def probe(port, path, header, status=200, host='127.0.0.1'):
+    with closing(http.client.HTTPConnection('127.0.0.1',port,timeout=3)) as client:
+        client.request('GET',path,headers={'Host':host})
+        response = client.getresponse()
+        check(response.status==status and response.getheader(header), '健康检查失败')
+        return response.getheader(header)
+
+
+def replace_file(path, content):
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
+        f.write(content)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name,path)
+
+
+class Updater:
+    def __init__(self, profile):
+        self.cfg = profile
+        self.state = private_directory(Path(profile['state']))
+        self.base = private_directory(Path(profile['store']))
+        self.folder = private_directory(self.state/'updates')
+        self.native = profile['kind']=='native'
+        check(profile['kind'] in ('native','docker') and self.state!=self.base
+              and not self.base.is_relative_to(self.state) and not self.state.is_relative_to(self.base),
+              '更新归档与运行状态须分开')
+        self.key = Ed25519PublicKey.from_public_bytes(base64.b64decode(profile['publicKey'],validate=True))
+        self.link = self.base/'current'
+        if self.native:
+            check(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.@-]*\.service',profile['unit']), '服务名不合法')
+        else:
+            self.checkout = Path(profile['checkout'])
+            check(self.state==self.checkout/'data/admin' and self.checkout.resolve()==self.checkout, '实例路径不匹配')
+            self.env = self.checkout/'services/admin/.env'
+        self.journal = self.base/'switch.json'
+
+    def run(self,*args):
+        return subprocess.run(args, check=True, timeout=240, cwd=None if self.native else self.checkout,
+                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True).stdout.strip()
+
+    def asset(self,tag,name,limit):
+        check(re.fullmatch(r'xdocker-(stable|beta|development)-[0-9]+-'+SHA,tag), '版本号不合法')
+        if self.cfg.get('feed'):
+            data = (Path(self.cfg['feed'])/tag/name).read_bytes()
+            check(len(data)<=limit, '本地包过大')
+            return data
+        return fetch(f'https://github.com/{REPOSITORY}/releases/download/{tag}/{name}',limit)
+
+    def discover(self,values,installed):
+        if self.cfg.get('feed'):
+            tags = [p.name for p in Path(self.cfg['feed']).iterdir()]
+        else:
+            entries = json.loads(fetch(f'https://api.github.com/repos/{REPOSITORY}/releases?per_page=100',8*1024**2))
+            tags = [e['tag_name'] for e in entries if not e['draft']]
+        channel = values['channel']
+        matches = []
+        for tag in tags:
+            match = re.fullmatch(r'xdocker-(stable|beta|development)-([0-9]{1,18})-('+SHA+')',tag)
+            if match and (match[3]==values['pin'] if channel=='pinned' else match[1]==channel):
+                matches.append((int(match[2]),tag))
+        if not matches:
+            check(channel!='pinned', '未找到已签名的指定版本')
+            return None
+        seq,tag = max(matches)
+        envelope = json.loads(self.asset(tag,'release.json',16384))
+        m = verify(envelope,self.key)
+        check(m['tag']==tag and (self.native or m['image']), '渠道或镜像不兼容')
+        if seq<=installed['sequence'] or m['sha']==installed['sha']:
+            check(channel!='pinned' or m['sha']==installed['sha'], '降级仅允许回退至上一版本')
+            return None
+        check(not self.native or installed['requirements']==m['requirements'], '依赖变化，需人工验证')
+        atomic_json(self.base/'candidate.json',envelope)
+        return m
+
+    def release(self,sha):
+        check(isinstance(sha,str) and re.fullmatch(SHA,sha), '提交不合法')
+        m = verify(read_json(self.base/(sha+'.json')),self.key)
+        check(m['sha']==sha, '版本记录不匹配')
+        return m
+
+    def stage(self,envelope,blob=None):
+        m = verify(envelope,self.key)
+        sha = m['sha']
+        check(shutil.disk_usage(self.base).free>256*1024**2, '更新空间不足')
+        if self.native:
+            if blob is None:
+                blob = self.asset(m['tag'],ARCHIVE,LIMIT)
+            path = self.base/sha
+            with tempfile.TemporaryDirectory(dir=self.base) as staging:
+                tmp = Path(staging)
+                unpack(blob,m,tmp)
+                if path.exists():
+                    self.compare(path,tmp)
+                else:
+                    os.rename(tmp,path)
+            replace_file(self.base/(sha+'.zip'),blob)
+        else:
+            check(m['image'], '此版本未发布镜像')
+            self.run('docker','pull',IMAGE+m['image'])
+            self.verify_image(m)
+        atomic_json(self.base/(sha+'.json'),envelope)
+        return m
+
+    @staticmethod
+    def compare(path,tmp):
+        check(not path.is_symlink() and path.is_dir(), '版本目录不安全')
+        def inventory(root):
+            rows = {}
+            for p in root.rglob('*'):
+                check(not p.is_symlink() and (p.is_file() or p.is_dir()), '版本目录含额外链接')
+                if p.is_file():
+                    rows[p.relative_to(root)] = digest(p.read_bytes())
+            return rows
+        check(inventory(path)==inventory(tmp), '版本目录有额外配置或修改，请人工核对')
+
+    def verify_image(self,m):
+        revision = self.run('docker','image','inspect','--format',
+                            '{{index .Config.Labels "org.opencontainers.image.revision"}}',IMAGE+m['image'])
+        check(revision==m['sha'], '镜像提交不匹配')
+
+    def verify_files(self,m):
+        if self.native:
+            with tempfile.TemporaryDirectory(dir=self.base) as tmp:
+                unpack((self.base/(m['sha']+'.zip')).read_bytes(),m,Path(tmp))
+                self.compare(self.base/m['sha'],Path(tmp))
+        else:
+            self.verify_image(m)
+
+    def current(self):
+        if self.native:
+            check(self.link.is_symlink() and self.link.resolve(strict=True).parent==self.base, '非托管安装')
+            sha = self.link.resolve().name
+            check(read_json(self.state/'native-runtime.json')['checkout']==str(self.link), '实例登记不符')
+        else:
+            check(not self.env.is_symlink() and not self.env.stat().st_mode&0o077, '部署配置权限不安全')
+            text = self.env.read_text()
+            sha, = re.findall('^ADMIN_DEPLOY_REVISION=('+SHA+')$',text,re.M)
+            image, = re.findall('^ADMIN_IMAGE=(.*)$',text,re.M)
+            check(image==IMAGE+self.release(sha)['image'], '当前部署未锁定镜像摘要')
+        return self.release(sha)
+
+    def health(self,sha,plan=None):
+        check(probe(self.cfg['port'],'/healthz','X-XDocker-Revision')==sha, '运行版本不符')
+        if self.cfg.get('gateway'):
+            gateway = self.cfg['gateway']
+            actual = probe(gateway['port'],'/__xdocker_gateway_status','X-XDocker-Plan',204,gateway['host'])
+            check(not plan or actual==plan,'网关配置已变化')
+            return actual
+
+    def activate(self,m,plan):
+        if self.native:
+            temp = self.base/('next-'+os.urandom(8).hex())
+            temp.symlink_to(m['sha'])
+            os.replace(temp,self.link)
+            self.run('systemctl','--user','restart',self.cfg['unit'])
+        else:
+            text = self.env.read_text()
+            for key,value in [('ADMIN_IMAGE',IMAGE+m['image']),('ADMIN_DEPLOY_REVISION',m['sha'])]:
+                text,n = re.subn('^'+key+'=.*$',key+'='+value,text,flags=re.M)
+                check(n==1,'部署配置异常')
+            replace_file(self.env,text.encode())
+            self.run('sh','scripts/hosting.sh','compose','up','-d','--no-deps','--no-build',
+                     '--pull','never','--wait','--wait-timeout','120','admin')
+        for _ in range(30):
+            try:
+                self.health(m['sha'],plan)
+                return
+            except (OSError,ValueError,http.client.HTTPException):
+                time.sleep(2)
+        raise RuntimeError('管理端未能恢复')
+
+    def backup(self):
+        path = Path(tempfile.mkdtemp(prefix='before-',dir=self.base))
+        for name in ('admin.sqlite3','registry.sqlite3','workstation/usage.sqlite3','workstation/resources.sqlite3'):
+            src = self.state/name
+            if src.is_file():
+                check(not src.is_symlink(),'数据库路径异常')
+                with closing(sqlite3.connect(src.as_uri()+'?mode=ro',uri=True)) as db:
+                    if name=='admin.sqlite3':
+                        check(not db.execute("select 1 from jobs where state='running' limit 1").fetchone(),'仍有管理任务')
+                    with closing(sqlite3.connect(path/src.name)) as target:
+                        db.backup(target)
+                        check(target.execute('pragma quick_check').fetchone()[0]=='ok','备份异常')
+        for src in [self.state/'workstation/environment.json',self.state/'native-runtime.json',
+                    self.state/'native-config/root.env' if self.native else self.env]:
+            if src.is_file():
+                check(not src.is_symlink(),'配置路径异常')
+                shutil.copyfile(src,path/src.name)
+        return path
+
+    def recover(self):
+        info = read_json(self.journal)
+        old = self.release(info['previous'])
+        self.verify_files(old)
+        self.activate(old,info['plan'])
+        self.journal.unlink()
+        (self.folder/'maintenance').unlink(missing_ok=True)
+
+    def switch(self,old,new):
+        check(self.cfg.get('allowInstall') is True, '主机未授权安装')
+        self.verify_files(old)
+        self.verify_files(new)
+        check(not self.native or old['requirements']==new['requirements'], '需要更新依赖')
+        plan = self.health(old['sha'])
+        gate = self.folder/'maintenance'
+        station = self.state/'workstation'
+        with lock(station):
+            check(not blockers(station), '仍有工作站任务')
+            check(self.current()==old, '当前版本已变更')
+            atomic_json(gate,dict(current=old['sha']))
+        try:
+            backup = self.backup()
+            atomic_json(self.journal,dict(previous=old['sha'],target=new['sha'],plan=plan,backup=str(backup)))
+            try:
+                self.activate(new,plan)
+                check(self.current()==new, '切换后部署配置不匹配')
+            except Exception:
+                self.recover()
+                raise
+            self.journal.unlink()
+        finally:
+            if not self.journal.exists():
+                gate.unlink(missing_ok=True)
+
+    def tick(self):
+        with guard(self.folder,'worker',False):
+            if self.journal.exists():
+                self.recover()
+                self.finish_recovery()
+                return
+            with guard(self.folder):
+                status = read(self.folder/'status.json',{})
+                if status.get('busy') or (self.folder/'maintenance').exists():
+                    (self.folder/'maintenance').unlink(missing_ok=True)
+                    self.finish_recovery()
+                    return
+                values = policy(read(self.folder/'policy.json',DEFAULT))
+                request = read(self.folder/'request.json',{})
+                if values['revision']!=status.get('revision'):
+                    for key in ('candidate','ready','checked','error','held'):
+                        status.pop(key,None)
+                status.update(busy=True,revision=values['revision'],installable=self.cfg.get('allowInstall') is True,
+                              kind=self.cfg['kind'])
+                atomic_json(self.folder/'status.json',status)
+            now = int(time.time())
+            action = request.get('action','')
+            try:
+                old = self.current()
+                self.health(old['sha'])
+                status.update(current=old['sha'],heartbeat=now)
+                if request:
+                    check(action in ACTIONS and request['current']==old['sha'] and request['revision']==values['revision']
+                          and 0<=now-request['at']<900,'请求已失效')
+                automatic = not request and not status.get('held') and values['mode']!='manual'
+                if automatic and now-status.get('checked',0)>=21600:
+                    action='check'
+                if action=='check':
+                    candidate = self.discover(values,old)
+                    status.update(candidate=candidate,checked=now,ready=None)
+                candidate = status.get('candidate')
+                if candidate and candidate['sha']==old['sha']:
+                    candidate=None
+                    status.update(candidate=None,ready=None)
+                if automatic and candidate and values['mode'] in ('download','auto') and not status.get('ready'):
+                    action='download'
+                if action in ('download','install'):
+                    envelope = read_json(self.base/'candidate.json')
+                    check(candidate and candidate==verify(envelope,self.key) and candidate['sequence']>old['sequence']
+                          and (not request or request['target']==candidate['sha']), '候选版本已变化')
+                    if action=='download':
+                        status['ready']=self.stage(envelope)['sha']
+                if (automatic and values['mode']=='auto' and status['installable'] and candidate
+                        and status.get('ready')==candidate['sha'] and in_window(values,time.localtime().tm_hour)):
+                    action='install'
+                if action in ('install','rollback'):
+                    target = status['previous'] if action=='rollback' else status['ready']
+                    check(target and target!=old['sha'] and (not request or request['target']==target), '目标不匹配')
+                    new = self.release(target)
+                    if action=='install':
+                        check(new==candidate and new['sequence']>old['sequence'], '候选版本失效')
+                    self.switch(old,new)
+                    status.update(previous=old['sha'],current=target,candidate=None,ready=None,held=action=='rollback')
+                if action:
+                    status['error']=''
+            except Exception as exc:
+                if isinstance(exc, ValueError) and exc.args and isinstance(exc.args[0],str) and exc.args[0][:1].isalpha() and not exc.args[0].isascii():
+                    status['error']=str(exc)[:100]
+                else:
+                    status['error']='更新失败，请核对主机日志、签名及安装状态'
+                if action in ('install','rollback'):
+                    status['held']=True
+                if self.journal.exists():
+                    status['error']='回退未完成，已暂停写入，请立即检查主机'
+                print('XD_UPDATE_FAILED',type(exc).__name__,file=sys.stderr)
+                raise
+            finally:
+                if action:
+                    item = dict(at=now,action=action,current=status.get('current'),error=status.get('error',''))
+                    status['history']=[item,*status.get('history',[])[:19]]
+                with guard(self.folder):
+                    status['busy']=False
+                    atomic_json(self.folder/'status.json',status)
+                    (self.folder/'request.json').unlink(missing_ok=True)
+
+    def finish_recovery(self):
+        old = self.current()
+        self.health(old['sha'])
+        status = read(self.folder/'status.json',{})
+        status.update(busy=False,held=True,current=old['sha'],heartbeat=int(time.time()),
+                      error='上次任务中断，请核对当前版本并重新保存策略')
+        atomic_json(self.folder/'status.json',status)
+        (self.folder/'request.json').unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--profile',type=Path,required=True)
+    parser.add_argument('--bootstrap',type=Path,help='Local signed baseline for a new managed installation')
+    args = parser.parse_args()
+    os.umask(0o077)
+    check(os.geteuid()!=0 and args.profile.stat().st_uid==os.geteuid(), '使用拥有安装目录的普通账户')
+    worker = Updater(read_json(args.profile))
+    if args.bootstrap:
+        with guard(worker.folder,'worker',False):
+            check(not os.path.lexists(worker.link) and not (worker.folder/'status.json').exists(), '已有部署')
+            envelope = json.loads((args.bootstrap/'release.json').read_bytes())
+            m = worker.stage(envelope,(args.bootstrap/ARCHIVE).read_bytes() if worker.native else None)
+            if worker.native:
+                check(not (worker.state/'native-runtime.json').exists(), '已有实例须先安排独立迁移')
+                worker.link.symlink_to(m['sha'])
+        return
+    worker.tick()
+
+
+if __name__=='__main__':
+    main()

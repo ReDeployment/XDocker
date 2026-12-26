@@ -147,15 +147,17 @@ def configured(state, data):
         return {}
     if not isinstance(cfg,dict) or set(cfg)!={'roots'} or not isinstance(cfg['roots'],list) or len(cfg['roots'])>32:
         raise ValueError('盘点目录配置无效')
+    from workstation_paths import layout
+    env = layout(data)
     result = {}
     for item in cfg['roots']:
         if (not isinstance(item,dict) or set(item)!={'path','kind'} or not isinstance(item['path'],str)
                 or item['kind'] not in ('scratch','artifact','tree')):
             raise ValueError('盘点目录配置无效')
         p = Path(item['path'])
-        if not p.is_relative_to(data) or not p.is_absolute() or str(p)!=item['path']:
+        if env.scope(p) not in ('workspace','runtime') or not p.is_absolute() or str(p)!=item['path']:
             raise ValueError('超出盘点范围')
-        parts = p.relative_to(data).parts
+        parts = env.relative(p).parts
         if (not 3 <= len(parts) <= 10 or parts[0] not in ('workspace','runtime') or
                 any(not safe_name(s) or s.lower() in AVOID or s.startswith('home-build-')
                     for s in parts[1:]) or p in result):

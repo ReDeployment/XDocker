@@ -9,7 +9,8 @@ import subprocess
 import sys
 import threading
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=Path(os.path.abspath(__file__)).parents[1]
+REAL=ROOT.resolve()
 sys.path.insert(0,str(ROOT/'services/admin'))
 from native_runtime import initialize,native_trusted_hosts
 from host_metrics import collect, read_json
@@ -17,7 +18,7 @@ from host_metrics import collect, read_json
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=['init','serve','token'])
+    parser.add_argument('action',choices=['init','serve','token','environment'])
     parser.add_argument('--state',required=True)
     parser.add_argument('--port',type=int,default=19081)
     parser.add_argument('--reload',action='store_true',help='Reload Python sources in development; runtime operations remain disabled')
@@ -25,8 +26,32 @@ def main():
     parser.add_argument('--operations',action='store_true',help='Allow explicitly granted native service/gateway operations')
     parser.add_argument('--without-docker',action='store_true',help='Disable Docker reads and collect native processes only')
     parser.add_argument('--admin-domain',default='',help='One exact hostname for accessing Admin through the native gateway')
+    parser.add_argument('--workspace-root')
+    parser.add_argument('--environment-file',type=Path,help='Local JSON with root and optional paths')
+    parser.add_argument('--allow-root',action='append',default=[],help='Additional approved workspace base')
+    parser.add_argument('--allow-path',action='append',default=[],metavar='AREA=/path')
+    parser.add_argument('--interactive',action='store_true')
     args=parser.parse_args();state=Path(args.state).resolve()
-    if args.action=='init':print(json.dumps(initialize(state,ROOT)));return
+    if args.action in ('init','environment'):
+        import workstation_paths as paths
+        if sum(bool(x) for x in (args.workspace_root,args.interactive,args.environment_file))>1:
+            parser.error('Choose one environment input')
+        spec=None
+        if args.interactive:
+            default=paths.load(state/'workstation').root
+            args.workspace_root=input(f'工作站根目录 [{default}] ').strip() or str(default)
+        if args.workspace_root:
+            spec=dict(root=args.workspace_root,paths={})
+        elif args.environment_file:
+            spec=json.loads(args.environment_file.read_text())
+        if spec is not None:
+            paths.resolve(spec)
+        if args.action=='environment' and read_json(state/'native-runtime.json').get('checkout')!=str(ROOT):
+            parser.error('State checkout mismatch')
+        result=initialize(state,ROOT) if args.action=='init' else {}
+        env=paths.initialize(state/'workstation',spec,args.allow_root,dict(x.split('=',1) for x in args.allow_path))
+        print(json.dumps(dict(result,root=str(env.root),paths=env.paths(),revision=env.revision)))
+        return
     if args.action=='token':
         if read_json(state/'native-runtime.json')!={'schema':1,'checkout':str(ROOT)}:parser.error('State checkout mismatch')
         print((state/'access-token').read_text().strip());return
@@ -44,6 +69,9 @@ def main():
          'ADMIN_NATIVE_HOSTNAME':args.admin_domain,
          'ADMIN_NATIVE_WITHOUT_DOCKER':'true' if args.without_docker else 'false',
          'PYTHONDONTWRITEBYTECODE':'1','PYTHONPATH':str(ROOT/'services/admin')}
+    env['ADMIN_NATIVE_ANCHOR']=str(ROOT)
+    if (REAL/'REVISION').is_file():
+        env['ADMIN_DEPLOY_REVISION']=(REAL/'REVISION').read_text().strip()
     from code_sync import CodeSync,CodeSyncWorker
     sync_worker=CodeSyncWorker(CodeSync(state,operations=args.operations));sync_worker.start()
     command=[sys.executable,'-m','gunicorn','--config','python:native_gunicorn','--bind',f'127.0.0.1:{args.port}','--workers','1','--threads','4','--timeout','30']

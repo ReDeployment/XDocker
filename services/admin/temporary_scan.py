@@ -14,6 +14,7 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from workstation_paths import layout, load, Layout
 from host_metrics import atomic_json, read_json
 from process_occupancy import References, mark_directory
 from directory_coverage import Coverage, PROTECTED, INHERITED, PARTIAL_PARENT
@@ -70,14 +71,19 @@ def children(path, warnings, coverage=None):
 
 def extra_mount(data, path, mounts):
     # The data root may itself be on a separate filesystem. Do not cross mounts below it.
+    if isinstance(data, Layout):
+        key = data.scope(path)
+        if not key:
+            return True
+        data = getattr(data,key)
     return any(a!=data and a.is_relative_to(data) and a in mounts for a in (path,*path.parents))
 
 
 def discover(data, projects, warnings, plan=None, extra=None, mounts=(), coverage=None):
     """Select bounded resources. Reuse the same parent list for event observation."""
     from temporary_scope import candidate, ENVIRONMENTS, safe_directory, AVOID
-    build = data/'runtime'/('home-build-'+str(os.getuid()))
-    work = data/'workspace'
+    env = layout(data)
+    build, work = env.build, env.workspace
     found = {}
     plan = {} if plan is None else plan
     project_roots = {Path(k) for k, v in projects.items() if v.get('category')=='project'}
@@ -109,10 +115,10 @@ def discover(data, projects, warnings, plan=None, extra=None, mounts=(), coverag
             else:
                 enroll(sub,candidate(name,mode))
     group(build,'build')
-    for repo in listing(data/'worktrees','repositories'):
+    for repo in listing(env.worktrees,'repositories'):
         if safe_directory(repo.name):
             group(repo,'tree')
-    for app in listing(data/'runtime','apps'):
+    for app in listing(env.runtime,'apps'):
         if (app == build or app.name.startswith(('.', 'home-build-')) or
                 not safe_directory(app.name) or app.name.lower() in AVOID):
             continue
@@ -121,9 +127,9 @@ def discover(data, projects, warnings, plan=None, extra=None, mounts=(), coverag
     parents = {work,work/'X'}
     for key, info in projects.items():
         p = Path(key)
-        if ('..' in p.parts or not p.is_absolute() or p in (work,data/'runtime',work/'X')
-                or not (p.is_relative_to(work) or p.is_relative_to(data/'runtime'))
-                or p.is_relative_to(build) or not all(n=='.runtime' or safe_directory(n) for n in p.relative_to(data).parts)):
+        if ('..' in p.parts or not p.is_absolute() or p in (work,env.runtime,work/'X')
+                or not (p.is_relative_to(work) or p.is_relative_to(env.runtime))
+                or p.is_relative_to(build) or not all(n=='.runtime' or safe_directory(n) for n in env.relative(p).parts)):
             continue
         category = info.get('category')
         if category in ('tree','copy','release'):
@@ -157,7 +163,7 @@ def discover(data, projects, warnings, plan=None, extra=None, mounts=(), coverag
                 enroll(p,candidate(p.name,'sibling'))
     # Recovery material remains outside the directory inventory and all cleanup authority.
     # Only unfinished file metadata under the documented project / run / rollback layout is observed.
-    for project in listing(data/'backups/migrations','migrations'):
+    for project in listing(env.migrations,'migrations'):
         if not safe_name(project.name):
             continue
         for run in listing(project,'archive-project'):
@@ -241,9 +247,10 @@ def mountpoints():
         yield Path(re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1], 8)), line.split()[4]))
 
 
-def references(docker, warnings):
+def references(docker, warnings, data=None):
     """Only return local references. Never store process arguments, units or Docker JSON."""
-    refs = References()
+    scopes = layout(data).scopes() if data is not None else None
+    refs = References(scopes)
     mounts = set()
     def mark(value, kind):
         if value and value.startswith('/'):
@@ -274,7 +281,8 @@ def references(docker, warnings):
         try:
             cmd = ['systemctl', *flags, 'show', '--no-pager', '--property=WorkingDirectory,ExecStart,RootDirectory,EnvironmentFiles', '*.service']
             out = subprocess.run(cmd, capture_output=True, timeout=6, check=True).stdout.decode(errors='replace')
-            for item in re.findall(r'/data/[^\s;{}",]+', out):
+            pattern = '(?:'+'|'.join(map(re.escape, refs.scopes))+r')[^\s;{}",]+'
+            for item in re.findall(pattern, out):
                 mark(item, '服务引用')
         except (OSError, subprocess.SubprocessError):
             warnings.add('部分服务引用核对未完成')
@@ -376,7 +384,7 @@ class Inventory:
                 continue
             try:
                 with directory(p) as fd, os.scandir(fd) as entries:
-                    if not p.is_relative_to(self.data/'backups'):
+                    if not p.is_relative_to(layout(self.data).migrations):
                         self.boundaries.add(str(p))
                     for f in entries:
                         k = boundary_type(f.name,modes)
@@ -588,9 +596,10 @@ def collect(root, data, docker, operations=False, inspection=False):
             task = current_job(root)
             if task['project'] != 'XDocker' or task['source'] != 'inventory':
                 raise ValueError('未取得盘点任务授权')
-            base = data/'runtime'/('home-build-'+str(os.getuid()))
+            base = layout(data).build
             finish_jobs(root, base)
-            warnings.update(collect_registered(root, base))
+            if layout(data).runtime == Path('/data/runtime'):
+                warnings.update(collect_registered(root, base))
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         operations = False
         warnings.add('调度身份或制品版本核对未完成，已暂停回收')
@@ -603,13 +612,14 @@ def collect(root, data, docker, operations=False, inspection=False):
         warnings.add('源码盘点不可用，工作树范围可能不完整')
     with database(root) as db:
         jobs = {r['id']: dict(r) for r in db.execute('SELECT id,project,status,ended FROM jobs')}
-    refs, mounts = references(docker, warnings)
+    refs, mounts = references(docker, warnings, data)
     try:
         previous = read_json(root/'temporary.json').get('directoryCheck')
     except (OSError,ValueError,AttributeError):
         previous = None
     scanner = Inventory(data, projects, jobs, refs, mounts, warnings, extra, track=True, previous=previous)
     result = scanner.run()
+    result['environmentRevision'] = layout(data).revision
     result['sourceAt'] = source.get('scanned')
     try:
         tracking.reconcile(root,scanner,result,started)
@@ -618,13 +628,13 @@ def collect(root, data, docker, operations=False, inspection=False):
     if inspection:
         from reclaim import scan_managed
         try:
-            scan_managed(root, data/'runtime'/('home-build-'+str(os.getuid())), result, result['at'])
+            scan_managed(root, layout(data).build, result, result['at'])
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
             result['warnings'].append('托管目录核对未完成，继续保留')
     elif operations:
         from reclaim import process
         try:
-            process(root, data/'runtime'/('home-build-'+str(os.getuid())), result, docker)
+            process(root, layout(data).build, result, docker)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
             result['warnings'].append('回收核验未完成，请检查处理记录')
     result['directoryExpected'] = True
@@ -640,5 +650,5 @@ def collect(root, data, docker, operations=False, inspection=False):
 
 if __name__ == '__main__':
     os.nice(15)
-    collect(Path(sys.argv[1]), Path('/data'), sys.argv[2] == 'docker',
+    collect(Path(sys.argv[1]), load(Path(sys.argv[1])), sys.argv[2] == 'docker',
             operations=sys.argv[3:] == ['--operations'], inspection=sys.argv[3:] == ['--inspect'])

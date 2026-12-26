@@ -147,7 +147,10 @@ class Job:
 
     def acquire(self, *, poll=False):
         """Reserve atomically. A timer poll must not park a process in the queue."""
-        with database(self.root, write=True) as db:
+        from workstation_paths import lock
+        with lock(self.root,exclusive=False), database(self.root, write=True) as db:
+            if (self.root.parent/'updates/maintenance').exists():
+                return '系统更新中，暂缓新任务'
             now = int(time.time())
             reap(db, now)
             p, sample = policy(db), latest(db)

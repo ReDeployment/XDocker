@@ -8,6 +8,7 @@ import shutil
 import sys
 import time
 
+from workstation_paths import load
 from workstation import CGROOT, database, enabled, policy, reap, warnings
 
 
@@ -103,6 +104,11 @@ class Monitor:
         self.root, self.docker = root, docker
         self.boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         self.device = (root/'enabled').read_text().strip()
+        self.layout = load(root)
+        if self.device == 'auto':
+            volume = self.layout.build.stat().st_dev
+            node = Path('/sys/dev/block')/f'{os.major(volume)}:{os.minor(volume)}'
+            self.device = node.resolve(strict=True).name
         self.disk = self.cpu = None
         self.at = self.minute = self.maintenance = 0
         self.delays = deque(maxlen=3)
@@ -132,7 +138,13 @@ class Monitor:
         else:
             self.delays.append(delay)
         disks = {}
-        for path in ('/','/data'):
+        env = load(self.root)
+        seen = set()
+        for folder in (env.build,env.runtime,env.workspace,env.worktrees,env.backups,env.migrations,env.root,Path('/')):
+            if not folder.is_dir() or folder.stat().st_dev in seen:
+                continue
+            seen.add(folder.stat().st_dev)
+            path = str(folder)
             usage = shutil.disk_usage(path)
             disks[path] = round(100*usage.used/(usage.used+usage.free),1)
         sample = dict(at=now, boot=self.boot, ready=ready, device=self.device, free=mem['MemAvailable'], cpu=pct,
@@ -188,7 +200,7 @@ def watch(root, stopping, docker):
     while not stopping.is_set():
         try:
             if enabled(root):
-                if sampler is None:
+                if sampler is None or sampler.layout != load(root):
                     sampler = Monitor(root,docker)
                 sampler.collect()
                 try:
