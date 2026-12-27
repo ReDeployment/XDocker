@@ -236,6 +236,10 @@ for(const w of [1440,390,320]){
    const directory=model.checks.find(c=>c.key==='directory');
    const assignments=pcAssignments(model,directory);
    const split=assignments.map(a=>projectPromptText(data,model,directory,a));
+   const rendered=pcSource(data,model);
+   showProjectPrompt(document.querySelector('.pc-back'),assignments.map((item,i)=>({...item,text:split[i]})));
+   const unlinked={...model,location:{...model.location,linked:false,instance:null}};
+   const verify=pcAssignments(unlinked,directory).map(a=>projectPromptText(data,unlinked,directory,a));
    const staleReport=[{stage:'reviewed',at:a.at+1},{stage:'reported',at:a.at}];
    const staleReview=pcReviewStatus(data,model,staleReport);
    const freshReview=pcReviewStatus(data,{...model,sites:[]},[{stage:'reported',at:a.at-110}]);
@@ -256,7 +260,7 @@ for(const w of [1440,390,320]){
    a.paths.court.runtime='/data/runtime/court';
    delete a.paths.court.expectedSource;
    delete a.directory.rows.court.receipts;
-   return {mismatch,historical,identity,next,stale,correct,detached,other:run(),split,staleReview,freshReview,empty,noTasks};
+   return {mismatch,historical,identity,next,stale,correct,detached,other:run(),split,rendered,verify,staleReview,freshReview,empty,noTasks};
  });
  assert.equal(roles.mismatch[0],'待整改');
  for(const text of [roles.historical[1],roles.identity]){
@@ -268,19 +272,46 @@ for(const w of [1440,390,320]){
  assert.equal(roles.next,'项目标识含主机代号');
  assert.match(roles.historical[1],/历史命名待整改/);
  assert.equal(roles.split.length,2);
- const [project,admin]=roles.split;
- assert.equal(project,roles.historical[1]);
+ const [admin,project]=roles.split;
+ assert.equal(admin,roles.historical[1]);
+ const jointOwners=$('#project-prompt .pc-recipients button');
+ await wait('#project-prompt[open]');
+ assert.equal(await jointOwners.first().innerText(),'XDocker 管理执行器');
+ assert.equal(await jointOwners.first().getAttribute('aria-pressed'),'true');
+ assert.equal(await $('#project-prompt textarea').inputValue(),admin);
+ assert.equal(await $('#project-prompt .primary').innerText(),'复制 XDocker 指令');
+ assert.match(await $('#project-prompt .pc-scope').innerText(),/先交给 XDocker.*双方联合验收/);
+ await layout('joint-plan');
+ await jointOwners.last().click();
+ assert.equal(await $('#project-prompt textarea').inputValue(),project);
+ assert.equal(await $('#project-prompt .primary').innerText(),'复制项目指令');
+ assert.match(await $('#project-prompt .pc-scope').innerText(),/收到方案后/);
+ await jointOwners.first().click();
+ assert.equal(await $('#project-prompt textarea').inputValue(),admin);
+ await click('#project-prompt .detail-head button');
+ await p.waitForSelector('#project-prompt',{state:'detached'});
+ assert.match(roles.rendered,/运行目录<small class="pc-owner">XDocker 先行 · .*? 配合<\/small>/);
+ for(const text of roles.split){
+   for(const term of ['XDocker 先行','双方联合验收','不切换','不改登记','保全全部版本','制品关联','回退','目录盘点和 Git 盘点'])assert.ok(text.includes(term),term);
+ }
+ for(const text of roles.verify){
+   assert.match(text,/核实前暂停迁移计划/);
+   assert.doesNotMatch(text,/先交付新旧路径|授权切换后/);
+ }
+ assert.match(project,/收到 XDocker 的路径对照表/);
+ assert.doesNotMatch(project,/powerx_evidence|artifact_registry/);
+ for(const term of ['先交付新旧路径对照表','powerx_evidence.py','artifact_registry.py','artifact-backend','artifact-web-admin','PowerX/dev'])assert.ok(admin.includes(term),term);
  for(const term of ['【运行路径引用】','【分支与工作树】','不得修改 XDocker 登记','保全','验收条件','artifact-backend','重新体检'])assert.ok(project.includes(term),term);
  assert.doesNotMatch(project,/【登记与部署配置】|artifact-web-admin/);
  for(const term of ['XDocker 管理执行器','【登记与部署配置】','不得修改业务仓库','迁移须另行授权','规范目标（单实例）'])assert.ok(admin.includes(term),term);
- assert.doesNotMatch(admin,/【分支与工作树】|【运行路径引用】|024-ai-engineering-skills|artifact-backend/);
+ assert.doesNotMatch(admin,/【分支与工作树】|【运行路径引用】|024-ai-engineering-skills/);
  assert.match(roles.identity,/XDocker 管理执行器/);
  assert.doesNotMatch(roles.identity,/024-ai-engineering-skills|artifact-backend/);
  assert.match(roles.staleReview,/待更新.*重新体检.*目录盘点.*源码盘点/);
  assert.match(roles.freshReview,/仍有问题/);
  assert.doesNotMatch(roles.empty,/data-pc-prompt/);
  assert.equal(roles.noTasks,'');
- assert.doesNotMatch(roles.other[1],/powerx-home|home-pc-ubuntu|PowerX Home/);
+ assert.doesNotMatch(roles.other[1],/powerx-home|home-pc-ubuntu|PowerX Home|双方联合验收|powerx_evidence/);
  assert.deepEqual(roles.mismatch[2],['主仓分支不符','集成分支占用']);
  for(const term of ['主仓应检出 develop','/data/worktrees/PowerX/024-ai-engineering-skills','修改 34 项',
    '差异待核实','领先 2、落后 33 个提交','已分叉','旧盘点待复查','归属已核实','a'.repeat(40),
