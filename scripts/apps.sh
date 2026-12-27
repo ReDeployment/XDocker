@@ -1,12 +1,24 @@
 #!/bin/sh
 set -eu
 umask 077
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 die() { echo "$*" >&2; exit 1; }
 action=${1:-help}
-[ "$action" != help ] || { echo 'Usage: sh scripts/apps.sh init|start|status|logs|setup-values|migrate|stop|compose <instance> [args]'; exit 0; }
 instance=${2:-}
+# A migrated standalone deployment must never fall through to legacy init/up.
+case "$root" in
+    */data/standalone/powerx)
+        if [ "$action" = help ]; then
+            echo 'Usage: sh scripts/apps.sh start|status|logs|stop default'
+            echo '       sh scripts/apps.sh compose default config --quiet|--images|--format json'
+            exit 0
+        fi
+        [ "$instance" = default ] || die 'This deployment requires instances/default.'
+        exec python3 -IB "$root/scripts/powerx_standalone.py" "$@"
+        ;;
+esac
+[ "$action" != help ] || { echo 'Usage: sh scripts/apps.sh init|start|status|logs|setup-values|migrate|stop|compose <instance> [args]'; exit 0; }
 case $instance in ''|*[!a-z0-9-]*) die 'Invalid instance key.' ;; esac
 directory="$root/instances/$instance"
 if [ "$action" = init ]; then

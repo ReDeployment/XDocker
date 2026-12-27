@@ -9,6 +9,8 @@
 | XDocker 项目标识 | `powerx-home` | `powerx` |
 | 部署配置（相对 XDocker） | `data/standalone/powerx-home` | `data/standalone/powerx` |
 | 实例（相对部署配置） | `instances/powerx-home` | `instances/default` |
+| Compose 项目名 | `powerx-home` | `powerx` |
+| 持久数据（相对部署配置） | `data/instances/powerx-home` | `data/instances/default` |
 | 运行根 | `/data/runtime/powerx-home` | `/data/runtime/powerx` |
 | 后端、管理端制品根（相对运行根） | `dev/<组件>/releases` | 保持相对位置 |
 | 两个上报目录（相对运行根） | `artifact-backend`、`artifact-web-admin` | 保留目录与所有待上报记录 |
@@ -34,6 +36,16 @@
 | 后端、Redis、PostgreSQL | 部署配置下的 `data/instances/powerx-home` 子项 | 单独核对持久数据和备份恢复能力，不得因实例改名创建空数据目录 |
 
 这些挂载说明改名会影响正在使用的路径。必须先逐项记录挂载源、目标和读写模式，核实哪些可继续引用原数据，哪些需要独立的数据迁移授权。没有明确的数据保全方案就不得切换。监控或核对挂载不授予 XDocker 变更数据库、缓存或业务数据的权限。
+
+## 独立部署的管理入口
+
+XDocker 管理执行器负责此入口。切换另行授权后，在目标部署根 `data/standalone/powerx` 内成对安装同一提交的 `scripts/apps.sh` 和 `scripts/powerx_standalone.py`。先归档现场脚本和配置，核对差异。保留现场专有的 Compose 文件、开发挂载、网关和端口设置。更新 XDocker 仓库不会自动替换独立部署副本。不要将仓库模板覆盖到现场，也不要在 XDocker 仓库根执行以下实例命令。
+
+- 唯一实例目录为 `instances/default`，其中 `instance.json` 需登记 `{"app":"powerx","project":"powerx","enabled":true}`，`.env` 中只声明一次 `COMPOSE_PROJECT_NAME=powerx`。Compose 工作目录是实例目录，使用 `standalone` 配置，项目名为 `powerx`，网络为 `powerx_private`、`powerx_ingress`。固定数据根为部署根下的 `data/instances/default`，不要使用 `instances/default/data`。
+- 只读预检用 `sh scripts/apps.sh compose default config --quiet`。同一入口允许 `config --images` 和 `config --format json`。展开的配置仅在受限环境中核对，禁止转发私有值。预检不需要目标容器，也不证明现场挂载已切换。
+- 首次创建或重建五个目标容器须另行授权并核对数据与回退条件。脚本只管理已经存在的容器。用 `sh scripts/apps.sh status default` 查看状态，`logs default` 查看后端、管理端和网关日志。每次核对项目名、工作目录、Compose 文件、五个服务和八项配置及持久数据挂载。冲突时停止操作。
+- 获准启停时使用 `start default` 或 `stop default`，包含网关。启动前还会核对现存目录和全部容器挂载与配置的对应关系。启动只用 Compose 的 `start`，禁止通过该入口初始化、迁移、创建容器或补建持久目录。目录存在不能证明数据完整，仍需单独验收原始目录身份、数据和备份。
+- 回退时先停止新路径写入，按下文逆序恢复脚本、实例、数据和挂载，核对原容器与入口。历史部署沿用原实例名和原管理方式，不在新目录运行旧版初始化流程。
 
 ## 两方准备工作
 
