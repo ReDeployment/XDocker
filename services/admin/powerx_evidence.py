@@ -1,5 +1,6 @@
-"""Read-only adapter for archived PowerX Home dev transactions predating artifact handoff."""
+"""Read-only filesystem evidence for PowerX development releases and historical handoffs."""
 from contextlib import contextmanager
+from typing import NamedTuple
 import fcntl
 import sqlite3
 import time
@@ -21,17 +22,17 @@ ROOT = Path('/data/runtime/powerx-home')
 TX = r'[0-9]{8}-[0-9]{6}-dev-[0-9a-f]{32}'
 
 
-def snapshot(component):
-    check(absent(ROOT/'pending.json'), 'Core 有待处理的切换')
-    state = decode(read_file(ROOT/'versions.json'))[component]
-    pins = ROOT/'protected.json'
+def snapshot(component, root):
+    check(absent(root/'pending.json'), 'Core 有待处理的切换')
+    state = decode(read_file(root/'versions.json'))[component]
+    pins = root/'protected.json'
     protected = [] if absent(pins) else decode(read_file(pins)).get(component, [])
     check(isinstance(state, dict) and isinstance(state.get('current'), dict)
           and (state.get('previous') is None or isinstance(state['previous'], dict)), 'Core 版本状态不完整')
     current = state['current']['name']
     previous = state['previous']['name'] if state.get('previous') else None
     check(valid(current) and (state.get('previous') is None or valid(previous)), 'Core 版本标识无效')
-    with directory(ROOT/'dev'/component) as fd:
+    with directory(root/'dev'/component) as fd:
         check(os.readlink('current', dir_fd=fd) == 'releases/'+current, 'Core 运行链接与版本记录不一致')
     internal = state.get('protected', [])
     check(isinstance(internal, list) and isinstance(protected, list)
@@ -42,17 +43,51 @@ def snapshot(component):
 CORE_DEPLOY = '/data/workspace/X/XDocker/data/standalone/' + ROOT.name
 
 
+class Layout(NamedTuple):
+    project: str
+    deployment: Path
+    instance: str
+    runtime: Path
+
+    @property
+    def config(self):
+        return self.deployment/'instances'/self.instance
+
+
+def layouts():
+    # Explicit allowlist. A suggested name or a directory discovered on disk cannot select a layout.
+    return (Layout('powerx-home', Path(CORE_DEPLOY), 'powerx-home', ROOT),
+            Layout('powerx', Path(CORE_DEPLOY).parent/'powerx', 'default', ROOT.parent/'powerx'))
+
+
+def registered_layout(index):
+    directories = index.get('directories', {})
+    candidates = [x for x in layouts() if x.project in index.get('names', {})
+                  or str(x.deployment) in directories]
+    if len(candidates) == 1:
+        layout = candidates[0]
+        if (layout.project in index.get('names', {})
+                and set(directories.get(str(layout.deployment), ())) == {layout.project}):
+            return layout
+
+
+def verify_instance(layout):
+    private(layout.runtime)
+    check(read_file(layout.runtime/'instance.path', limit=512).strip() == os.fsencode(layout.config),
+          '运行实例指向与登记不一致')
+    with directory(layout.config.parent) as fd:
+        check(os.listdir(fd) == [layout.instance], '需要核实唯一部署实例')
+    with directory(layout.config):
+        pass
+
+
 def report_folders(state, index):
     """Evidence for display only. Never grant a lease, ownership or cleanup rights."""
-    if set(index.get('directories', {}).get(CORE_DEPLOY, [])) != {ROOT.name}:
+    layout = registered_layout(index)
+    if not layout:
         return {}
     try:
-        private(ROOT)
-        instance = Path(CORE_DEPLOY)/'instances'/ROOT.name
-        if read_file(ROOT/'instance.path', limit=512).strip() != os.fsencode(instance):
-            return {}
-        with directory(instance):
-            pass
+        verify_instance(layout)
         with registry(state) as db:
             clients = db.execute("""SELECT adapter,project,instance,component,root,dev,ino FROM artifact_clients
                 WHERE adapter='core' AND project='PowerX' AND instance='dev'
@@ -62,8 +97,9 @@ def report_folders(state, index):
     result = {}
     for client in clients:
         component = client['component']
-        path = ROOT/('artifact-'+component)
-        if any(set(index['directories'].get(str(p), []))-{ROOT.name} for p in (path, *path.parents)):
+        path = layout.runtime/('artifact-'+component)
+        if (client['root'] != str(layout.runtime/'dev'/component/'releases')
+                or any(set(index['directories'].get(str(p), []))-{layout.project} for p in (path, *path.parents))):
             continue
         try:
             with live_snapshot(client) as (refs, _):
@@ -72,7 +108,7 @@ def report_folders(state, index):
                     pass
                 private(path)
                 st = path.lstat()
-                result[str(path)] = (component, [st.st_dev, st.st_ino, st.st_uid, st.st_mtime_ns])
+                result[str(path)] = (component, [st.st_dev, st.st_ino, st.st_uid, st.st_mtime_ns], layout.project)
         except (OSError, ValueError, RuntimeError, TypeError, AttributeError, KeyError):
             continue
     return result
@@ -82,8 +118,8 @@ def report_component(folders, row, hint):
     match = folders.get(row['path'])
     if (match and row.get('kind') == 'artifact' and row.get('identity') == match[1]
             and not row.get('changedDuringScan') and not row.get('job')
-            and row.get('project') in ('', ROOT.name) and not row.get('parent')
-            and (not hint or hint.get('project') == ROOT.name)):
+            and row.get('project') in ('', match[2]) and not row.get('parent')
+            and (not hint or hint.get('project') == match[2])):
         return match[0]
 
 
@@ -99,45 +135,41 @@ def transaction(name, component, candidate=False):
 
 def reconcile_core(db, client, base, data, now):
     component = client['component']
-    check(client['project'] == 'PowerX' and client['instance'] == 'dev' and component in ('backend', 'web-admin')
-          and Path(client['root']) == ROOT/'dev'/component/'releases', '仅适用于 Core 开发实例')
-    with directory(ROOT) as parent:
-        lock = os.open('.switch.lock', os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK, dir_fd=parent)
-        with os.fdopen(lock, 'rb'):
-            st = os.fstat(lock)
-            check(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid(), '切换锁异常')
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            refs = snapshot(component)
-            if data['action'] == 'core-references':
-                set_references(db, client, refs, now)
-                return None
-            row = check_source(db, client, base, data)
-            candidate = data['update'] == data['cleanup']
-            up, first = transaction(data['update'], component, candidate)
-            end, last = (up, first) if candidate else transaction(data['cleanup'], component)
-            version = up['candidate']
-            check(not row['client'] and up['action'] == 'update' and up['job_id'] == row['owner']
-                  and up['source_directory'] == row['path']
-                  and (candidate or (end['action'] == 'restore' and isinstance(end['updates'], list)
-                       and up['archive'] in end['updates'] and version == end['retire']))
-                  and end['cleanup'] == 'removed' and end['cleanup_target'] == version,
-                  '移交与回收归档未形成同一条记录')
-            check(row['tool'].startswith('job.') and valid(row['owner'], KEY) and valid(row['revision'], SHA)
-                  and version['name'] == 'dev-'+row['revision'][:12]+'-'+row['tool'][4:]
-                  and Path(row['path']).name == 'artifacts-'+row['tool'][4:] and version['provenance'] == 'matched'
-                  and version['source_sha256'] == version['upload_sha256'] == row['revision']
-                  and version['job_id'] == row['owner'] and version['tool_id'] == row['tool']
-                  and all(valid(version[k], SHA) for k in ('receipt_sha256','digest','id'))
-                  and (not row['receipt'] or row['receipt'] == version['receipt_sha256']), '历史制品身份不符')
-            check(row['created'] <= up['started'] <= up['recorded'] <= end['recorded'] <= now+1
-                  and (candidate or up['recorded'] <= end['started'] <= end['recorded'])
-                  and row['released'] <= end['recorded'], '归档时间顺序异常')
-            name = version['name']
-            check(name not in (refs['current'], refs['previous'], *refs['protected']), 'Core 仍保留此版本')
-            evidence = dict(update=up['archive'], cleanup=end['archive'], update_sha256=first, cleanup_sha256=last)
-            deliver(db, client, row, name, int(up['recorded']), digest(encode(evidence).encode()))
-            mark_removed(db, client, owned(db, client, row['id']), int(end['recorded']), historical=True)
-            return evidence
+    root = Path(client['root'])
+    check(allowed('core', root, client['project'], client['instance'], component), '仅适用于 Core 开发实例')
+    runtime = root.parents[2]
+    with switch_lock(runtime):
+        refs = snapshot(component, runtime)
+        if data['action'] == 'core-references':
+            set_references(db, client, refs, now)
+            return None
+        row = check_source(db, client, base, data)
+        candidate = data['update'] == data['cleanup']
+        up, first = transaction(data['update'], component, candidate)
+        end, last = (up, first) if candidate else transaction(data['cleanup'], component)
+        version = up['candidate']
+        check(not row['client'] and up['action'] == 'update' and up['job_id'] == row['owner']
+              and up['source_directory'] == row['path']
+              and (candidate or (end['action'] == 'restore' and isinstance(end['updates'], list)
+                   and up['archive'] in end['updates'] and version == end['retire']))
+              and end['cleanup'] == 'removed' and end['cleanup_target'] == version,
+              '移交与回收归档未形成同一条记录')
+        check(row['tool'].startswith('job.') and valid(row['owner'], KEY) and valid(row['revision'], SHA)
+              and version['name'] == 'dev-'+row['revision'][:12]+'-'+row['tool'][4:]
+              and Path(row['path']).name == 'artifacts-'+row['tool'][4:] and version['provenance'] == 'matched'
+              and version['source_sha256'] == version['upload_sha256'] == row['revision']
+              and version['job_id'] == row['owner'] and version['tool_id'] == row['tool']
+              and all(valid(version[k], SHA) for k in ('receipt_sha256','digest','id'))
+              and (not row['receipt'] or row['receipt'] == version['receipt_sha256']), '历史制品身份不符')
+        check(row['created'] <= up['started'] <= up['recorded'] <= end['recorded'] <= now+1
+              and (candidate or up['recorded'] <= end['started'] <= end['recorded'])
+              and row['released'] <= end['recorded'], '归档时间顺序异常')
+        name = version['name']
+        check(name not in (refs['current'], refs['previous'], *refs['protected']), 'Core 仍保留此版本')
+        evidence = dict(update=up['archive'], cleanup=end['archive'], update_sha256=first, cleanup_sha256=last)
+        deliver(db, client, row, name, int(up['recorded']), digest(encode(evidence).encode()))
+        mark_removed(db, client, owned(db, client, row['id']), int(end['recorded']), historical=True)
+        return evidence
 
 
 PLUGIN = Path.home()/'.local/state/px-plugin/home'
@@ -147,7 +179,7 @@ SHARED = Path('/data/runtime/powerx-plugin/home')
 def allowed(adapter, root, project, instance, component):
     if adapter == 'core':
         return (project == 'PowerX' and instance == 'dev' and component in ('backend', 'web-admin')
-                and root == ROOT/'dev'/component/'releases')
+                and any(root == x.runtime/'dev'/component/'releases' for x in layouts()))
     return (adapter == 'framework' and instance == 'home' and component in ('backend','web-admin')
             and any(root == p/project/component/'code/versions' for p in (PLUGIN, SHARED)))
 
@@ -191,15 +223,28 @@ def live_snapshot(client):
             fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             yield plugin_state(home, client)
     else:
-        with directory(ROOT) as parent:
-            lock = os.open('.switch.lock', os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK, dir_fd=parent)
-            with os.fdopen(lock, 'rb'):
-                st = os.fstat(lock)
-                check(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid(), '切换锁异常')
-                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                refs = snapshot(client['component'])
-                slots = decode(read_file(ROOT/'versions.json'))[client['component']]
-                yield refs, {s['name']:s for s in [slots.get('current'),slots.get('previous')] if s}
+        runtime = root.parents[2]
+        with switch_lock(runtime):
+            refs = snapshot(client['component'], runtime)
+            slots = decode(read_file(runtime/'versions.json'))[client['component']]
+            yield refs, {s['name']:s for s in [slots.get('current'),slots.get('previous')] if s}
+
+
+@contextmanager
+def switch_lock(runtime, *, exclusive=False):
+    with directory(runtime) as parent:
+        lock = os.open('.switch.lock', os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK, dir_fd=parent)
+        with os.fdopen(lock, 'rb'):
+            st = os.fstat(lock)
+            check(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == os.getuid(), '切换锁异常')
+            fcntl.flock(lock, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+            legacy, standard = layouts()
+            if runtime == standard.runtime:
+                verify_instance(standard)
+            elif runtime == legacy.runtime and not absent(runtime/'instance.path'):
+                # Preserve archived stores which predate the instance marker.
+                verify_instance(legacy)
+            yield st
 
 
 def verify_retired(client, name):
