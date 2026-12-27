@@ -17,6 +17,7 @@ const routeRoot='http://xdocker.test/';
       const wait=s=>page.locator(s).first().waitFor({state:'visible'});
       let fail=true,apply=0,checked=0;
       const env={enabled:true,writable:true,spec:{root:'/home/apple',paths:{}},revision:1,history:[],mounts:[],
+        storage:{platform:'WSL2',areas:{root:{mount:'/',filesystem:'ext4',status:'可读写'},build:{mount:'/',filesystem:'ext4',status:'未创建或未挂载'}}},
         paths:{workspace:'/home/apple/workspace',build:'/home/apple/runtime/home-build-1000'},exists:{workspace:true},allowed:['/home/apple','/srv/xdocker']};
       const update={online:true,writable:true,current:'a'.repeat(40),policy:{mode:'notify',pin:'',channel:'stable',revision:0,start:2,end:4},status:{installable:true},pending:''};
       await page.route('**/*',async route=>{
@@ -76,6 +77,9 @@ const routeRoot='http://xdocker.test/';
       await click('[data-system-action=edit]');
       await page.selectOption('[data-sys-root]',{label:'/srv/xdocker'});
       await page.fill('[data-sys-path=workspace]','workspace');
+      await click('#view-environment-storage');await layout();
+      assert.match(await page.locator('#content').innerText(),/WSL2[\s\S]*ext4[\s\S]*未创建或未挂载/);
+      await click('[data-system-action=retry]');await wait('[data-system-action=retry]:enabled');
       await click('#view-environment-history');await click('#view-environment-edit');
       assert.equal(await page.inputValue('[data-sys-path=workspace]'),'workspace');
       await click('[data-system-action=preview]');await click('[data-system-action=apply]').catch(async e=>{console.error(await page.locator('#content').innerText(),errors);throw e;});

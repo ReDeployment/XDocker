@@ -236,10 +236,55 @@ def blockers(station):
     return reasons
 
 
+def storage(env, proc=Path('/proc')):
+    """Report current mount visibility, without writing probes or guessing reboot behavior."""
+    def read(path):
+        try:
+            return (proc/path).read_text(errors='replace')
+        except OSError:
+            return ''
+
+    kernel = read('sys/kernel/osrelease').lower()
+    platform = ('WSL2' if 'wsl2' in kernel else 'WSL' if 'microsoft' in kernel
+                else 'Linux' if kernel else '未知环境')
+    points = {}
+    for line in read('self/mountinfo').splitlines():
+        left, sep, right = line.partition(' - ')
+        fields = left.split()
+        if not sep or len(fields)<6 or len(right.split())<3:
+            continue
+        mount = Path(re.sub(r'\\([0-7]{3})', lambda m: chr(int(m[1],8)), fields[4]))
+        fs, _, options = right.split()[:3]
+        points[mount] = dict(mount=str(mount), filesystem=fs,
+                             readOnly='ro' in (fields[5]+','+options).split(','))
+
+    areas = {}
+    for key in ('root', *KEYS):
+        path = getattr(env, key)
+        info = next((points[p] for p in (path, *path.parents) if p in points), {})
+        try:
+            path.stat()
+        except FileNotFoundError:
+            status = '未创建或未挂载'
+        except OSError:
+            status = '无法访问'
+        else:
+            if not path.is_dir():
+                status = '路径被文件占用'
+            elif not info:
+                status = '挂载信息不可用'
+            elif info['readOnly']:
+                status = '只读挂载'
+            else:
+                status = '可读写' if os.access(path, os.R_OK | os.W_OK | os.X_OK) else '权限不足'
+        areas[key] = dict(info, status=status)
+    return dict(platform=platform, areas=areas)
+
+
 def describe(station):
     saved = record(station)
     env = resolve(saved['spec'],saved['revision'])
-    return dict(spec=saved['spec'], revision=env.revision, paths=env.paths(), mounts=mounts(env),
+    return dict(spec=saved['spec'], revision=env.revision, paths=env.paths(), mounts=mounts(env), storage=storage(env),
                 history=saved['history'], allowed=saved.get('allowed',[str(env.root)]),
                 exists={k:getattr(env,k).is_dir() for k in KEYS})
 

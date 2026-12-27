@@ -38,6 +38,27 @@ class EnvironmentTests(unittest.TestCase):
     post = test_admin.AdminTests.post
     login = test_admin.AdminTests.login
 
+    def test_storage_reads_most_specific_mount_without_preparing_directories(self):
+        proc = self.root/'proc'
+        (proc/'sys/kernel').mkdir(parents=True)
+        (proc/'sys/kernel/osrelease').write_text('6.18-microsoft-standard-WSL2')
+        (proc/'self').mkdir()
+        mount = self.root/'test volume'
+        mount.mkdir()
+        (mount/'workspace').mkdir()
+        info = proc/'self/mountinfo'
+        escaped = str(mount).replace(' ', r'\040')
+        info.write_text(f'22 1 8:1 / {escaped}/workspace ro - ext4 /dev/sda rw\n'
+                        '1 0 8:2 / / rw - ext4 /dev/sdb rw\n')
+        report = paths.storage(paths.layout(mount), proc)
+        self.assertEqual(report['platform'], 'WSL2')
+        self.assertEqual(report['areas']['workspace']['status'], '只读挂载')
+        self.assertEqual(report['areas']['root']['mount'], '/')
+        self.assertEqual(report['areas']['build']['status'], '未创建或未挂载')
+        self.assertFalse((mount/'runtime').exists())
+        info.unlink()
+        self.assertEqual(paths.storage(paths.layout(mount), proc)['areas']['root']['status'], '挂载信息不可用')
+
     def prepare(self):
         self.login()
         self.app.config.update(NATIVE_MODE=True,NATIVE_OPERATIONS_ENABLED=True)

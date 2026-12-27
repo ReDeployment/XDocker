@@ -1,6 +1,6 @@
 'use strict';
 const systemPages={
-  environment:{overview:'当前目录',edit:'调整目录',history:'配置历史'},
+  environment:{overview:'当前目录',storage:'存储体检',edit:'调整目录',history:'配置历史'},
   updates:{overview:'可用版本',policy:'升级策略',history:'操作记录'}
 };
 const areaNames={workspace:'长期源码',worktrees:'任务工作树',runtime:'运行目录',build:'构建与测试',backups:'备份根目录',migrations:'迁移归档'};
@@ -67,6 +67,16 @@ function scheduleUpdateRead(s){
 function environmentPane(s,key){
   const d=s.data;
   if(!d.enabled)return panel('工作环境','', '<p class="empty">工作站目录由原生 Linux 节点管理。</p>');
+  if(key==='storage'){
+    const report=d.storage;
+    const rows=report?Object.entries(report.areas).map(([k,a])=>{
+      const location=a.filesystem?[a.filesystem,a.mount].join(' · '):'';
+      return systemRow(k==='root'?'工作站根目录':areaNames[k],k==='root'?d.spec.root:d.paths[k],[a.status,location].filter(Boolean).join(' · '));
+    }).join(''):'<p class="empty">暂时无法读取挂载信息。</p>';
+    return panel('存储体检',report?.platform||'',rows+
+      '<p class="muted">按当前挂载和服务账户权限检查。缺失目录显示上级挂载，重启后需重新核对。</p>',
+      systemButton('retry','重新检查',s.busy,true));
+  }
   if(key==='history')return panel('配置历史','恢复前会重新检查目标路径和占用。',d.history.map((h,i)=>`<div class="sys-row"><span>${esc(systemTime(h.at))}</span><strong>${esc(h.spec.root)} · 第 ${h.revision} 版</strong>${systemButton('restore-'+i,'查看并恢复',s.busy||!d.writable)}</div>`).join('')||'<p class="empty">尚未变更工作目录。</p>');
   if(key==='edit'){
     if(!d.writable)return panel('调整目录','', '<p class="empty">此实例仅允许查看。</p>');
