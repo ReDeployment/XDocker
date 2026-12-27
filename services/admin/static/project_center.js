@@ -102,7 +102,7 @@ function projectModels(data){
     if(location.naming){
       add('identity','attention','项目标识含主机代号',`当前登记为 ${id}，项目标识应为 ${location.naming.project}。先核对引用，保留现有登记。`,'source');
       add('path','attention','历史命名待整改','部署配置沿用了主机代号。先核对实例登记和挂载，未经授权不得迁移。','source');
-      add('path','attention','运行路径引用待调整','核对本项目工具、脚本和版本记录对旧路径的引用，等待部署切换方案确认。','source','references');
+      add('path','attention','运行路径引用待核对','列出本项目工具、脚本和版本记录中的旧路径，交给 XDocker 核对。','source','references');
     }
     if(location.nameConflict)add('path','unknown','部署目录与项目标识不一致','请核实项目与部署配置的对应关系。','source');
     if(location.runtime&&!location.linked)add('path','unknown','运行实例待核实','请核实 instance.path 与部署配置的对应关系。','source');
@@ -441,9 +441,9 @@ function pcPathRows(data,m){
   if(loc.path&&loc.path!==p.directory)add('path',loc.path,'实际位置','unknown','待核实','请确认登记路径应指向这里。');
   if(loc.runtime){
     const link=loc.linked?'已核实实例指向'+(loc.instance?' '+loc.instance:'上述部署配置')+'。':'实例指向待核实，请检查 instance.path。';
-    const runtime=target?['attention','历史命名待整改',`运行根目录应为 ${target.runtime}。${link}单实例默认使用 ${target.instance}。`]:
+    const runtime=target&&loc.linked&&loc.instance?['attention','历史命名待整改',`运行根目录应为 ${target.runtime}。${link}单实例默认使用 ${target.instance}。`]:
       [loc.linked?'ok':'unknown',loc.linked?'指向已核实':'指向待核实',link];
-    add(target?'references':'path',loc.runtime,loc.linked?'运行目录':'候选运行目录',...runtime);
+    add(target?'runtimePlan':'path',loc.runtime,loc.linked?'运行目录':'候选运行目录',...runtime);
     if(loc.expectedSource)add('source',loc.source,'开发源码',...(loc.source?['ok','位置合规','已核实开发源码路径。']:['unknown','待核实','请确认实例对应的源码仓库。']));
   }
   for(const finding of m.branches||[])
@@ -650,7 +650,7 @@ const pcTasks={
   path:['admin','登记与部署配置','核实登记、部署配置、实例指向和受管挂载。区分登记错误与实际位置问题。','登记和部署目录匹配，实例指向、挂载和原有入口经复查可用。'],
   inventory:['admin','目录盘点','检查盘点是否成功，取得最新的完整目录报告。','新报告覆盖本项目，缺失或过期时保持待核实。'],
   shared:['admin','共享目录归属','核对各项登记与实际使用者，保留合理共享。不能凭共享路径合并登记。','各项目的目录用途和责任边界都有证据。'],
-  references:['project','运行路径引用','核对本项目的脚本、组件版本和工具引用。根据双方确认的切换方案，处理本项目持有的引用。','工具路径与确认后的运行根目录一致，版本、上报记录和回退能力完好。'],
+  references:['project','运行路径引用','核对本项目脚本、组件版本和工具中的实际引用，列出待调整项。','工具路径与确认后的运行根目录一致，版本、上报记录和回退能力完好。'],
   source:['project','源码位置','根据仓库身份核对长期源码路径和实际使用者，向登记方提供确认后的路径。','主仓位置、Git 公共目录和源码盘点一致。'],
   trees:['project','分支与工作树','核对主仓和各任务树的用途，按项目约定分别安排集成分支与功能分支。','新 Git 盘点中路径与分支角色均正确，独有提交及未提交内容完整，服务正常。'],
   resources:['project','目录使用情况','仅核实本项目是否使用这些目录，提供挂载或版本记录。不能把线索当成归属或清理许可。','新目录盘点与实际使用证据一致，无法确认的继续待核实。'],
@@ -661,13 +661,17 @@ function pcExecutor(m,owner){
   return owner==='admin'?'XDocker 管理执行器':m.p.name+' 项目执行器';
 }
 function pcOwnerNote(m,task){
+  if(task==='runtimePlan')return '<small class="pc-owner">XDocker 先行 · '+esc(m.p.name)+' 配合</small>';
   return `<small class="pc-owner">${esc(pcExecutor(m,pcTasks[task][0]))}${task==='resources'?' · 仅核实':''}</small>`;
 }
 function pcAssignments(m,check){
-  return ['project','admin'].map(owner=>{
+  const joint=!!m.location.naming&&check.problems.some(i=>i.task==='references');
+  const verifyOnly=joint&&!(m.location.linked&&m.location.instance);
+  const order=joint?['admin','project']:['project','admin'];
+  return order.map(owner=>{
     const problems=check.problems.filter(i=>pcTasks[i.task][0]===owner);
     const tasks=[...new Set(problems.map(i=>i.task))];
-    return {owner,problems,tasks,recipient:pcExecutor(m,owner)};
+    return {owner,problems,tasks,joint,verifyOnly,recipient:pcExecutor(m,owner)};
   }).filter(a=>a.tasks.length);
 }
 function projectPrompt(id,trigger){
@@ -676,6 +680,26 @@ function projectPrompt(id,trigger){
   if(!m?.enabled||!check?.problems.length)return;
   const assignments=pcAssignments(m,check);
   showProjectPrompt(trigger,assignments.map(a=>({...a,text:projectPromptText(data,m,check,a)})));
+}
+function pcMigrationPlan(m,admin,verifyOnly){
+  const lines=['','【协作顺序】','XDocker 先行，项目方配合，双方联合验收。本轮只核实并制定方案，不切换、不改登记、不移动或删除资源。'];
+  if(verifyOnly){
+    lines.push('实例指向尚未核实。XDocker 先核实 instance.path、登记和实际挂载，项目方只提供自身使用证据。核实前暂停迁移计划。');
+    return lines;
+  }
+  lines.push('按单实例列出目标，先核实实例数量、目录占用和依赖。保留现有登记和运行路径，迁移须另行授权。');
+  if(admin){
+    lines.push('先交付新旧路径对照表、受管挂载清单、兼容方案和回退步骤，供项目方核对。无需等待项目方先改路径。');
+    if(m.location.naming.project==='powerx'){
+      lines.push('核查 powerx_evidence.py 的运行根与实例判定，以及 artifact_registry.py 的制品根绑定。按 docs/guides/admin/powerx-runtime-plan.md 设计受控变更，保留原关联与历史回执。不得用重新授权或凭据轮换代替迁移。',
+        '区分部署实例 default 与制品登记 PowerX/dev。保全 artifact-backend 和 artifact-web-admin 两个上报目录及待上报记录。逐组件清点全部版本目录和有效制品关联，逐条核验标识、路径及目录身份。');
+    }
+  }else{
+    lines.push('现在可只读列出工具、脚本、配置和上报目录的引用。收到 XDocker 的路径对照表及兼容方案后，逐项反馈影响、验证和回退步骤。不得提前切换或代改登记。');
+  }
+  lines.push('双方保全全部版本、制品关联、当前版、上一可用版、受保护版本、上报目录及待上报记录。逐项交叉核对，证据不足只补证。',
+    '授权切换后双方联合验收。XDocker 核对登记、挂载、制品关联及入口，项目方验证工具、版本和上报。异常时停止推进，按预案恢复原配置、路径和关联后复查。');
+  return lines;
 }
 function projectPromptText(data,m,check,assignment=pcAssignments(m,check)[0]){
   if(!assignment)return '';
@@ -686,12 +710,13 @@ function projectPromptText(data,m,check,assignment=pcAssignments(m,check)[0]){
     admin?'仅限 XDocker 管理范围。不得修改业务仓库、工作树、项目工具或业务数据。':
       '仅限本项目。不得修改 XDocker 登记、部署配置或其他项目。涉及管理侧的变更请交接给 XDocker 执行器。',
     '本指令不授予变更权限。先只读核实，证据不足、过期或冲突时只报告缺口。确认问题后给出保全与回退方案，仅执行已明确授权的整改。'];
+  if(assignment.joint)lines.push(...pcMigrationPlan(m,admin,assignment.verifyOnly));
   for(const task of tasks){
     const [,name,action,accept]=pcTasks[task];
     lines.push('','【'+name+'】');
     for(const issue of problems.filter(i=>i.task===task))
       lines.push('• '+projectLevels[issue.level]+' · '+JSON.stringify(issue.title)+'　'+JSON.stringify(issue.explain));
-    lines.push('处理要求　'+action,'验收条件　'+accept);
+    lines.push('处理要求　'+action,(assignment.joint?'后续验收条件　':'验收条件　')+accept);
   }
   const scopes=[check.key];
   if(tasks.includes('trees'))scopes.push('trees');
@@ -700,19 +725,20 @@ function projectPromptText(data,m,check,assignment=pcAssignments(m,check)[0]){
     const [title,rule,ref]=projectRules[scope];
     lines.push(title+' · '+ref,rule,...projectFacts(m,scope,data,assignment).map(f=>JSON.stringify(f)));
   }
-  if(m.location.naming&&tasks.some(t=>['identity','path','references'].includes(t))){
-    lines.push('目标按单实例列出，先核实实例数量、目标占用和依赖。保留现有登记和运行路径，迁移须另行授权。',
-      admin?'等待项目方确认工具引用与回退方案后，再协调登记、实例配置和受管挂载的切换。':
-        '向 XDocker 执行器提供引用清单、兼容性和回退要求，双方确认前不得切换运行路径。');
-  }
+  if(m.location.naming&&tasks.includes('identity'))
+    lines.push('目标按单实例列出，保留现有登记，迁移须另行授权。到「源码与目录」生成双方指令，由 XDocker 先提供方案。');
   if(tasks.includes('trees')){
     lines.push('核实 Git 公共目录及 git worktree list --porcelain。逐树核对完整 HEAD、分离 HEAD、暂存、未暂存、未跟踪和忽略文件、锁与使用者。',
       '用 git rev-list --left-right --count HEAD...@{u} 核对本地上游引用。未核实最新远端时说明限制。分叉时逐项核实两侧独有提交，不能推断已合并。',
       '先保全变更，核实任务树和分支占用。未获专项授权时不要切换分支或移动工作树。不得强制覆盖、清理或重置。');
   }
   if(tasks.includes('references'))lines.push('对照工具的 report_dir、组件登记、versions.json、current 链接和实际挂载。仅以已核实的上报目录为依据，保留目录及待上报记录。');
-  lines.push('','【交回 XDocker 复验】','逐项返回处理前后证据、保全结果、遗留风险及回退办法。不要返回凭据。');
-  if(check.key==='directory')lines.push('由 XDocker 更新目录盘点'+(tasks.includes('trees')||tasks.includes('source')?'和 Git 盘点':'')+'，确认盘点时间晚于整改时间。');
+  if(assignment.joint){
+    lines.push('','【本轮交付】',assignment.verifyOnly?'只返回实例和使用者的证据、缺口与核实办法。':
+      admin?'将对照表、保全清单、回退步骤和待确认项交给用户转交项目方。':'将引用清单、兼容性、验证和回退要求交给用户转交 XDocker。');
+  }
+  lines.push('',assignment.joint?'【另行授权整改后交回 XDocker 复验】':'【交回 XDocker 复验】','逐项返回处理前后证据、保全结果、遗留风险及回退办法。不要返回凭据。');
+  if(check.key==='directory')lines.push('由 XDocker 更新目录盘点'+(assignment.joint||tasks.includes('trees')||tasks.includes('source')?'和 Git 盘点':'')+'，确认盘点时间晚于整改时间。');
   if(check.key==='protection')lines.push('更新源码备份盘点，核对整改后的保护范围与快照时间。');
   lines.push('在项目详情点击「重新体检」。以新证据和实际检查结果为准，执行器回报不会关闭问题。');
   return lines.join('\n');
@@ -735,7 +761,11 @@ function showProjectPrompt(trigger,assignments){
   function select(index){
     const a=assignments[index];
     buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
-    dialog.querySelector('.pc-scope').textContent=(choose?'请分别复制给两个执行器。本份负责':'负责')+a.tasks.map(t=>pcTasks[t][1]).join('、')+'。';
+    const scope=a.tasks.map(t=>pcTasks[t][1]).join('、');
+    let hint=choose?'请分别复制给两个执行器。':'';
+    if(a.joint)hint=a.owner==='admin'?'先交给 XDocker 制定方案，再由项目方核对，双方联合验收。':'收到方案后核对引用，向 XDocker 反馈，双方联合验收。';
+    if(a.verifyOnly)hint='先由 XDocker 核实实例指向，项目方只提供使用证据。';
+    dialog.querySelector('.pc-scope').textContent=hint+'本份负责'+scope+'。';
     field.value=a.text;field.scrollTop=0;status.textContent='';
     copy.textContent=choose?(a.owner==='admin'?'复制 XDocker 指令':'复制项目指令'):'复制整改指令';
   }
@@ -928,6 +958,10 @@ function projectFacts(m,key,data,{owner,tasks}){
     if(tasks.includes('source'))facts.push(['源码路径',loc.source||m.p.directory||'待核实','预期位置',loc.expectedSource||'/data/workspace/']);
     if(owner==='admin'&&!loc.naming)facts.push(['登记目录',m.p.directory||'未登记']);
     for(const row of pcPathRows(data,m)){
+      if(row.task==='runtimePlan'){
+        if(tasks.includes('path')||tasks.includes('references'))facts.push([row.role,row.path,row.label,...row.notes]);
+        continue;
+      }
       if(pcTasks[row.task][0]!==owner)continue;
       if(!tasks.includes(row.task)&&row.task!=='references'&&row.task!=='path')continue;
       facts.push([row.role,row.path||'未登记',row.label,...row.notes]);
