@@ -52,6 +52,8 @@ def replace_file(path, content):
 class Updater:
     def __init__(self, profile):
         self.cfg = profile
+        check(all(isinstance(profile[k],str) and Path(profile[k]).is_absolute() and
+                  Path(profile[k]).resolve()==Path(profile[k]) for k in ('state','store')), '更新目录必须为真实绝对路径')
         self.state = private_directory(Path(profile['state']))
         self.base = private_directory(Path(profile['store']))
         self.folder = private_directory(self.state/'updates')
@@ -69,6 +71,67 @@ class Updater:
             check(self.state==self.checkout/'data/admin' and self.checkout.resolve()==self.checkout, '实例路径不匹配')
             self.env = self.checkout/'services/admin/.env'
         self.journal = self.base/'switch.json'
+
+    def inactive(self):
+        check(self.native and self.cfg.get('allowInstall') is True, '主机未授权接管')
+        unit = self.cfg['unit']
+        check(self.run(*self.systemctl(),'show','-p','LoadState','--value',unit)=='loaded'
+              and self.run(*self.systemctl(),'show','-p','ActiveState','--value',unit)=='inactive',
+              '请在维护窗口确认原生管理服务已停止')
+
+    def check_original(self, marker, revision):
+        checkout = Path(marker['checkout'])
+        check(marker==dict(schema=1,checkout=str(checkout)) and checkout.is_absolute()
+              and checkout.resolve()==checkout and checkout.is_dir()
+              and not self.base.is_relative_to(checkout) and not checkout.is_relative_to(self.base)
+              and not self.state.is_relative_to(checkout) and re.fullmatch(SHA,revision),
+              '旧版登记或独立目录不符合接管条件')
+        git = ('git','--no-optional-locks','-C',str(checkout))
+        check(self.run(*git,'rev-parse','HEAD')==revision and
+              self.run(*git,'status','--porcelain=v1','-uall')=='', '旧版提交或本地修改需要核实')
+        return checkout
+
+    def adopt(self, envelope, blob, revision):
+        """Offline first switch. The service unit, legacy checkout and login identity stay operator-owned."""
+        self.inactive()
+        binding = self.state/'native-runtime.json'
+        original = read_json(binding)
+        checkout = self.check_original(original,revision)
+        target = verify(envelope,self.key)
+        check(digest((checkout/'services/admin/requirements.txt').read_bytes())==target['requirements'],
+              '新旧依赖不一致，请先核实独立运行环境')
+        receipt = self.base/'adoption.json'
+        check(not receipt.exists() and not self.journal.exists() and not os.path.lexists(self.link)
+              and not (self.folder/'status.json').exists(), '当前实例已有接管记录，请先核对')
+        self.stage(envelope,blob)
+        station = self.state/'workstation'
+        with lock(station):
+            check(not blockers(station), '当前有活动任务')
+            backup = self.backup()
+            current = dict(schema=1,checkout=str(self.link))
+            self.inactive()
+            check(read_json(binding)==original,'实例登记已变化')
+            atomic_json(receipt,dict(original=original,managed=current,revision=revision,
+                                     baseline=target['sha'],backup=str(backup)))
+            self.link.symlink_to(target['sha'])
+            atomic_json(binding,current)
+        return backup
+
+    def undo_adoption(self):
+        self.inactive()
+        receipt = self.base/'adoption.json'
+        data = read_json(receipt)
+        self.check_original(data['original'],data['revision'])
+        binding = self.state/'native-runtime.json'
+        check(not self.journal.exists() and not (self.folder/'request.json').exists()
+              and not (self.folder/'maintenance').exists() and
+              read_json(binding) in (data['managed'],data['original']) and
+              data['managed']==dict(schema=1,checkout=str(self.link)), '当前状态不允许撤销接管')
+        with lock(self.state/'workstation'):
+            check(not blockers(self.state/'workstation'),'当前有活动任务')
+            self.inactive()
+            atomic_json(binding,data['original'])
+        return data['backup']
 
     def run(self,*args):
         return subprocess.run(args, check=True, timeout=240, cwd=None if self.native else self.checkout,
@@ -200,7 +263,11 @@ class Updater:
             temp = self.base/('next-'+os.urandom(8).hex())
             temp.symlink_to(m['sha'])
             os.replace(temp,self.link)
-            self.run(*self.systemctl(),'restart',self.cfg['unit'])
+            if self.cfg.get('scope')=='system' and self.cfg.get('sudoRestart') is True:
+                # Host-only opt-in for an existing non-interactive systemd authorization.
+                self.run('/usr/bin/sudo','-n','/usr/bin/systemctl','--no-ask-password','restart',self.cfg['unit'])
+            else:
+                self.run(*self.systemctl(),'restart',self.cfg['unit'])
         else:
             text = self.env.read_text()
             for key,value in [('ADMIN_IMAGE',IMAGE+m['image']),('ADMIN_DEPLOY_REVISION',m['sha'])]:
@@ -307,7 +374,7 @@ class Updater:
             try:
                 old = self.current()
                 self.health(old['sha'])
-                status.update(current=old['sha'],heartbeat=now)
+                status.update(current=old['sha'],heartbeat=now,installed=old)
                 if request:
                     check(action in ACTIONS and request['current']==old['sha'] and request['revision']==values['revision']
                           and 0<=now-request['at']<900,'请求已失效')
@@ -345,7 +412,7 @@ class Updater:
                         status['error']='工作站仍有任务，将在维护时段重试'
                         return
                     self.switch(old,new)
-                    status.update(previous=old['sha'],current=target,candidate=None,ready=None,held=action=='rollback')
+                    status.update(previous=old['sha'],current=target,installed=new,candidate=None,ready=None,held=action=='rollback')
                 if action:
                     status['error']=''
             except Exception as exc:
@@ -382,17 +449,28 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--profile',type=Path,required=True)
     parser.add_argument('--bootstrap',type=Path,help='Local signed baseline for a new managed installation')
+    parser.add_argument('--adopt-from',help='Explicit full SHA of stopped legacy native checkout, requires --bootstrap')
+    parser.add_argument('--undo-adoption',action='store_true',help='Restore only the previous checkout registration while stopped')
     args = parser.parse_args()
+    if (args.adopt_from and not args.bootstrap) or (args.undo_adoption and args.bootstrap):
+        parser.error('Use --bootstrap DIR --adopt-from SHA or --undo-adoption separately')
     os.umask(0o077)
     check(os.geteuid()!=0 and args.profile.stat().st_uid==os.geteuid(), '使用拥有安装目录的普通账户')
     worker = Updater(read_json(args.profile))
+    if args.undo_adoption:
+        with guard(worker.folder,'worker',False):
+            print(worker.undo_adoption())
+        return
     if args.bootstrap:
         with guard(worker.folder,'worker',False):
             check(not os.path.lexists(worker.link) and not (worker.folder/'status.json').exists(), '已有部署')
             envelope = json.loads((args.bootstrap/'release.json').read_bytes())
+            if args.adopt_from:
+                print(worker.adopt(envelope,(args.bootstrap/ARCHIVE).read_bytes(),args.adopt_from))
+                return
+            check(not worker.native or not (worker.state/'native-runtime.json').exists(), '已有实例须先安排独立迁移')
             m = worker.stage(envelope,(args.bootstrap/ARCHIVE).read_bytes() if worker.native else None)
             if worker.native:
-                check(not (worker.state/'native-runtime.json').exists(), '已有实例须先安排独立迁移')
                 worker.link.symlink_to(m['sha'])
         return
     worker.tick()

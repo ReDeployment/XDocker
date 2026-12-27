@@ -55,7 +55,7 @@
 
 「系统管理 → 系统更新」按实例选择正式版、预发布版、开发版或完整固定提交。默认每六小时检查并提示。也可只手动检查、自动下载或按主机本地时间自动安装。维护窗口按整点定义，允许跨午夜。安装会短暂重启管理端，同一服务控制组中的网关可能短暂中断。
 
-每台主机由独立的更新器读取请求。未配置更新器时页面只读。更新器使用固定仓库 ReDeployment/XDocker 最近 100 个公开 GitHub Releases，或主机配置的本地签名包目录。私有分发需由受信任的渠道把签名包放进本地目录。普通分支提交不能直接安装。仓库现有镜像发布流程保持原样，本功能不自动发布 GitHub Release。
+每台主机由独立的更新器读取请求。未配置更新器时页面只读。更新器使用固定仓库 ReDeployment/XDocker 最近 100 个公开 GitHub Releases，或主机配置的本地签名包目录。私有分发需由受信任的渠道把签名包放进本地目录。普通分支提交不能直接安装。GitHub 的签名发布任务默认关闭。须先审核保护分支和 xdocker-signed-releases 环境，限制能部署的引用，配置审批人和专用环境密钥 XDOCKER_SIGNING_KEY。另行获准后才可把仓库变量 XDOCKER_SIGNED_RELEASES 设为 enabled。main 验证并发布双架构镜像后可签发正式包，develop 与 release 或 release/* 验证成功后仅签发原生开发版与预发布版。使用 GitHub run ID 作为序号，签名说明取提交标题。只允许满足无迁移协议、旧版可回退的变更通过环境审批。
 
 ### 签名包格式
 
@@ -82,9 +82,18 @@
 ```
 
 - 省略 feed 使用公开 GitHub Releases。系统单元使用 scope 为 system，仅支持已授权非交互重启指定单元的账户。已启用原生网关时补上 `"gateway":{"listen":"192.0.2.10","port":80,"host":"xdocker.office.test"}`，按实际登记替换。更新器以监听地址访问默认站点，比对网关计划。管理域名使用 HTTP 直通时，填写 host 还会单独验证该域名转发的管理版本。
-- 仅在新建的受管安装中，用 `"$PYTHON" -IB "$TOOLS/scripts/xdocker_update.py" --profile "$PROFILE" --bootstrap "$BASELINE"` 导入已签名基线包。原生安装通过 `<store>/current/scripts/admin-native.py` 执行 init 和 serve，启动脚本用稳定的 current 绝对路径，依赖环境和状态在版本目录之外。直接运行 Git 工作树的旧实例须先单独制定迁移方案，保留旧检出、私有配置、身份和服务单元，禁止直接替换运行仓库。
+- 仅在新建的受管安装中，用 `"$PYTHON" -IB "$TOOLS/scripts/xdocker_update.py" --profile "$PROFILE" --bootstrap "$BASELINE"` 导入已签名基线包。原生安装通过 `<store>/current/scripts/admin-native.py` 执行 init 和 serve，启动脚本用稳定的 current 绝对路径，依赖环境和状态在版本目录之外。直接运行 Git 工作树的旧实例须先制定迁移方案，保留旧检出、私有配置、身份和服务单元。见下节。
 - Docker 使用 kind 为 docker，checkout 为实际部署根，state 为其 data/admin，port 为实际回环端口。先核对现有 services/admin/.env 中 ADMIN_IMAGE 已锁定签名基线摘要，ADMIN_DEPLOY_REVISION 是同一完整提交。bootstrap 只校验与缓存基线，不重建容器。正式切换调用原有 hosting.sh，仅作用于 admin，保留其他服务与卷。
 - 用独立的 systemd 用户定时器，每分钟执行一次 `"$PYTHON" -IB "$TOOLS/scripts/xdocker_update.py" --profile "$PROFILE"`。更新器心跳超过 5 分钟或实际健康版本不符时页面禁写。先核实公钥、基线、更新源、版本、空间、单元和恢复能力，再由主机管理员决定是否打开 allowInstall。没有定时器时，页面请求留在队列，超过 15 分钟失效。
+
+### 首次接入已有原生实例
+
+先核对原服务单元、网关计划、全部项目健康、状态目录、依赖和干净的固定提交。备份并验证旧单元、私有状态、SQLite 一致性、网关配置及所需的恢复材料。只在已批准的维护窗口执行以下操作。
+
+1. 确认独立更新工具和原生依赖匹配。在可控环境校验基线签名和解包结果，预演原登记在新版本下的兼容性。使用与原实例相同的用户和原状态目录。系统单元默认使用非交互 systemctl。仅当主机已经授权指定单元的非交互重启时，可在主机私有配置中设置 scope 为 system、sudoRestart 为 true。工具不会修改 sudoers。
+2. 停止更新定时器与原单元，保留旧 checkout 及注册信息。用 `"$PYTHON" -IB "$TOOLS/scripts/xdocker_update.py" --profile "$PROFILE" --bootstrap "$BASELINE" --adopt-from "$OLD_SHA"`。接管会拒绝运行中的单元、错误提交、未提交修改、依赖变化、活动任务或已有接管记录。核对 store 下 adoption.json 及其备份路径。
+3. 通过原单元的覆盖配置，将 WorkingDirectory 和 ExecStart 中的检出根替换为稳定的 current 绝对路径。保留原端口、域名、配置、用户与启动参数。启动后核对版本响应头、项目、网关指纹与全部入口，确认再启用定时器。安装包目录与独立更新工具须分开。用户单元样例 scripts/xdocker-update.service 和 scripts/xdocker-update.timer 使用 ~/.local/share/xdocker-updater 下的 tools 和 venv 及 ~/.config/xdocker/update.json。
+4. 首次接管失败时保持更新器与管理端停止，核对旧代码和数据兼容性。用同一更新器和配置执行 `--undo-adoption` 仅恢复旧检出登记。恢复旧单元并复验，必要时按一致性备份方案恢复状态，不能覆盖新增记录。后续版本切换优先使用更新页面的上一版回退。
 
 ### 切换与恢复
 

@@ -137,6 +137,22 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 with self.subTest(expression=expression, ref=ref, event=event):
                     self.assertIs(self.gate(expression, repository, ref, event), expected)
 
+    def test_optional_signed_release_is_separate_and_fail_closed(self):
+        jobs=self.workflow['jobs']
+        release=jobs['signed-release']
+        self.assertEqual(release['environment'],'xdocker-signed-releases')
+        self.assertEqual(release['needs'],['smoke','publish'])
+        self.assertEqual(release['permissions'],{'contents':'write'})
+        for gate in ("vars.XDOCKER_SIGNED_RELEASES == 'enabled'","needs.smoke.result == 'success'",
+                     "github.repository == 'ReDeployment/XDocker'","needs.publish.result == 'success'",
+                     "github.event_name == 'push'","github.ref == 'refs/heads/develop'",
+                     "github.ref == 'refs/heads/release'"):
+            self.assertIn(gate,release['if'])
+        self.assertNotIn("pull_request",release['if'])
+        self.assertEqual(sum('XDOCKER_SIGNING_KEY' in step.get('env',{}) for step in release['steps']),1)
+        self.assertNotIn('XDOCKER_SIGNING_KEY',str(jobs['publish']))
+        self.assertNotIn('XDOCKER_SIGNING_KEY',str(jobs['smoke']))
+
     def test_write_permissions_exist_only_in_guarded_publisher(self):
         self.assertEqual(self.workflow['permissions'], {'contents':'read'})
         for name, job in self.workflow['jobs'].items():

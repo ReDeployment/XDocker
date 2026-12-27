@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the XDocker instance update queue
+After=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=20min
+ExecStart=%h/.local/share/xdocker-updater/venv/bin/python -IB %h/.local/share/xdocker-updater/tools/scripts/xdocker_update.py --profile %h/.config/xdocker/update.json

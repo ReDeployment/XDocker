@@ -202,6 +202,46 @@ class ReleaseTests(unittest.TestCase):
             self.worker.stage(self.second)
         self.assertFalse((self.root/'outside').exists())
 
+    def test_existing_checkout_requires_idle_and_keeps_identity(self):
+        w=self.worker
+        checkout = self.root/'office'
+        req = checkout/release.REQ
+        req.parent.mkdir(parents=True)
+        req.write_bytes(b'fixture')
+        original=dict(schema=1,checkout=str(checkout))
+        binding=w.state/'native-runtime.json'
+        atomic_json(binding,original)
+        (w.state/'access-token').write_text('unchanged')
+        blob=(self.root/'feed'/self.first['manifest']['tag']/release.ARCHIVE).read_bytes()
+        def host(*argv):
+            if 'LoadState' in argv:return 'loaded'
+            if 'ActiveState' in argv:return 'inactive'
+            if 'rev-parse' in argv:return 'c'*40
+            if 'status' in argv:return ''
+            raise AssertionError(argv)
+        with patch.object(w,'run',side_effect=['loaded','active']),self.assertRaises(ValueError):
+            w.adopt(self.first,blob,'c'*40)
+        with patch.object(w,'run',side_effect=host):
+            with self.assertRaises(ValueError):
+                w.adopt(self.first,blob,'d'*40)
+            self.assertEqual(read_json(binding),original)
+            archive = w.adopt(self.first,blob,'c'*40)
+            self.assertEqual(read_json(archive/'native-runtime.json'),original)
+            self.assertEqual(w.current()['sha'],'1'*40)
+            self.assertEqual(w.undo_adoption(),str(archive))
+        self.assertEqual(read_json(binding),original)
+        self.assertEqual((w.state/'access-token').read_text(),'unchanged')
+        self.assertEqual(req.read_bytes(),b'fixture')
+
+    def test_system_unit_uses_only_preapproved_restart(self):
+        self.start()
+        w=self.worker
+        w.cfg.update(scope='system',sudoRestart=True)
+        with patch.object(w,'run') as run, patch.object(w,'health',return_value=None):
+            w.activate(w.current(),None)
+            run.assert_called_once_with('/usr/bin/sudo','-n','/usr/bin/systemctl','--no-ask-password',
+                                        'restart','xdocker-fixture.service')
+
     def test_auto_and_explicit_rollback(self):
         self.start()
         w=self.worker
@@ -275,8 +315,13 @@ class ReleaseTests(unittest.TestCase):
             return objects[args[-1]]
         out=self.root/'signed'
         with patch.object(release.subprocess,'check_output',side_effect=git):
-            release.package(sha,'stable',50,'',self.key,out)
+            release.package(sha,'stable',50,'',self.key,out,summary='工作环境支持分盘')
         m=release.verify(json.loads((out/'release.json').read_bytes()),self.key.public_key())
+        self.assertEqual(m['summary'],'工作环境支持分盘')
+        tampered=json.loads((out/'release.json').read_bytes())
+        tampered['manifest']['summary']='evil'
+        with self.assertRaises(InvalidSignature):
+            release.verify(tampered,self.key.public_key())
         dest=self.root/'unpack'
         release.unpack((out/release.ARCHIVE).read_bytes(),m,dest)
         self.assertEqual({str(p.relative_to(dest)) for p in dest.rglob('*') if p.is_file()},expected|{'REVISION'})

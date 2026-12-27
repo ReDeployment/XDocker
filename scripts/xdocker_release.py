@@ -41,7 +41,9 @@ def canonical(data):
 
 
 def validate(m):
-    check(set(m)=={'schema','repo','tag','sha','sequence','channel','archive','requirements','image','compatibility'}
+    check(isinstance(m,dict) and isinstance(m.get('summary',''),str) and len(m.get('summary',''))<=500
+          and (not m.get('summary') or m['summary'].isprintable()), '版本说明格式无效')
+    check(set(m)-{'summary'}=={'schema','repo','tag','sha','sequence','channel','archive','requirements','image','compatibility'}
           and m['schema']==1 and m['repo']==REPOSITORY and m['compatibility']=='admin-v1-no-migration'
           and type(m['sequence']) is int and m['sequence']>0
           and m['channel'] in ('stable','beta','development') and re.fullmatch(SHA,m['sha'])
@@ -74,11 +76,11 @@ def unpack(blob, m, dest):
     (dest/'REVISION').write_text(m['sha']+'\n')
 
 
-def package(sha, channel, sequence, image, key, out):
+def package(sha, channel, sequence, image, key, out, summary=''):
     check(re.fullmatch(SHA,sha), '必须固定完整提交')
     def git(*args):
         return subprocess.check_output(['git',*args])
-    check(git('rev-parse','HEAD').decode().strip()==sha, '签名来源不匹配')
+    check(git('rev-parse','--verify',sha+'^{commit}').decode().strip()==sha, '签名来源不匹配')
     blob = io.BytesIO()
     with zipfile.ZipFile(blob,'w') as archive:
         for line in git('ls-tree','-r',sha,'services/admin','scripts').decode().splitlines():
@@ -94,6 +96,8 @@ def package(sha, channel, sequence, image, key, out):
     m = validate(dict(schema=1,repo=REPOSITORY,tag=f'xdocker-{channel}-{sequence}-{sha}',
                       sha=sha,channel=channel,sequence=sequence,image=image,archive=digest(blob.getvalue()),
                       requirements=digest(git('show',sha+':'+REQ)),compatibility='admin-v1-no-migration'))
+    if summary:
+        m = validate(dict(m,summary=summary))
     signature = base64.b64encode(key.sign(canonical(m))).decode()
     out.mkdir(mode=0o700)
     (out/ARCHIVE).write_bytes(blob.getvalue())
@@ -107,7 +111,9 @@ if __name__=='__main__':
     parser.add_argument('--channel',required=True)
     parser.add_argument('--sequence',type=int,required=True)
     parser.add_argument('--image',default='')
+    parser.add_argument('--summary',default='',help='Reviewed single-line release notes, signed with the manifest')
     parser.add_argument('--out',type=Path,required=True)
     args = parser.parse_args()
     secret = os.environ.pop('XDOCKER_SIGNING_KEY')
+    check(subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==args.sha, '签名来源不匹配')
     package(**vars(args), key=Ed25519PrivateKey.from_private_bytes(base64.b64decode(secret,validate=True)))

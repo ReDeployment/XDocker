@@ -11,12 +11,13 @@ on:
       - services/github-webhook/**
       - scripts/admin*.sh
       - scripts/admin*.py
+      - scripts/xdocker*.py
       - scripts/preflight*
       - tests/**
       - apps/powerx/versions.json
       - .github/workflows/publish-admin.yml
   push:
-    branches: [main]
+    branches: [main, develop, release, 'release/**']
     paths:
       - services/admin/**
       - clients/ssh-tunnel/**
@@ -26,6 +27,7 @@ on:
       - services/github-webhook/**
       - scripts/admin*.sh
       - scripts/admin*.py
+      - scripts/xdocker*.py
       - scripts/preflight*
       - tests/**
       - apps/powerx/versions.json
@@ -39,6 +41,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   validate:
+    if: github.event_name != 'push' || github.ref == 'refs/heads/main' || vars.XDOCKER_SIGNED_RELEASES == 'enabled'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -56,6 +59,7 @@ jobs:
           pip install -r services/admin/requirements.txt cryptography
           python -m unittest discover -s tests -p 'test_*.py'
           node --check services/admin/static/app.js
+          node --check services/admin/static/system_settings.js
           node tests/admin_connection_ui.cjs
           node tests/tunnel_manager_ui.cjs
           sh -n scripts/admin.sh scripts/admin-tunnel.sh scripts/preflight.sh
@@ -160,3 +164,56 @@ jobs:
           docker buildx imagetools create --tag "${ADMIN_REGISTRY_IMAGE}:sha-${GITHUB_SHA}" "${ADMIN_REGISTRY_IMAGE}:sha-${GITHUB_SHA}-amd64" "${ADMIN_REGISTRY_IMAGE}:sha-${GITHUB_SHA}-arm64"
           docker buildx imagetools inspect --raw "${ADMIN_REGISTRY_IMAGE}:sha-${GITHUB_SHA}" > "$RUNNER_TEMP/admin-index.json"
           python scripts/admin_image_artifact.py check-index --index "$RUNNER_TEMP/admin-index.json"
+          if [[ "${{ vars.XDOCKER_SIGNED_RELEASES == 'enabled' }}" != true ]]; then exit 0; fi
+          docker buildx imagetools inspect "${ADMIN_REGISTRY_IMAGE}:sha-${GITHUB_SHA}" > "$RUNNER_TEMP/published-index.txt"
+          awk '$1=="Digest:" { print $2; exit }' "$RUNNER_TEMP/published-index.txt" > "$RUNNER_TEMP/index.digest"
+          grep -Ex 'sha256:[0-9a-f]{64}' "$RUNNER_TEMP/index.digest"
+          echo "digest=$(cat "$RUNNER_TEMP/index.digest")" >> "$GITHUB_OUTPUT"
+        id: index
+    outputs:
+      digest: ${{ steps.index.outputs.digest }}
+
+  signed-release:
+    needs: [smoke, publish]
+    if: >-
+      always() && !cancelled() && github.repository == 'ReDeployment/XDocker' &&
+      vars.XDOCKER_SIGNED_RELEASES == 'enabled' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      needs.smoke.result == 'success' &&
+      ((github.ref == 'refs/heads/main' && needs.publish.result == 'success') ||
+       github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/release' ||
+       startsWith(github.ref, 'refs/heads/release/'))
+    environment: xdocker-signed-releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: pip install -r services/admin/requirements.txt
+      - name: Sign tested commit with environment-protected release key
+        env:
+          XDOCKER_SIGNING_KEY: ${{ secrets.XDOCKER_SIGNING_KEY }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/main) channel=stable; test -n "$IMAGE_DIGEST" ;;
+            refs/heads/develop) channel=development ;;
+            refs/heads/release|refs/heads/release/*) channel=beta ;;
+            *) exit 1 ;;
+          esac
+          summary=$(git log -1 --format=%s "$GITHUB_SHA" | cut -c 1-480)
+          tag=$(python -IB scripts/xdocker_release.py --sha "$GITHUB_SHA" --sequence "$GITHUB_RUN_ID" --channel "$channel" --image "$IMAGE_DIGEST" --summary "$summary" --out "$RUNNER_TEMP/release")
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+      - name: Publish without overwriting previous assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          options=()
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then options+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "$RELEASE_TAG" --notes "Verified XDocker $GITHUB_SHA" "${options[@]}" "$RUNNER_TEMP/release/release.json" "$RUNNER_TEMP/release/xdocker-native.zip"

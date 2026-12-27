@@ -16,11 +16,11 @@ function resetSystemSettings(){
 resetSystemSettings();
 const systemButton=(id,label,disabled=false,primary=false)=>`<button type="button" data-system-action="${id}" ${disabled?'disabled':''} class="${primary?'primary':''}">${esc(label)}</button>`;
 const systemRow=(name,value,note='')=>`<div class="sys-row"><span>${esc(name)}</span><strong>${esc(value)}</strong><small>${esc(note)}</small></div>`;
-async function systemRequest(view,body){
+async function systemRequest(view,body,poll=false){
   const s=systemState[view];
   if(s.busy||!loggedIn)return;
   s.busy=true;s.error='';s.notice='';
-  if(current===view)drawSystem(view);
+  if(current===view&&!poll)drawSystem(view);
   try{
     const response=await api('resources/'+(view==='environment'?'environment':'system-updates'),body);
     if(s!==systemState[view])return;
@@ -28,6 +28,10 @@ async function systemRequest(view,body){
     else{
       if(s.data&&s.draft&&!body&&(s.data.revision!==response.revision||s.data.policy?.revision!==response.policy?.revision)){
         s.preview=null;s.conflict=true;
+      }
+      if(view==='updates'){
+        s.loadedVersion??=response.current;
+        s.changed=s.loadedVersion!==response.current;
       }
       s.data=response;
       if(body?.action==='policy'||body?.action==='apply'){
@@ -44,12 +48,21 @@ async function systemRequest(view,body){
       drawSystem(view);
       if(view==='updates'){
         clearTimeout(s.timer);
-        if(s.data?.pending||s.data?.status.busy)s.timer=setTimeout(()=>{
-          if(loggedIn&&current===view&&s===systemState[view])systemRequest(view);
-        },5000);
+        scheduleUpdateRead(s);
       }
     }
   }
+}
+function scheduleUpdateRead(s){
+  if(s.timer)clearTimeout(s.timer);
+  if(!s.data||s.changed)return;
+  const active=s.data.pending||s.data.status.busy;
+  s.timer=setTimeout(()=>{
+    s.timer=null;
+    if(!loggedIn||current!=='updates'||s!==systemState.updates)return;
+    if(document.hidden||s.busy||moduleViews.updates==='policy')return scheduleUpdateRead(s);
+    systemRequest('updates',undefined,true);
+  },active?5000:60000);
 }
 function environmentPane(s,key){
   const d=s.data;
@@ -86,8 +99,8 @@ function updatesPane(s,key){
        ${p.mode==='auto'?'<p>允许跨午夜。安装会短暂重启管理端，任务占用时暂停。</p>':''}
        <div class="actions">${systemButton('reset','放弃草稿',s.busy)}${systemButton('policy','保存策略',disabled,true)}</div>`);
   }
-  return panel('当前版本',esc(d.current),systemRow('版本渠道',updateChannels[d.policy.channel],updateModes[d.policy.mode])+
-    (c?systemRow('可用版本',c.sha,t.ready===c.sha?'已校验':'等待下载'):t.checked?systemRow('最近检查',systemTime(t.checked),'没有可用更新'):'')+
+  return panel('当前版本',esc(d.current),(t.installed?.summary?systemRow('本版内容',t.installed.summary):'')+systemRow('版本渠道',updateChannels[d.policy.channel],updateModes[d.policy.mode])+
+    (c?systemRow('可用版本',c.sha,t.ready===c.sha?'已校验':'等待下载')+(c.summary?systemRow('更新内容',c.summary):''):t.checked?systemRow('最近检查',systemTime(t.checked),'没有可用更新'):'')+
     (t.previous?systemRow('上个版本',t.previous):'')+
     `<div class="actions">${systemButton('check','检查更新',disabled,!c)}
      ${c? t.ready===c.sha?systemButton('install','安装更新',disabled||!t.installable,true):systemButton('download','下载并校验',disabled,true):''}
@@ -102,6 +115,7 @@ function drawSystem(view){
     const text=d.status.error||(d.pending||d.status.busy?'正在处理更新任务…':!d.online?'主机更新器未接入或版本不匹配，请核对主机配置。':!d.writable?'当前实例仅允许查看。':d.status.held?'自动更新已暂停，核对后重新保存策略可恢复。':!d.status.installable?'主机仅允许检查和下载。':'');
     if(text)alert+=`<p class="sys-error" role="status">${esc(text)} ${!d.online?systemButton('retry','重新检查',s.busy):''}</p>`;
   }
+  if(s.changed)alert+=`<p role="status">已切换至 ${esc(d.current.slice(0,12))}。${systemButton('reload','载入当前版本')}</p>`;
   const tabs=Object.entries(systemPages[view]).map(([key,label])=>({key,label}));
   const html=d?(view==='environment'?environmentPane(s,k):updatesPane(s,k)):s.busy?'<p role="status">正在读取…</p>':'';
   $('content').innerHTML=`<div class="system-settings">${verticalTabs(view,titles[view],tabs,k,alert+(s.notice?`<p role="status">${esc(s.notice)}</p>`:'')+html)}</div>`;
@@ -109,6 +123,7 @@ function drawSystem(view){
 function renderSystem(view){
   const s=systemState[view];
   if(!s.data&&!s.error&&!s.busy){systemRequest(view);return;}
+  if(view==='updates'&&!s.busy)scheduleUpdateRead(s);
   drawSystem(view);
 }
 document.addEventListener('input',e=>{
@@ -130,6 +145,7 @@ document.addEventListener('click',e=>{
   if(!action||!systemPages[current])return;
   const s=systemState[current],d=s.data;
   if(s.busy)return;
+  if(action==='reload')return location.reload();
   if(action==='retry'){
     if(connection.ready)return systemRequest(current);
     const view=current;

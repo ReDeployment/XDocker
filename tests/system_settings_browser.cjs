@@ -35,7 +35,21 @@ const routeRoot='http://xdocker.test/';
         }
         if(path==='/api/resources/system-updates'){
           if(body.action==='policy')update.policy=body.values;
-          if(body.action==='check'){checked++;update.status.checked=1234567;}
+          if(body.action==='check'){
+            checked++;update.status.checked=1234567;
+            update.status.candidate={sha:'b'.repeat(40),summary:'工作环境支持磁盘体检 <preview>'};
+          }
+          if(body.action==='download'){assert.equal(body.target,update.status.candidate.sha);update.status.ready=body.target;}
+          if(body.action==='install'){
+            assert.equal(body.target,update.status.ready);
+            update.status.previous=update.current;
+            update.current=body.target;update.status.installed=update.status.candidate;
+            update.status.candidate=null;update.status.ready=null;
+          }
+          if(body.action==='rollback'){
+            assert.equal(body.target,update.status.previous);
+            update.status.previous=update.current;update.current=body.target;update.status.installed=null;
+          }
           return route.fulfill({json:update});
         }
         return route.fulfill({json:fallback});
@@ -70,6 +84,21 @@ const routeRoot='http://xdocker.test/';
       assert.equal(await page.inputValue('[data-sys-root]'),'/home/apple');
       await navigate('updates');await wait('[data-system-action=check]');await layout();
       await click('[data-system-action=check]');await wait('[data-system-action=check]:enabled');assert.equal(checked,1);
+      await wait('[data-system-action=download]');
+      assert.match(await page.locator('#content').innerText(),/工作环境支持磁盘体检 <preview>/);
+      assert.equal(await page.locator('#content preview').count(),0);
+      await click('[data-system-action=download]');
+      await wait('[data-system-action=install]');
+      page.once('dialog',dialog=>dialog.dismiss());
+      await click('[data-system-action=install]');assert.equal(update.current,'a'.repeat(40));
+      page.once('dialog',dialog=>dialog.accept());
+      await click('[data-system-action=install]');await wait('[data-system-action=reload]');
+      assert.equal(update.current,'b'.repeat(40));
+      await click('[data-system-action=reload]');await wait('[data-system-action=rollback]');
+      page.once('dialog',dialog=>dialog.accept());
+      await click('[data-system-action=rollback]');await wait('[data-system-action=reload]');
+      assert.equal(update.current,'a'.repeat(40));
+      await click('[data-system-action=reload]');await wait('[data-system-action=check]');
       await click('#view-updates-policy');
       await page.selectOption('[data-sys-setting=mode]','auto');
       const rects=await page.locator('.sys-fields input,.sys-fields select').evaluateAll(nodes=>nodes.map(n=>{const r=n.getBoundingClientRect();return [r.top,r.bottom,r.height];}));
