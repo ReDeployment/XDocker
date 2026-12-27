@@ -59,6 +59,46 @@ def studio_uploads(row, endpoint):
             and endpoint['scheme'] == 'http' and endpoint['host'] == '127.0.0.1')
 
 
+CRAFT_WS_PATHS = ('/api/ws', '/_p/com.powerx.plugins.ai-craft/api/v1/ws')
+CRAFT_WS_TIMEOUT = '3600s'
+
+
+def craft_admin_ws(row, endpoint):
+    return (row['enabled'] and row['tls'] is not None
+            and row['domain'] == 'ai-craft-admin.home.test'
+            and row['endpoint'] == 'ai-craft-admin'
+            and (endpoint['scheme'], endpoint['host'], endpoint['port']) == ('http', '127.0.0.1', 24781))
+
+
+def craft_ws_locations(address, plan):
+    # Named redirects preserve the original method, URI and arguments. Keep
+    # ordinary requests to these exact paths on the normal HTTP timeouts too.
+    proxy = [
+        f'      proxy_pass http://{address};',
+        '      proxy_http_version 1.1;',
+        '      proxy_set_header Host $host;',
+        '      proxy_set_header X-Real-IP $remote_addr;',
+        '      proxy_set_header X-Forwarded-For $remote_addr;',
+        '      proxy_set_header X-Forwarded-Proto $scheme;',
+        '      proxy_set_header Upgrade $http_upgrade;',
+        '      proxy_set_header Connection $xdocker_connection;',
+        f'      add_header X-XDocker-Plan {plan} always;',
+    ]
+    lines = []
+    for path in CRAFT_WS_PATHS:
+        lines += [
+            f'    location = {path} {{',
+            '      error_page 418 = @craft_http;',
+            '      if ($request_method != GET) { return 418; }',
+            '      if ($http_upgrade !~* ^websocket$) { return 418; }',
+            *proxy,
+            f'      proxy_read_timeout {CRAFT_WS_TIMEOUT};',
+            f'      proxy_send_timeout {CRAFT_WS_TIMEOUT};',
+            '    }',
+        ]
+    return lines + ['    location @craft_http {', *proxy, '      proxy_read_timeout 300s;', '    }']
+
+
 class GatewayRuntime:
     def __init__(self,hub,runner=run_fixed,owner_reader=None,marker_reader=None):
         self.hub=hub;self.root=private_directory(hub.root/'gateway');self.runner=runner
@@ -83,6 +123,8 @@ class GatewayRuntime:
         # A rule change must not reuse the last applied plan for this host.
         if any(studio_uploads(row, policy['endpoints'][row['endpoint']]) for row in projects):
             inputs['studio_uploads'] = [MEDIA_UPLOAD_PATH, MEDIA_UPLOAD_BODY]
+        if any(craft_admin_ws(row, policy['endpoints'][row['endpoint']]) for row in projects):
+            inputs['craft_admin_ws'] = [CRAFT_WS_PATHS, CRAFT_WS_TIMEOUT]
         plan=fingerprint(inputs)
         gateway=policy['gateway'];http=listen(gateway['listen'],gateway['http_port'])
         lines=['worker_processes 1;',f'pid {quote(self.root/"nginx.pid")};',f'error_log {quote(self.root/"error.log")} warn;',
@@ -104,6 +146,8 @@ class GatewayRuntime:
                 port='' if gateway['https_port']==443 else ':'+str(gateway['https_port'])
                 lines += ['    location / { return 301 https://$host'+port+'$request_uri; }','  }',
                     f'  server {{ listen {listen(gateway["listen"],gateway["https_port"])} ssl; server_name {row["domain"]};']
+                if craft_admin_ws(row, endpoint):
+                    lines += craft_ws_locations(address, plan)
                 if studio_uploads(row, endpoint):
                     lines += [
                         f'    location ~ "{MEDIA_UPLOAD_PATH}" {{',

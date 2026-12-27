@@ -87,6 +87,68 @@ class GatewayTests(unittest.TestCase):
         self.hub.save({**studio, 'revision':2, 'tls':None})
         self.assertNotIn('client_max_body_size', self.gateway.preview()['configuration'])
 
+    def register_craft_admin(self):
+        domain = 'ai-craft-admin.home.test'
+        value = self.hub.policy()
+        value['revision'] += 1
+        value['endpoints']['ai-craft-admin'] = {**value['endpoints']['example'], 'port':24781}
+        cert = self.root / 'craft.pem'
+        cert.write_text('fixture')
+        value['certificates']['craft'] = {'certificate':str(cert), 'key':str(cert),
+                                          'domains':[domain, 'ai-craft-ops.home.test']}
+        self.hub.import_policy(value)
+        row = project(id='ai-craft-powerx-admin', endpoint='ai-craft-admin', domain=domain, tls='craft')
+        self.hub.save(row)
+        return row
+
+    def test_craft_websocket_timeouts_preserve_http_headers_and_other_routes(self):
+        self.register_craft_admin()
+        plan = self.gateway.preview()
+        config = plan['configuration']
+        with patch('gateway_runtime.craft_admin_ws', return_value=False):
+            old = self.gateway.preview()
+        self.assertNotEqual(plan['fingerprint'], old['fingerprint'])
+        self.assertEqual(config.count('proxy_read_timeout 3600s;'), 2)
+        self.assertEqual(config.count('proxy_send_timeout 3600s;'), 2)
+        block = config.split('ssl; server_name ai-craft-admin.home.test;', 1)[1].split('\n  }', 1)[0]
+        http = block.split('location / {', 1)[1].split('\n    }', 1)[0]
+        fallback = block.split('location @craft_http {', 1)[1].split('\n    }', 1)[0]
+        self.assertIn('proxy_read_timeout 300s;', http)
+        self.assertNotIn('proxy_send_timeout', http)
+        self.assertCountEqual(http.splitlines(), fallback.splitlines())
+        for path in ('/api/ws', '/_p/com.powerx.plugins.ai-craft/api/v1/ws'):
+            route = block.split('location = ' + path + ' {', 1)[1].split('\n    }', 1)[0]
+            self.assertIn('error_page 418 = @craft_http;', route)
+            self.assertIn('if ($request_method != GET) { return 418; }', route)
+            self.assertIn('if ($http_upgrade !~* ^websocket$) { return 418; }', route)
+            self.assertIn('proxy_read_timeout 3600s;', route)
+            self.assertIn('proxy_send_timeout 3600s;', route)
+            for line in http.splitlines():
+                if 'timeout' not in line:
+                    self.assertIn(line, route)
+        start = config.index('    location = /api/ws {')
+        without_rules = config[:start] + config[config.index('    ssl_certificate ', start):]
+        self.assertEqual(without_rules.replace(plan['fingerprint'], old['fingerprint']), old['configuration'])
+
+    def test_craft_websocket_plan_is_scoped_and_survives_restore(self):
+        self.enable()
+        row = self.register_craft_admin()
+        plan = self.gateway.preview()
+        with patch('gateway_runtime.CRAFT_WS_TIMEOUT', '7200s'):
+            self.assertNotEqual(self.gateway.preview()['fingerprint'], plan['fingerprint'])
+        self.gateway.apply({'fingerprint':plan['fingerprint'], 'confirmation':'xdocker-gateway'})
+        self.live = False
+        (self.gateway.root / 'nginx.pid').unlink()
+        self.assertEqual(self.gateway.restore()['fingerprint'], plan['fingerprint'])
+        self.assertEqual((self.gateway.root / 'active.conf').read_text(), plan['configuration'])
+        for revision, change in enumerate(({'tls':None}, {'domain':'ai-craft-ops.home.test'},
+                                            {'enabled':False}, {'endpoint':'example'}), 2):
+            self.hub.save({**row, **change, 'revision':revision})
+            other = self.gateway.preview()
+            self.assertNotIn('3600s', other['configuration'])
+            with patch('gateway_runtime.CRAFT_WS_TIMEOUT', '7200s'):
+                self.assertEqual(self.gateway.preview()['fingerprint'], other['fingerprint'])
+
     def test_exact_plan_test_before_start_and_ownership_checks(self):
         self.enable();plan=self.gateway.preview()
         self.hub.save(project(revision=2,domain='changed.home.test'))
