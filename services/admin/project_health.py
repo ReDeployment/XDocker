@@ -71,6 +71,8 @@ def linked_instance(runtime, deployment):
 
 def source_locations(projects, paths):
     """Keep observed links, known legacy names and suggested targets separate."""
+    core_ids = {layout.project for layout in powerx_evidence.layouts()}
+    core_count = sum(p['id'] in core_ids for p in projects)
     for project in projects:
         key = project['id']
         loc = paths[key]
@@ -90,6 +92,14 @@ def source_locations(projects, paths):
         stable = 'powerx' if legacy else key
         runtime = RUNTIME/key
         instance = linked_instance(runtime, deployment)
+        if stable == 'powerx' and instance:
+            expected = key if legacy else 'default'
+            try:
+                unique = list((deployment/'instances').iterdir()) == [Path(instance)]
+            except OSError:
+                unique = False
+            if Path(instance).name != expected or core_count != 1 or not unique:
+                instance = None
         loc.update(runtime=str(runtime), linked=bool(instance), instance=instance)
         if legacy:
             target = deployment.parent/stable
@@ -97,8 +107,7 @@ def source_locations(projects, paths):
                                  instance=str(target/'instances/default'), runtime=str(RUNTIME/stable))
         if stable == 'powerx':
             loc.update(integration='develop', expectedSource=CORE_REPO, taskRoot='/data/worktrees/PowerX')
-            if (instance and (not legacy or Path(instance).name == key)
-                    and host_directory(CORE_REPO) == Path(CORE_REPO) and (Path(CORE_REPO)/'.git').is_dir()):
+            if (instance and host_directory(CORE_REPO) == Path(CORE_REPO) and (Path(CORE_REPO)/'.git').is_dir()):
                 loc['source'] = CORE_REPO
 
 
@@ -209,19 +218,23 @@ def directory_findings(root, index, projects):
     paths = {r['id']: r['path'] for r in rows}
     report['items'] = [i for i in report['items'] if i.get('item') and paths.get(i['item']) == i['path']]
     review_clues(rows, index, active, view)
-    adapter_id = powerx_evidence.ROOT.name
+    layout = powerx_evidence.registered_layout(index)
+    adapter_id = layout.project if layout else None
     folders = powerx_evidence.report_folders(root, index) if any(
         p['id'] == adapter_id and p['enabled'] and p['delivery'] == 'image' for p in projects) else {}
+    core_ids = {x.project for x in powerx_evidence.layouts()}
     runtime = {i['item']: i for i in report['items'] if i['rule'] == 'runtime'}
     pending = {i['item']: i['rule'] for i in report['items'] if i['status'] in ('issue', 'verify')}
     receipts = []
     found = defaultdict(lambda: dict(confirmed=0, possible=0, examples=[]))
     for row in rows:
         item = runtime.get(row['id'])
-        if item and item.get('project', adapter_id) == adapter_id:
+        if item and (item.get('project', adapter_id) == adapter_id
+                     or item.get('project') in core_ids):
             component = powerx_evidence.report_component(folders, row, item.get('hint'))
             route = row['routing']
-            if (component and not item.get('incomplete') and item['status'] in ('ok', 'verify')
+            if (component and item.get('project', adapter_id) == adapter_id
+                    and not item.get('incomplete') and item['status'] in ('ok', 'verify')
                     and route['candidates'] == [adapter_id] and route['status'] != 'blocked'):
                 receipts.append(dict(path=row['path'], component=component))
                 if pending.get(row['id']) == 'runtime':

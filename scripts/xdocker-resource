@@ -30,6 +30,9 @@ def main():
     for key in ('project', 'instance', 'component'):
         admin.add_argument('--'+key, required=True)
     admin.add_argument('--root', type=Path, required=True)
+    rebind = commands.add_parser('core-rebind', help='维护者核对 PowerX 两个组件的制品根，默认只读')
+    rebind.add_argument('--reverse', action='store_true', help='反向核对，恢复旧制品根')
+    rebind.add_argument('--confirm', help='另行获准并完成目录改名后，传入已复核的预检摘要')
     api = commands.add_parser('artifact', help='从标准输入读取一条 JSON，返回一条 JSON',
                               description='action: status, '+', '.join(artifacts.FIELDS))
     api.add_argument('--client', type=Path, required=True, help='凭据文件路径，不接受明文令牌')
@@ -61,9 +64,13 @@ def main():
         import time
         print(artifacts.encode(history(state,{},int(time.time()))['policy']))
         return
-    if args.action in ('grant','retention','review-grant','review-revoke'):
+    if args.action in ('grant','retention','review-grant','review-revoke','core-rebind'):
         check(not os.environ.get('XDOCKER_JOB_ID') and '/xdockerwork.slice/xdjob-' not in
               Path('/proc/self/cgroup').read_text(), '不能在调度任务内授权')
+        if args.action == 'core-rebind':
+            result = artifacts.rebind_core(state, reverse=args.reverse, confirm=args.confirm)
+            print(artifacts.encode(result))
+            return
         if args.action == 'review-grant':
             print(artifacts.encode(review_access.grant(state, base, args.project, args.executor, args.client)))
             return

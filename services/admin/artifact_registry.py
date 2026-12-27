@@ -1,4 +1,5 @@
 """Node-local artifact handoffs. All filesystem operations on project data are read-only."""
+from contextlib import closing
 import hashlib
 import hmac
 import json
@@ -6,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import sqlite3
 import stat
 import time
 import uuid
@@ -72,9 +74,11 @@ def grant(state, base, client, project, instance, component, root, rotate=False,
     check(valid(instance) and valid(component), '实例或组件标识无效')
     private(client.parent)
     private(base)
-    from powerx_evidence import allowed
+    from powerx_evidence import allowed, layouts, verify_instance
     if adapter:
         check(allowed(adapter, root, project, instance, component), '项目运行目录与只读适配器不匹配')
+        if adapter == 'core' and root.parents[2] == layouts()[1].runtime:
+            verify_instance(layouts()[1])
     else:
         check(root.is_relative_to(base.parent) and not root.is_relative_to(base)
               and len(root.relative_to(base.parent).parts) >= 2 and root.name == 'releases'
@@ -379,3 +383,170 @@ def overlay(db, rows, entries):
             row.update(status='hold', risks=list(dict.fromkeys(reasons+row['risks'])))
     events = [json.loads(r[0]) for r in db.execute('SELECT result FROM artifact_events ORDER BY rowid DESC LIMIT 100')]
     return dict(clients=list(clients.values()), deliveries=list(delivered.values()), events=events)
+
+
+def _core_inventory(db, client, registered, runtime):
+    """Pin every directory, even historical versions without a delivery."""
+    from powerx_evidence import snapshot
+    component = client['component']
+    relative = Path('dev')/component/'releases'
+    old = registered/relative
+    root = runtime/relative
+    check(client['root'] == str(old) and not client['issue'], '制品根或组件状态与预期不符')
+    check(client['reported'] and client['report_generation'] is not None
+          and client['report_generation'] <= client['generation'], '缺少有效版本报告')
+    validate_root(dict(client, root=str(root)))
+    refs = snapshot(component, runtime)
+    check(refs == references(db, client['id']), '版本引用与登记不一致，请先核对')
+    slots = decode(read_file(runtime/'versions.json'))[component]
+    versions = {}
+    with directory(root) as fd:
+        for name in sorted(os.listdir(fd)):
+            check(valid(name), '版本目录名称异常')
+            path = root/name
+            private(path)
+            st = path.stat()
+            receipt = path/'.xdocker-receipt.json'
+            proof = None if absent(receipt) else digest(read_file(receipt, restricted=False))
+            versions[name] = dict(identity=[st.st_dev, st.st_ino, st.st_uid], receipt=proof)
+    for name in [refs['current'], refs['previous'], *refs['protected']]:
+        check(name is None or name in versions, '缺少当前、上一或受保护版本')
+    rows = db.execute("""SELECT d.resource,d.version,d.evidence FROM deliveries d
+                         LEFT JOIN resources r ON r.id=d.resource
+                         WHERE d.client=? AND r.removed IS NULL ORDER BY d.version""", (client['id'],))
+    for rid, name, proof in rows:
+        check(name in versions and 'resource' not in versions[name], '制品目录缺失或重复绑定')
+        row = owned(db, client, rid)
+        check(row['path'] == str(old/name) and row['released'] and row['outcome'] == 'done'
+              and not row['derived_from'] and not db.execute(
+                  'SELECT 1 FROM leases WHERE resource=? AND released IS NULL', (rid,)).fetchone(),
+              '制品仍在使用或原路径不一致')
+        check(verify_target(row, root/name, client) == proof == versions[name]['receipt'], '制品移交摘要不匹配')
+        versions[name].update(resource=rid, origin=row['origin'])
+        for role in ('current', 'previous'):
+            if refs[role] == name:
+                slot = slots[role]
+                check(slot.get('resource_id', rid) == rid and slot.get('receipt_sha256', proof) == proof
+                      and slot.get('job_id', row['owner']) == row['owner']
+                      and slot.get('tool_id', row['tool']) == row['tool'], '版本记录与制品不匹配')
+    for role in ('current', 'previous'):
+        slot = slots.get(role)
+        if slot and slot.get('resource_id'):
+            check(versions[slot['name']].get('resource') == slot['resource_id'], '版本制品关联缺失')
+    report = runtime/('artifact-'+component)
+    private(report)
+    with directory(report) as fd:
+        check(not os.listdir(fd), '仍有待上报记录，保留现场并交项目方核实')
+        st = os.fstat(fd)
+    return dict(client=client['id'], generation=client['generation'], refs=refs, versions=versions,
+                root=[client['dev'], client['ino']], report=[st.st_dev, st.st_ino, st.st_uid])
+
+
+def _core_plan(db, source, target, live, registered):
+    from powerx_evidence import verify_instance
+    verify_instance(live)
+    other = target if live == source else source
+    check(absent(other.runtime), '另一运行根已占用')
+    runtime = live.runtime
+    st = runtime.lstat()
+    check(st.st_dev == runtime.parent.stat().st_dev, '运行根不支持同文件系统改名')
+    clients = db.execute("""SELECT * FROM artifact_clients WHERE project='PowerX' AND instance='dev'
+                            AND adapter='core' ORDER BY component""").fetchall()
+    check([c['component'] for c in clients] == ['backend', 'web-admin'], '需要两个组件的完整登记')
+    parts = {c['component']: _core_inventory(db, c, registered.runtime, runtime) for c in clients}
+    ids = {c['id'] for c in clients}
+    resources = {v['resource'] for part in parts.values() for v in part['versions'].values() if 'resource' in v}
+    for row in db.execute('SELECT id,root,dev,ino FROM artifact_clients'):
+        if row['id'] not in ids:
+            path = Path(row['root'])
+            check(not any(path.is_relative_to(x.runtime) or x.runtime.is_relative_to(path)
+                          for x in (source, target)) and not any(
+                          [row['dev'], row['ino']] == part['root'] for part in parts.values()),
+                  '运行根已有其他制品登记')
+    for rid, path in db.execute('SELECT id,path FROM resources WHERE removed IS NULL'):
+        if rid not in resources:
+            check(not any(Path(path).is_relative_to(x.runtime) for x in (source, target)), '运行根内存在其他有效资源')
+    return dict(source=str(source.runtime), target=str(target.runtime), identity=[st.st_dev, st.st_ino, st.st_uid],
+                components=parts, versions=digest(read_file(runtime/'versions.json')),
+                protected=None if absent(runtime/'protected.json') else digest(read_file(runtime/'protected.json')))
+
+
+def _record_rebind(db, plan, token):
+    now = int(time.time())
+    for key, part in plan['components'].items():
+        suffix = Path('dev')/key/'releases'
+        old, new = Path(plan['source'])/suffix, Path(plan['target'])/suffix
+        cid, generation = part['client'], part['generation']
+        changed = db.execute("""UPDATE artifact_clients SET root=?,generation=generation+1
+                              WHERE id=? AND root=? AND generation=?""", (str(new), cid, str(old), generation))
+        check(changed.rowcount == 1, '组件登记已变化')
+        moved = {}
+        for name, version in part['versions'].items():
+            if 'resource' not in version:
+                continue
+            rid = version['resource']
+            changed = db.execute("""UPDATE resources SET path=? WHERE id=? AND path=? AND removed IS NULL
+                                  AND dev=? AND ino=? AND uid=?""",
+                                 (str(new/name), rid, str(old/name), *version['identity']))
+            check(changed.rowcount == 1, '资源登记已变化')
+            moved[name] = rid
+        event = dict(version=1, action='core-rebind', request_id='rebind-'+token, at=now,
+                     project='PowerX', instance='dev', component=key, references=part['refs'],
+                     source=str(old), target=str(new), generation=generation+1, resources=moved)
+        db.execute('INSERT INTO artifact_events VALUES(?,?,?,?,?,?,?)',
+                   (cid, 'rebind-'+token, token, None, event['action'], now, encode(event)))
+
+
+def _core_registration(state, source, target, *, allow_target):
+    # The project registry is separate. Never initialize it or change the project here.
+    path = state.parent/'registry.sqlite3'
+    check(path.is_file() and not path.is_symlink(), '缺少项目登记')
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True, timeout=3)) as db:
+        rows = db.execute("""SELECT id,directory,delivery,enabled FROM projects
+                             WHERE id IN (?,?) OR directory IN (?,?)""",
+                          (source.project, target.project, str(source.deployment), str(target.deployment))).fetchall()
+        check(len(rows) == 1 and any(rows[0] == (x.project, str(x.deployment), 'image', 1)
+                                    for x in ([source, target] if allow_target else [source])),
+              '项目登记缺失、冲突或已变化')
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='project_entries' AND type='table'").fetchone():
+            check(not db.execute('SELECT 1 FROM project_entries WHERE entry=?', (rows[0][0],)).fetchone(),
+                  '项目已归并到其他登记')
+        return rows[0]
+
+
+def rebind_core(state, *, reverse=False, confirm=None):
+    """Local maintenance only. Never called by dispatch, inventory, grant or HTTP."""
+    from powerx_evidence import layouts, switch_lock
+    source, target = layouts()
+    if reverse:
+        source, target = target, source
+    applying = confirm is not None
+    check(not applying or valid(confirm, SHA), '需要已核对的预检摘要')
+    live = target if applying else source
+    # Keep the filesystem lock until after commit/rollback. Project files are never written here.
+    with switch_lock(live.runtime, exclusive=True) as lock, registry(state, write=applying) as db:
+        prior = []
+        if applying:
+            prior = db.execute("""SELECT client FROM artifact_events WHERE request_id=? AND digest=?
+                                 AND action='core-rebind'""", ('rebind-'+confirm, confirm)).fetchall()
+        registered = target if prior else source
+        registration = _core_registration(state, source, target, allow_target=reverse or bool(prior))
+        plan = _core_plan(db, source, target, live, registered)
+        if prior:
+            check({x[0] for x in prior} == {p['client'] for p in plan['components'].values()}, '重绑定回执不完整')
+            for part in plan['components'].values():
+                part['generation'] -= 1
+        plan['lock'] = [lock.st_dev, lock.st_ino]
+        token = digest(encode(plan).encode())
+        check(not applying or confirm == token, '预检后登记或目录身份已变化，请停止并核对')
+        if applying and not prior:
+            _record_rebind(db, plan, token)
+            # A failure in either component or the final filesystem check rolls back both.
+            after = _core_plan(db, source, target, live, target)
+            for part in after['components'].values():
+                part['generation'] -= 1
+            check(dict(after, lock=plan['lock']) == plan, '重绑定期间现场发生变化')
+        check(registration == _core_registration(state, source, target, allow_target=reverse or bool(prior)),
+              '维护期间项目登记已变化')
+        check(os.path.samestat(lock, (live.runtime/'.switch.lock').lstat()), '切换锁已变化')
+        return dict(plan=plan, digest=token, applied=applying, replayed=bool(prior))
