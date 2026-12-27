@@ -19,7 +19,7 @@ const routeRoot='http://xdocker.test/';
       const env={enabled:true,writable:true,spec:{root:'/home/apple',paths:{}},revision:1,history:[],mounts:[],
         storage:{platform:'WSL2',areas:{root:{mount:'/',filesystem:'ext4',status:'可读写'},build:{mount:'/',filesystem:'ext4',status:'未创建或未挂载'}}},
         paths:{workspace:'/home/apple/workspace',build:'/home/apple/runtime/home-build-1000'},exists:{workspace:true},allowed:['/home/apple','/srv/xdocker']};
-      const update={online:true,writable:true,current:'a'.repeat(40),policy:{mode:'notify',pin:'',channel:'stable',revision:0,start:2,end:4},status:{installable:true,installed:{sha:'a'.repeat(40),channel:'beta',sequence:2}},pending:''};
+      const update={online:true,writable:true,source:'local',nextCheck:0,phase:'idle',current:'a'.repeat(40),policy:{mode:'notify',pin:'',channel:'stable',revision:0,start:2,end:4},status:{installable:true,installed:{sha:'a'.repeat(40),channel:'beta',sequence:2}},pending:''};
       await page.route('**/*',async route=>{
         const req=route.request(),path=new URL(req.url()).pathname;
         if(path==='/')return route.fulfill({path:base+'index.html'});
@@ -41,7 +41,7 @@ const routeRoot='http://xdocker.test/';
         if(path==='/api/resources/system-updates'){
           if(body.action==='policy')update.policy=body.values;
           if(body.action==='check'){
-            checked++;update.status.checked=1234567;
+            checked++;update.status.checked=Math.floor(Date.now()/1000);update.nextCheck=update.status.checked+21600;
             update.status.candidate={sha:'b'.repeat(40),channel:'beta',sequence:3,summary:'工作环境支持磁盘体检 <preview>'};
           }
           if(body.action==='download'){assert.equal(body.target,update.status.candidate.sha);update.status.ready=body.target;}
@@ -111,6 +111,7 @@ const routeRoot='http://xdocker.test/';
       await click('#system-version');await wait('[data-system-action=check]');await layout();
       assert.match(await page.locator('.panel-head').innerText(),/Beta 2/);
       assert(await page.locator('.panel-head [data-system-action=check]').isVisible());
+      assert.match(await page.locator('#content').innerText(),/最新可用版本[\s\S]*尚未检查[\s\S]*本地签名包[\s\S]*上次检查[\s\S]*下次自动检查/);
       await click('[data-system-action=check]');await wait('[data-system-action=check]:enabled');assert.equal(checked,1);
       await wait('[data-system-action=download]');
       assert.match(await page.locator('#content').innerText(),/工作环境支持磁盘体检 <preview>/);
@@ -121,6 +122,18 @@ const routeRoot='http://xdocker.test/';
       await wait('#system-version.has-update');await wait('[data-system-action=edit]');await layout();
       assert.equal(checked,1);
       await click('#system-version');await wait('[data-system-action=download]');
+      assert.match(await page.locator('#content').innerText(),/最新可用版本[\s\S]*Beta 3/);
+      assert.doesNotMatch(await page.locator('#content').innerText(),/等待更新器下一次检查/);
+      for(const [phase,title] of [['queued','等待更新器'],['download','正在下载'],['switching','正在切换'],['verifying','正在核对']]){
+        update.phase=phase;update.pending='download';update.status.busy=phase!=='queued';
+        await page.evaluate(()=>systemRequest('updates'));
+        assert.match(await page.locator('.sys-progress').innerText(),new RegExp(title));
+        assert(await page.locator('[data-system-action=check]').isDisabled());
+        await layout();
+      }
+      update.pending='';update.status.busy=false;update.phase='available';
+      await page.evaluate(()=>systemRequest('updates'));
+      assert.equal(await page.locator('.sys-progress').count(),0);
       await click('[data-system-action=download]');
       await wait('[data-system-action=install]');
       page.once('dialog',dialog=>dialog.dismiss());

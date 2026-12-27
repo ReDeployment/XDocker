@@ -52,3 +52,5 @@
   .workspace>header #refresh::before{content:"↻";font-size:18px}
   .system-settings .panel-head .actions button{min-height:42px}
 }
+.system-settings .sys-progress{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:0 0 12px;padding:10px 14px;border-radius:8px;color:#174aae;background:#edf3ff}
+.system-settings .sys-progress progress{width:88px;height:8px;accent-color:#2463eb}

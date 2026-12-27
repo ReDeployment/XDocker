@@ -156,6 +156,53 @@ class EnvironmentTests(unittest.TestCase):
         with patch.object(paths,'DEFAULT',area),patch.object(paths.os.path,'ismount',return_value=True):
             self.assertEqual(paths.recommended(),area)
 
+    def test_update_source_and_check_schedule_are_instance_local(self):
+        self.prepare()
+        folder=private_directory(self.root/'state/updates')
+        sha='a'*40
+        profile=self.root/'.config/xdocker/update.json'
+        profile.parent.mkdir(parents=True)
+        now=int(time.time())
+        status=dict(current=sha,kind='native',revision=0,heartbeat=now,checked=now-10)
+        atomic_json(folder/'status.json',status)
+        cfg=dict(kind='native',state=str(folder.parent),publicKey='private-config-field',feed='/private-feed')
+        atomic_json(profile,cfg)
+        with patch.object(Path,'home',return_value=self.root),patch.dict(os.environ,XDOCKER_REVISION=sha):
+            data=self.client.get(UPDATES).json
+            self.assertEqual(data['source'],'local')
+            self.assertNotIn('private-config-field',str(data))
+            self.assertNotIn('/private-feed',str(data))
+            self.assertEqual(data['nextCheck'],now-10+21600)
+            atomic_json(profile,dict(cfg,feed=''))
+            self.assertEqual(api.snapshot(folder,True)['source'],'github')
+            atomic_json(profile,dict(cfg,state='/another-instance'))
+            self.assertEqual(api.snapshot(folder,True)['source'],'unknown')
+            for change in (dict(held=True),dict(heartbeat=now-600)):
+                atomic_json(folder/'status.json',dict(status,**change))
+                self.assertIsNone(api.snapshot(folder,True)['nextCheck'])
+            atomic_json(folder/'status.json',status)
+            atomic_json(folder/'policy.json',dict(api.DEFAULT,mode='manual'))
+            self.assertIsNone(api.snapshot(folder,True)['nextCheck'])
+            atomic_json(folder/'policy.json',dict(api.DEFAULT,revision=1))
+            self.assertEqual(api.snapshot(folder,True)['nextCheck'],0)
+
+    def test_phase_reflects_only_observed_progress(self):
+        candidate=dict(sha='b'*40)
+        status=dict(current='a'*40,candidate=candidate,installable=True)
+        def phase(action='',maintenance=False,current='a'*40):
+            return api.update_phase(status,action,maintenance,current,dict(api.DEFAULT,mode='auto'))
+        self.assertEqual(phase(),'available')
+        self.assertEqual(phase('download'),'queued')
+        status.update(ready=candidate['sha'])
+        self.assertEqual(phase(),'scheduled')
+        status.update(busy=True)
+        self.assertEqual(phase('download'),'download')
+        self.assertEqual(phase('install',True),'switching')
+        self.assertEqual(phase('install',True,candidate['sha']),'verifying')
+        status.update(busy=False,error='blocked')
+        self.assertEqual(phase(),'failed')
+        self.assertEqual(phase(maintenance=True),'recovery')
+
     def test_intents_only_and_busy(self):
         self.prepare()
         sha='a'*40

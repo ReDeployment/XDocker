@@ -77,7 +77,7 @@ async function systemRequest(view,body,poll=false){
         s.linkAt=Date.now();s.linkRevision=response.current;s.headerChanged=false;
         showUpdateLink(response);
         s.loadedVersion??=response.current;
-        s.changed=s.loadedVersion!==response.current;
+        s.changed=s.loadedVersion!==response.current&&response.online&&!response.status.busy&&!response.status.error;
       }
       s.data=response;
       if(body?.action==='policy'||body?.action==='apply'){
@@ -105,13 +105,13 @@ async function systemRequest(view,body,poll=false){
 function scheduleUpdateRead(s){
   if(s.timer)clearTimeout(s.timer);
   if(!s.data||s.changed)return;
-  const active=s.data.pending||s.data.status.busy;
+  const active=s.data.pending||s.data.status.busy||['switching','verifying','scheduled'].includes(s.data.phase);
   s.timer=setTimeout(()=>{
     s.timer=null;
     if(!loggedIn||current!=='updates'||s!==systemState.updates)return;
     if(document.hidden||s.busy||moduleViews.updates==='policy')return scheduleUpdateRead(s);
     systemRequest('updates',undefined,true);
-  },active?5000:60000);
+  },active?2500:60000);
 }
 function environmentPane(s,key){
   const d=s.data;
@@ -143,6 +143,29 @@ function environmentPane(s,key){
     `<details><summary>查看磁盘与可用空间</summary>${d.mounts.map(m=>systemRow(m.device,(m.free/2**30).toFixed(1)+' GiB',m.areas.map(k=>areaNames[k]).join('、'))).join('')}</details>`,
     d.writable?systemButton('edit','调整目录',s.busy,true):'只读');
 }
+function checkSchedule(d){
+  if(d.policy.mode==='manual')return '手动检查';
+  if(d.status.held)return '自动检查已暂停';
+  if(!d.online||d.nextCheck==null)return '暂时无法确认';
+  return d.nextCheck*1000>Date.now()?systemTime(d.nextCheck):'等待更新器下一次检查';
+}
+function updateProgress(d){
+  if(!d.online&&!['switching','verifying','recovery'].includes(d.phase))return '';
+  const hour=n=>String(n).padStart(2,'0')+':00';
+  const windowText=hour(d.policy.start)+' – '+hour(d.policy.end);
+  const stages={
+    queued:'等待更新器执行'+(updateActions[d.pending]||'请求'),
+    check:'正在检查可用版本',download:'正在下载并校验签名',install:'正在准备安装',
+    rollback:'正在准备回退',switching:'正在切换版本，管理端可能短暂断开',
+    verifying:'正在核对新版本和服务健康状态',processing:'更新器正在处理任务',
+    scheduled:'安装包已校验，等待主机维护时段 '+windowText+' 和任务空闲',
+    recovery:'版本切换尚未恢复，请联系主机管理员检查更新器'
+  };
+  const text=stages[d.phase];
+  if(!text)return '';
+  const waiting=['queued','scheduled','recovery'].includes(d.phase);
+  return '<div class="sys-progress" role="status">'+(waiting?'':'<progress aria-label="更新进行中"></progress>')+esc(text)+'</div>';
+}
 function updatesPane(s,key){
   const d=s.data,t=d.status,c=t.candidate;
   const disabled=s.busy||!!d.pending||t.busy||!d.writable;
@@ -162,14 +185,19 @@ function updatesPane(s,key){
   const next=c&&systemVersion(c,c.sha);
   const ready=c&&t.ready===c.sha;
   const available=d.online&&!t.error&&!s.error;
-  const summary=!available?'暂时无法确认最新版本':c?'有新版本 '+next:t.checked?'当前渠道没有可用更新':'尚未检查更新';
+  const matched=t.installed?.sha===d.current&&(d.policy.channel===t.installed.channel||
+    (d.policy.channel==='pinned'&&d.current===d.policy.pin));
+  const latest=!available?'暂时无法确认':c?next:!t.checked?'尚未检查':matched&&!t.held?version:'没有可升级版本';
+  const source={local:'本地签名包',github:'GitHub Releases'}[d.source]||'更新器未提供来源';
   const actions=systemButton('check','检查更新',disabled,!c)+
     (c&&available?(ready?systemButton('install','安装 '+next,disabled||!t.installable,true):systemButton('download','下载并校验',disabled,true)):'');
-  return panel('当前版本 · '+esc(version),esc(summary),
-    (c&&available?systemRow('可升级至',next,ready?'已校验':'等待下载')+(c.summary?systemRow('更新内容',c.summary):''):'')+
+  return panel('当前版本 · '+esc(version),'',
+    systemRow('最新可用版本',latest,available&&c?(ready?'下载校验完成':'可下载'):available&&t.checked&&!t.held?'当前渠道没有可用更新':'')+
+    (c&&available&&c.summary?systemRow('更新内容',c.summary):'')+
     (t.installed?.sha===d.current&&t.installed.summary?systemRow('本版内容',t.installed.summary):'')+
-    systemRow('版本渠道',updateChannels[d.policy.channel],updateModes[d.policy.mode])+
-    (t.checked?systemRow('最近检查',systemTime(t.checked)):'')+
+    systemRow('更新来源',source,updateChannels[d.policy.channel])+
+    systemRow('上次检查',t.checked?systemTime(t.checked):'暂无记录')+
+    systemRow('下次自动检查',checkSchedule(d),updateModes[d.policy.mode]) +
     (t.previous?systemRow('上个版本',systemVersion(null,t.previous))+('<div class="actions">'+systemButton('rollback','回退版本',disabled||!t.installable)+'</div>'):'')+
     '<details><summary>版本详情</summary>'+systemRow('当前提交',d.current)+
     (c?systemRow('候选提交',c.sha):'')+(t.previous?systemRow('上次提交',t.previous):'')+'</details>',
@@ -181,10 +209,12 @@ function drawSystem(view){
   if(s.conflict)alert='网络端配置已有变化，请保留所需输入后放弃旧草稿并重新编辑。'+systemButton('reset','放弃旧草稿');
   if(s.error)alert=`<div class="sys-error" role="alert">${esc(s.error)} ${systemButton('retry','重试读取',s.busy)}</div>`;
   if(view==='updates'&&d){
-    const text=d.status.error||(d.pending||d.status.busy?'正在处理更新任务…':!d.online?'主机更新器未接入或版本不匹配，请核对主机配置。':!d.writable?'当前实例仅允许查看。':d.status.held?'自动更新已暂停，核对后重新保存策略可恢复。':!d.status.installable?'主机仅允许检查和下载。':'');
+    const progress=updateProgress(d);
+    if(progress)alert+=progress;
+    const text=progress?'':d.status.error||(!d.online?'主机更新器未接入或版本不匹配，请核对主机配置。':d.pending||d.status.busy?'正在处理更新任务…':!d.writable?'当前实例仅允许查看。':d.status.held?'自动更新已暂停，核对后重新保存策略可恢复。':!d.status.installable?'主机仅允许检查和下载。':'');
     if(text)alert+=`<p class="sys-error" role="status">${esc(text)} ${!d.online?systemButton('retry','重新检查',s.busy):''}</p>`;
   }
-  if(s.changed)alert+=`<p role="status">已切换至 ${esc(d.current.slice(0,12))}。${systemButton('reload','载入当前版本')}</p>`;
+  if(s.changed)alert+=`<p role="status">已切换至 ${esc(systemVersion(d.status.installed,d.current))}。${systemButton('reload','载入当前版本')}</p>`;
   const tabs=Object.entries(systemPages[view]).map(([key,label])=>({key,label}));
   const html=d?(view==='environment'?environmentPane(s,k):updatesPane(s,k)):s.busy?'<p role="status">正在读取…</p>':'';
   $('content').innerHTML=`<div class="system-settings">${verticalTabs(view,titles[view],tabs,k,alert+(s.notice?`<p role="status">${esc(s.notice)}</p>`:'')+html)}</div>`;

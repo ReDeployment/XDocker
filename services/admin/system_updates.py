@@ -50,6 +50,46 @@ def in_window(values, hour):
     return a <= hour < b if a < b else hour >= a or hour < b
 
 
+def update_source(folder, status):
+    """Expose only the source category. Older workers use the service account's default profile."""
+    if status.get('source') in ('local','github'):
+        return status['source']
+    if status.get('kind') != 'native':
+        return 'unknown'
+    profile = Path.home()/'.config/xdocker/update.json'
+    try:
+        if profile.lstat().st_uid != os.getuid():
+            return 'unknown'
+        cfg = read_json(profile, 16384)
+        if (isinstance(cfg, dict) and cfg.get('kind') == 'native' and
+                cfg.get('state') == str(folder.parent) and cfg.get('publicKey')):
+            return 'local' if cfg.get('feed') else 'github'
+    except (OSError, ValueError):
+        pass
+    return 'unknown'
+
+
+def update_phase(status, action, maintenance, current, settings):
+    if maintenance:
+        if not status.get('busy'):
+            return 'recovery'
+        return 'verifying' if status.get('current') != current else 'switching'
+    if action:
+        return action if status.get('busy') else 'queued'
+    if status.get('busy'):
+        return 'processing'
+    if status.get('error'):
+        return 'failed'
+    if status.get('held'):
+        return 'paused'
+    candidate = status.get('candidate')
+    if isinstance(candidate, dict) and candidate.get('sha'):
+        if status.get('ready') == candidate['sha']:
+            return 'scheduled' if settings['mode']=='auto' and status.get('installable') else 'ready'
+        return 'available'
+    return 'idle'
+
+
 def snapshot(folder, writable):
     status = read(folder/'status.json',{})
     settings = policy(read(folder/'policy.json',DEFAULT))
@@ -59,8 +99,15 @@ def snapshot(folder, writable):
     pending = read(folder/'request.json',{})
     if status.get('revision') != settings['revision']:
         status = {k:v for k,v in status.items() if k not in ('candidate','ready','checked','error')}
+    maintenance = (folder/'maintenance').exists()
+    action = pending.get('action','')
+    phase = update_phase(status, action, maintenance, current, settings)
+    next_check = None
+    if online and settings['mode'] != 'manual' and not status.get('held') and not maintenance:
+        next_check = (status['checked'] + 6*3600) if status.get('checked') else 0
     return dict(current=current, policy=settings, online=online, status=status,
-                pending=pending.get('action',''), writable=bool(writable and online))
+                source=update_source(folder,status), nextCheck=next_check, phase=phase,
+                pending=action, writable=bool(writable and online and not maintenance))
 
 
 def register_updates(app, state, audit):
