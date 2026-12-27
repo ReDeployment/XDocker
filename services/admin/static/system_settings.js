@@ -8,10 +8,53 @@ const updateActions={check:'检查更新',download:'下载并校验',install:'�
 const updateChannels={stable:'正式版',beta:'预发布版',development:'开发版',pinned:'指定提交'};
 const updateModes={manual:'手动检查',notify:'发现更新时提示',download:'自动下载',auto:'维护时段自动安装'};
 const systemTime=t=>new Date(t*1000).toLocaleString('zh-CN',{hour12:false});
+function systemVersion(manifest,sha){
+  const channel={beta:'Beta',stable:'正式版',development:'开发版'}[manifest?.channel];
+  if(channel&&manifest.sha===sha&&Number.isSafeInteger(manifest.sequence)&&manifest.sequence>0)
+    return channel+' '+manifest.sequence;
+  return /^[a-f0-9]{40}$/.test(sha)?'Git '+sha.slice(0,8):'开发构建';
+}
+function showUpdateLink(data){
+  const link=$('system-version');
+  const status=data?.status;
+  const installed=systemVersion(status?.installed,data?.current||snapshot?.revision);
+  const candidate=data?.online&&!status.error&&status.candidate;
+  const next=candidate&&systemVersion(candidate,candidate.sha);
+  const label=next?'有新版本 '+next:'';
+  link.hidden=false;
+  link.querySelector('strong').textContent='XDocker '+installed;
+  link.querySelector('span').textContent=label;
+  link.classList.toggle('has-update',!!next);
+  link.setAttribute('aria-label','当前版本 '+installed+'，'+(label||'查看系统更新'));
+  document.querySelector('[data-tab="updates"]').classList.toggle('has-update',!!next);
+}
+// Other pages only read local status. Never trigger a release check or disrupt their connection state.
+async function refreshUpdateLink(force){
+  const s=systemState.updates;
+  if(s.busy||s.readingLink||!loggedIn)return;
+  const revision=snapshot?.revision;
+  if(!force&&s.linkRevision===revision&&Date.now()-s.linkAt<60000)return;
+  s.readingLink=true;
+  const generation=s.generation;
+  try{
+    const data=await requestJSON('/api/resources/system-updates');
+    if(s!==systemState.updates||!loggedIn||generation!==s.generation)return;
+    s.linkAt=Date.now();s.linkRevision=revision;
+    s.headerChanged=!!s.data;
+    showUpdateLink(data);
+  }catch{
+    if(s===systemState.updates&&loggedIn&&generation===s.generation){
+      s.linkAt=Date.now();s.linkRevision=revision;
+      showUpdateLink(null);
+    }
+  }finally{s.readingLink=false;}
+}
 let systemState;
 function resetSystemSettings(){
   clearTimeout(systemState?.updates.timer);
-  systemState={environment:{},updates:{}};
+  systemState={environment:{},updates:{generation:0}};
+  $('system-version').hidden=true;
+  document.querySelector('[data-tab="updates"]').classList.remove('has-update');
 }
 resetSystemSettings();
 const systemButton=(id,label,disabled=false,primary=false)=>`<button type="button" data-system-action="${id}" ${disabled?'disabled':''} class="${primary?'primary':''}">${esc(label)}</button>`;
@@ -19,6 +62,7 @@ const systemRow=(name,value,note='')=>`<div class="sys-row"><span>${esc(name)}</
 async function systemRequest(view,body,poll=false){
   const s=systemState[view];
   if(s.busy||!loggedIn)return;
+  if(view==='updates')s.generation++;
   s.busy=true;s.error='';s.notice='';
   if(current===view&&!poll)drawSystem(view);
   try{
@@ -30,6 +74,8 @@ async function systemRequest(view,body,poll=false){
         s.preview=null;s.conflict=true;
       }
       if(view==='updates'){
+        s.linkAt=Date.now();s.linkRevision=response.current;s.headerChanged=false;
+        showUpdateLink(response);
         s.loadedVersion??=response.current;
         s.changed=s.loadedVersion!==response.current;
       }
@@ -41,7 +87,10 @@ async function systemRequest(view,body,poll=false){
         if(current===view){moduleViews[view]='overview';location.hash=view+'/overview';}
       }
     }
-  }catch(e){s.error=e.message;s.preview=null;}
+  }catch(e){
+    s.error=e.message;s.preview=null;
+    if(view==='updates'&&s===systemState.updates&&loggedIn)showUpdateLink(null);
+  }
   finally{
     s.busy=false;
     if(loggedIn&&current===view&&s===systemState[view]){
@@ -109,12 +158,22 @@ function updatesPane(s,key){
        ${p.mode==='auto'?'<p>允许跨午夜。安装会短暂重启管理端，任务占用时暂停。</p>':''}
        <div class="actions">${systemButton('reset','放弃草稿',s.busy)}${systemButton('policy','保存策略',disabled,true)}</div>`);
   }
-  return panel('当前版本',esc(d.current),(t.installed?.summary?systemRow('本版内容',t.installed.summary):'')+systemRow('版本渠道',updateChannels[d.policy.channel],updateModes[d.policy.mode])+
-    (c?systemRow('可用版本',c.sha,t.ready===c.sha?'已校验':'等待下载')+(c.summary?systemRow('更新内容',c.summary):''):t.checked?systemRow('最近检查',systemTime(t.checked),'没有可用更新'):'')+
-    (t.previous?systemRow('上个版本',t.previous):'')+
-    `<div class="actions">${systemButton('check','检查更新',disabled,!c)}
-     ${c? t.ready===c.sha?systemButton('install','安装更新',disabled||!t.installable,true):systemButton('download','下载并校验',disabled,true):''}
-     ${t.previous?systemButton('rollback','回退版本',disabled||!t.installable):''}</div>`);
+  const version=systemVersion(t.installed,d.current);
+  const next=c&&systemVersion(c,c.sha);
+  const ready=c&&t.ready===c.sha;
+  const available=d.online&&!t.error&&!s.error;
+  const summary=!available?'暂时无法确认最新版本':c?'有新版本 '+next:t.checked?'当前渠道没有可用更新':'尚未检查更新';
+  const actions=systemButton('check','检查更新',disabled,!c)+
+    (c&&available?(ready?systemButton('install','安装 '+next,disabled||!t.installable,true):systemButton('download','下载并校验',disabled,true)):'');
+  return panel('当前版本 · '+esc(version),esc(summary),
+    (c&&available?systemRow('可升级至',next,ready?'已校验':'等待下载')+(c.summary?systemRow('更新内容',c.summary):''):'')+
+    (t.installed?.sha===d.current&&t.installed.summary?systemRow('本版内容',t.installed.summary):'')+
+    systemRow('版本渠道',updateChannels[d.policy.channel],updateModes[d.policy.mode])+
+    (t.checked?systemRow('最近检查',systemTime(t.checked)):'')+
+    (t.previous?systemRow('上个版本',systemVersion(null,t.previous))+('<div class="actions">'+systemButton('rollback','回退版本',disabled||!t.installable)+'</div>'):'')+
+    '<details><summary>版本详情</summary>'+systemRow('当前提交',d.current)+
+    (c?systemRow('候选提交',c.sha):'')+(t.previous?systemRow('上次提交',t.previous):'')+'</details>',
+    '<div class="actions">'+actions+'</div>');
 }
 function drawSystem(view){
   const s=systemState[view],d=s.data,k=moduleViews[view];
@@ -133,7 +192,10 @@ function drawSystem(view){
 function renderSystem(view){
   const s=systemState[view];
   if(!s.data&&!s.error&&!s.busy){systemRequest(view);return;}
-  if(view==='updates'&&!s.busy)scheduleUpdateRead(s);
+  if(view==='updates'&&!s.busy){
+    if(moduleViews.updates==='overview'&&s.headerChanged&&!s.error){systemRequest(view);return;}
+    scheduleUpdateRead(s);
+  }
   drawSystem(view);
 }
 document.addEventListener('input',e=>{
@@ -176,7 +238,7 @@ document.addEventListener('click',e=>{
     if(body.values.mode==='auto'&&!confirm('允许此实例在维护时段自动安装签名版本并重启管理端？'))return;
   }else{
     body.target=action==='check'?d.current:action==='rollback'?d.status.previous:d.status.candidate.sha;
-    if(['rollback','install'].includes(action)&&!confirm('确认切换至 '+body.target+'？管理端会短暂重启，失败时尝试恢复原版本。'))return;
+    if(['rollback','install'].includes(action)&&!confirm('确认切换至 '+systemVersion(action==='install'?d.status.candidate:null,body.target)+'？管理端会短暂重启，失败时尝试恢复原版本。'))return;
   }
   systemRequest(current,body);
 });

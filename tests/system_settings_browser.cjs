@@ -15,14 +15,18 @@ const routeRoot='http://xdocker.test/';
       page.on('pageerror',e=>errors.push(e.message));
       const click=s=>page.locator(s).first().click();
       const wait=s=>page.locator(s).first().waitFor({state:'visible'});
-      let fail=true,apply=0,checked=0;
+      let fail=true,apply=0,checked=0,slow=true,missing=false;
       const env={enabled:true,writable:true,spec:{root:'/home/apple',paths:{}},revision:1,history:[],mounts:[],
         storage:{platform:'WSL2',areas:{root:{mount:'/',filesystem:'ext4',status:'可读写'},build:{mount:'/',filesystem:'ext4',status:'未创建或未挂载'}}},
         paths:{workspace:'/home/apple/workspace',build:'/home/apple/runtime/home-build-1000'},exists:{workspace:true},allowed:['/home/apple','/srv/xdocker']};
-      const update={online:true,writable:true,current:'a'.repeat(40),policy:{mode:'notify',pin:'',channel:'stable',revision:0,start:2,end:4},status:{installable:true},pending:''};
+      const update={online:true,writable:true,current:'a'.repeat(40),policy:{mode:'notify',pin:'',channel:'stable',revision:0,start:2,end:4},status:{installable:true,installed:{sha:'a'.repeat(40),channel:'beta',sequence:2}},pending:''};
       await page.route('**/*',async route=>{
         const req=route.request(),path=new URL(req.url()).pathname;
         if(path==='/')return route.fulfill({path:base+'index.html'});
+        if(path==='/assets/system_settings.js'){
+          if(missing)return route.abort();
+          if(slow)await new Promise(done=>setTimeout(done,650));
+        }
         if(path.startsWith('/assets/'))return route.fulfill({path:base+path.slice(8)});
         const body=req.method()==='POST'?req.postDataJSON():{};
         if(path==='/api/resources/environment'){
@@ -38,7 +42,7 @@ const routeRoot='http://xdocker.test/';
           if(body.action==='policy')update.policy=body.values;
           if(body.action==='check'){
             checked++;update.status.checked=1234567;
-            update.status.candidate={sha:'b'.repeat(40),summary:'工作环境支持磁盘体检 <preview>'};
+            update.status.candidate={sha:'b'.repeat(40),channel:'beta',sequence:3,summary:'工作环境支持磁盘体检 <preview>'};
           }
           if(body.action==='download'){assert.equal(body.target,update.status.candidate.sha);update.status.ready=body.target;}
           if(body.action==='install'){
@@ -71,7 +75,23 @@ const routeRoot='http://xdocker.test/';
         if(!await link.isVisible())await link.evaluate(b=>b.closest('details').open=true);
         await link.click();
       }
-      await page.goto(routeRoot+'#environment');
+      await page.goto(routeRoot+'#updates/policy');
+      for(let pass=0;pass<2;pass++){
+        if(pass)await page.reload();
+        await wait('[data-system-action=policy]');
+        await wait('#system-version');
+        assert.equal(await page.locator('#notice-box').isVisible(),false);
+        assert.match(await page.locator('#system-version').innerText(),/Beta 2/);
+        await layout();
+      }
+      slow=false;
+      if(width===1440){
+        missing=true;
+        await page.reload();await wait('#reload-settings');
+        missing=false;
+        await click('#reload-settings');await wait('[data-system-action=policy]');
+      }
+      await page.goto(routeRoot+'?start=workspace#environment');
       await click('[data-system-action=retry]');await wait('[data-system-action=edit]');
       await layout();
       await click('[data-system-action=edit]');
@@ -86,11 +106,21 @@ const routeRoot='http://xdocker.test/';
       await wait('[data-system-action=edit]');assert.equal(apply,1);
       await click('#view-environment-history');await click('[data-system-action=restore-0]');
       assert.equal(await page.inputValue('[data-sys-root]'),'/home/apple');
-      await navigate('updates');await wait('[data-system-action=check]');await layout();
+      await wait('#system-version');
+      assert.equal(await page.locator('#system-version.has-update').count(),0);
+      await click('#system-version');await wait('[data-system-action=check]');await layout();
+      assert.match(await page.locator('.panel-head').innerText(),/Beta 2/);
+      assert(await page.locator('.panel-head [data-system-action=check]').isVisible());
       await click('[data-system-action=check]');await wait('[data-system-action=check]:enabled');assert.equal(checked,1);
       await wait('[data-system-action=download]');
       assert.match(await page.locator('#content').innerText(),/工作环境支持磁盘体检 <preview>/);
       assert.equal(await page.locator('#content preview').count(),0);
+      assert.match(await page.locator('#system-version').innerText(),/有新版本 Beta 3/);
+      assert.equal(await page.locator('[data-tab=updates].has-update').count(),1);
+      await page.goto(routeRoot+'?discovery=1#environment');
+      await wait('#system-version.has-update');await wait('[data-system-action=edit]');await layout();
+      assert.equal(checked,1);
+      await click('#system-version');await wait('[data-system-action=download]');
       await click('[data-system-action=download]');
       await wait('[data-system-action=install]');
       page.once('dialog',dialog=>dialog.dismiss());
@@ -98,6 +128,8 @@ const routeRoot='http://xdocker.test/';
       page.once('dialog',dialog=>dialog.accept());
       await click('[data-system-action=install]');await wait('[data-system-action=reload]');
       assert.equal(update.current,'b'.repeat(40));
+      assert.match(await page.locator('#system-version').innerText(),/Beta 3/);
+      assert.equal(await page.locator('#system-version.has-update').count(),0);
       await click('[data-system-action=reload]');await wait('[data-system-action=rollback]');
       page.once('dialog',dialog=>dialog.accept());
       await click('[data-system-action=rollback]');await wait('[data-system-action=reload]');
@@ -108,7 +140,10 @@ const routeRoot='http://xdocker.test/';
       const rects=await page.locator('.sys-fields input,.sys-fields select').evaluateAll(nodes=>nodes.map(n=>{const r=n.getBoundingClientRect();return [r.top,r.bottom,r.height];}));
       assert.equal(new Set(rects.map(r=>r[2])).size,1);
       if(width>760){assert.deepEqual(rects[0],rects[1]);assert.deepEqual(rects[2],rects[3]);}
-      await page.fill('[data-sys-setting=start]','23');await click('#view-updates-history');await click('#view-updates-policy');
+      await page.fill('[data-sys-setting=start]','23');
+      await page.evaluate(()=>refresh(true));
+      assert.equal(await page.locator('[data-sys-setting=start]').evaluate(n=>n===document.activeElement),true);
+      await click('#view-updates-history');await click('#view-updates-policy');
       assert.equal(await page.inputValue('[data-sys-setting=start]'),'23');
       page.once('dialog',dialog=>dialog.accept());
       await click('[data-system-action=policy]');await wait('[data-system-action=check]');
