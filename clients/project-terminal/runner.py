@@ -47,8 +47,8 @@ def confine(project, home, tools, codex_home=None):
             Path('/run/systemd/resolve/stub-resolv.conf'),
             Path('/run/systemd/resolve/resolv.conf')) else []
         if codex_home is not None:
-            # Only the native CLI file and the user's Codex profile, never the whole home directory.
-            extra.extend([(tools, 1 | 4), (codex_home, writable)])
+            # Only the native CLI or its dedicated package, never the whole home directory.
+            extra.extend([(tools, read if tools.is_dir() else 1 | 4), (codex_home, writable)])
         else:
             extra.append((tools, read))
         for path, access in extra + [(project, writable), (home, writable),
@@ -69,15 +69,30 @@ def confine(project, home, tools, codex_home=None):
 EXECUTABLES = {'codex': 'codex', 'claude': 'bin/claude', 'gemini': 'bin/gemini', 'opencode': 'bin/opencode'}
 
 
+def codex_bundle(binary):
+    root = binary.parent.parent
+    if (root.parent == Path.home() / '.local/opt' and re.fullmatch(r'codex-\d+\.\d+\.\d+', root.name)
+            and binary == root / 'bin/codex'):
+        return root
+    return None
+
+
 def default_codex():
     # Match the workstation's user command first. Never search the repository or browser input.
     for directory in (Path.home() / '.local/bin', Path('/usr/local/bin'), Path('/usr/bin')):
         binary = directory / 'codex'
         if not binary.is_file() or not os.access(binary, os.X_OK):
             continue
-        if binary.resolve() != binary or binary.stat().st_uid not in (0, os.getuid()) or binary.stat().st_mode & 0o022:
+        target = binary.resolve(strict=True)
+        if target != binary:
+            root = codex_bundle(target)
+            if (not root or binary != Path.home() / '.local/bin/codex' or
+                    not (root / 'codex-package.json').is_file() or
+                    any(p.stat().st_uid != os.getuid() or p.stat().st_mode & 0o022 for p in (root, target.parent))):
+                raise ValueError('Invalid Codex package')
+        if target.stat().st_uid not in (0, os.getuid()) or target.stat().st_mode & 0o022:
             raise ValueError('Untrusted Codex installation')
-        return binary
+        return target
     raise FileNotFoundError('Codex CLI not installed')
 
 
@@ -94,7 +109,10 @@ def launch(home, executor):
         if settings.resolve() != settings or settings.stat().st_uid != os.getuid():
             raise ValueError('Invalid Codex directory')
         env.update(HOME=str(user), CODEX_HOME=str(settings), PATH=str(binary.parent) + ':' + env['PATH'])
-        confine(project, home / 'tmp', binary, settings)
+        bundle = codex_bundle(binary)
+        if bundle:
+            env['PATH'] = str(bundle / 'codex-path') + ':' + env['PATH']
+        confine(project, home / 'tmp', bundle or binary, settings)
         # Keep project write boundaries and approvals, leave model and sign-in to the CLI.
         args = ['-s', 'workspace-write', '-a', 'on-request', '--cd', str(project)]
     else:

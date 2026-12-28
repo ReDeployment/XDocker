@@ -123,6 +123,19 @@ if (echo fixture > "$HOME/outside") 2>/dev/null; then exit 1; fi
         assert not (user / 'outside').exists()
         cli.chmod(0o722)
         assert 'codex' not in s.available()
+        cli.chmod(0o700)
+        bundle = user / '.local/opt/codex-0.180.0'
+        (bundle / 'bin').mkdir(parents=True)
+        bundle.chmod(0o700)
+        (bundle / 'bin').chmod(0o700)
+        target = bundle / 'bin/codex'
+        cli.rename(target)
+        cli.symlink_to(target)
+        assert 'codex' not in s.available()
+        (bundle / 'codex-package.json').write_text('{}')
+        assert 'codex' in s.available() and runner.default_codex() == target
+        subprocess.run(s.runner(a, 'codex'), cwd=path, check=True, timeout=8,
+                       env={'HOME': str(user), 'PATH': '/usr/bin:/bin'})
         cli.unlink()
         cli.symlink_to('/bin/false')
         assert 'codex' not in s.available()

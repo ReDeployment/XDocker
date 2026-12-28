@@ -10,7 +10,7 @@ Codex 由工作站用户统一配置。在该用户的普通终端确认 `comman
 
 ## 工作站接入
 
-- Codex 独立安装。按顺序使用工作站用户的 `~/.local/bin/codex`、`/usr/local/bin/codex` 或 `/usr/bin/codex`，要求原生可执行文件由本人或 root 持有，组和其他用户不可写。缺少命令时显示未接入，不回退到 XDocker 私有安装。可选的 Claude Code、Gemini CLI 和 OpenCode 分别使用终端安装根下的 `executors/claude/bin/claude`、`executors/gemini/bin/gemini` 和 `executors/opencode/bin/opencode`。仅管理员部署、审核过的可执行文件可用，路径不能经过软链接。依赖放在各自工具目录或系统 /usr 中。发现入口只表示文件可执行，上线前还需逐项验收登录、交互和恢复。
+- Codex 独立安装。按顺序使用工作站用户的 `~/.local/bin/codex`、`/usr/local/bin/codex` 或 `/usr/bin/codex`，要求原生可执行文件由本人或 root 持有，组和其他用户不可写。用户入口也可指向本人持有的完整原生包 `~/.local/opt/codex-<数字版本>/bin/codex`，保留同包的 `codex-package.json`、`codex-resources`、`codex-path` 和辅助程序。缺少命令时显示未接入，不回退到 XDocker 私有安装。可选的 Claude Code、Gemini CLI 和 OpenCode 分别使用终端安装根下的 `executors/claude/bin/claude`、`executors/gemini/bin/gemini` 和 `executors/opencode/bin/opencode`。仅管理员部署、审核过的可执行文件可用，路径不能经过软链接。依赖放在各自工具目录或系统 /usr 中。发现入口只表示文件可执行，上线前还需逐项验收登录、交互和恢复。
 - 其他执行器从项目目录以交互模式启动。在终端完成各自的登录，进入支持括号粘贴的对话输入框，再点「粘贴提示词」。该操作不追加回车。提示词草稿在本页同一项目内保留。其他执行器配置按项目和工具分开，切换不会接管其他工具的会话。同一项目一次只运行一个执行器。
 - 若工作站依赖本机 HTTPS 代理，可在 `~/.local/share/xdocker-terminal/network.env` 中仅配置 `XDOCKER_TERMINAL_HTTPS_PROXY=http://127.0.0.1:<端口>`，仅本人可读写。禁用带凭据的地址。修改后先确认无活动会话再重启用户终端服务。无需代理时省略此文件。Ubuntu 的 DNS 配置链接只额外开放对应的 systemd-resolved 配置文件读取权限。
 
@@ -18,6 +18,6 @@ Codex 由工作站用户统一配置。在该用户的普通终端确认 `comman
 
 - 依赖 Linux x86-64、Landlock ABI 3 或以上、Python 3.11 以上、tmux 和 Node 包管理工具。按工作站规范调度安装，在私有目录 ~/.local/share/xdocker-terminal 中用锁文件安装 Node 依赖和 venv 下的 requirements.txt。浏览器验收额外需要开发依赖和 Chromium。
 - 将 xdocker-terminal.service 安装到用户级 systemd。复用本机原生管理端 127.0.0.1:19081，服务只创建用户私有 Unix 套接字。原生管理端在指定的管理域名和操作模式下接入 /api/terminal/socket。现有网关转发 WebSocket 升级，Gunicorn 的四个线程最多两个用于终端。仅供私有管理网络使用，禁止向公网开放。旧版 Mac 转发不再需要。
-- 终端需要有效管理会话、匹配来源与 CSRF 校验。连接期间持续复核登记和登录。启动器保留最小环境和 Landlock 限制。Codex 使用工作站用户的 HOME，额外开放原生命令文件与该用户的 ~/.codex，保留工作区写入限制和命令审批。其他执行器继续使用各自的独立 HOME。不要把文件访问限制当成网络隔离。仅用于受信任项目。用户主动发送提示词时会使用其登录的 Codex 账号和额度。
+- 终端需要有效管理会话、匹配来源与 CSRF 校验。连接期间持续复核登记和登录。启动器保留最小环境和 Landlock 限制。Codex 使用工作站用户的 HOME，只读访问原生命令文件或对应版本的独立程序包，并可读写该用户的 ~/.codex，保留工作区写入限制和命令审批。其他执行器继续使用各自的独立 HOME。不要把文件访问限制当成网络隔离。仅用于受信任项目。用户主动发送提示词时会使用其登录的 Codex 账号和额度。
 - 隔离验证使用 venv 的 Python 运行 check.py，配置 NODE_PATH、PYTHON 和 CHROME_BIN 后用 XDOCKER_TERMINAL_TEST=1 运行 node tests/workstation_browser_acceptance.cjs。使用模拟项目、模拟浏览器会话和真实本地 PTY，不调用模型。
 - 升级前先确认旧版登录及对话均已退出。保留原项目配置和旧依赖用于回退，不自动清理。回退前先保存工作并退出活动会话。停用本次用户服务，按归档恢复管理端与终端的配套版本，核对校验值并重新加载管理端。保留个人配置和授权数据，禁止把账号资料写入 Git 或回执。业务服务、仓库和网关不随此功能切换。
