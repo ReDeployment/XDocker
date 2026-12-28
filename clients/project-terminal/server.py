@@ -11,6 +11,7 @@ import re
 import struct
 import subprocess
 import termios
+import tempfile
 
 from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, WSMsgType, web
 
@@ -53,6 +54,13 @@ def profile_name(key, path):
     return scope
 
 
+def write_private(path, content):
+    # Replace the directory entry, never follow a file left by a previous CLI.
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        temp.write(content)
+    os.replace(temp.name, path)
+
+
 def profile(key, path):
     home = ROOT / 'profiles' / profile_name(key, path)
     for p in (home, home / '.codex', home / 'tmp'):
@@ -61,7 +69,7 @@ def profile(key, path):
             raise ValueError
     rules = Path.home() / '.codex/AGENTS.md'
     if rules.is_file():
-        (home / '.codex/AGENTS.md').write_bytes(rules.read_bytes())
+        write_private(home / '.codex/AGENTS.md', rules.read_bytes())
     return home
 
 
@@ -75,7 +83,7 @@ def tmux(home):
 
 def query(cmd, cwd):
     return subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, timeout=8, text=True)
+                          stderr=subprocess.PIPE, timeout=8, text=True)
 
 
 def state(home, path):
@@ -86,7 +94,7 @@ def state(home, path):
     if session or current.returncode == 0:
         raise ValueError
     result = query(runner(home, 'status'), path)
-    if result.returncode not in (0, 1):
+    if result.returncode and (result.returncode != 1 or 'Not logged in' not in result.stderr + result.stdout):
         raise ValueError
     return 'ready' if result.returncode == 0 else 'signed-out'
 
@@ -150,7 +158,7 @@ async def attach(ws, home, path, data, action):
                 prompt = data['prompt']
                 if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode()) > 24576 or '\0' in prompt:
                     raise ValueError
-                (home / 'prompt.txt').write_text(prompt)
+                write_private(home / 'prompt.txt', prompt.encode())
                 cmd += ['prompt']
         # tmux needs a controlling tty. Only the tmux client is tied to the WebSocket.
         proc = await asyncio.create_subprocess_exec(
@@ -259,6 +267,8 @@ async def handle(request):
         if not asset:
             raise web.HTTPNotFound()
         return web.FileResponse(ROOT / 'node_modules/@xterm' / asset, headers={'X-Content-Type-Options':'nosniff'})
+    if not request.raw_path.startswith('/') or request.raw_path.startswith('//'):
+        raise web.HTTPForbidden()
     if request.method not in ('GET', 'POST', 'HEAD') or not (
             request.path in ('/', '/healthz') or request.path.startswith(('/api/', '/assets/'))):
         raise web.HTTPNotFound()
@@ -273,7 +283,8 @@ async def handle(request):
             'referrer-policy','x-content-type-options','content-disposition','retry-after'}}
         if 'Content-Security-Policy' in out:
             out['Content-Security-Policy'] = out['Content-Security-Policy'].replace(
-                "connect-src 'self'", "connect-src 'self' ws://" + HOST)
+                "connect-src 'self'", "connect-src 'self' ws://" + HOST).replace(
+                "style-src 'self'", "style-src 'self' 'unsafe-inline'")  # xterm's generated theme
         return web.Response(status=resp.status, body=await resp.read(), headers=out)
 
 

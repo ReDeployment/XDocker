@@ -30,7 +30,7 @@ def confine(project, home, tools):
     handle = checked(libc.syscall(444, c.byref(rules), c.sizeof(rules), 0))
     try:
         for path, access in [(project, writable), (home, writable), (tools, read),
-                             ('/usr', read), ('/etc', 4 | 8), ('/proc', 4 | 8),
+                             ('/usr', read), ('/etc', 4 | 8), ('/proc/self', 4 | 8),
                              ('/dev/null', 6), ('/dev/tty', 6), ('/dev/urandom', 4),
                              ('/dev/pts', 4 | 8)]:
             fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
