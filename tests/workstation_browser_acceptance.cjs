@@ -51,6 +51,7 @@ const fallback={csrf:'test',revision:'0000000000000',engine:{Version:'none'},job
 (async()=>{
 const b=await start();
 try{
+if(process.env.XDOCKER_TERMINAL_TEST)return await require('../clients/project-terminal/browser.cjs')(b,get,fallback);
 for(const w of [1440,390,320]){
  const p=await b.newPage({serviceWorkers:'block'});
  const {$,wait,click,tab,layout}=await controls(p,w);

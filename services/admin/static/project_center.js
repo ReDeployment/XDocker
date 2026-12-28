@@ -8,6 +8,7 @@ const projectDefaults=()=>({q:'',level:'',type:'',page:1});
 let projectUI;
 function resetProjectCenter(){
   $('project-prompt')?.close();
+  $('project-terminal')?.close();
   projectUI={edits:{},list:projectDefaults(),issues:projectDefaults(),collapsed:new Set(),back:'list',checking:false,route:''};
 }
 resetProjectCenter();
@@ -31,6 +32,7 @@ function carryAssessment(data,old,requested){
 function projectFocus(){
   // The initial loading screen must not consume a detail deep link.
   if(moduleViews.projects==='detail'&&!$('pc-detail-title'))return;
+  if(typeof openPendingTerminal==='function')openPendingTerminal();
   if(projectUI.route===location.hash)return;
   const sameProject=projectUI.route.split('/').slice(0,3).join('/')===location.hash.split('/').slice(0,3).join('/');
   projectUI.route=location.hash;
@@ -187,11 +189,12 @@ function pcStatusLink(m,c){
     <span>${c.name}</span><strong class="pc-state pc-state-${c.level}">${c.label}</strong></a>`;
 }
 function pcCheckHeading(m,c,description=''){
+  const terminal=c.key==='directory'&&typeof terminalEntry==='function'&&terminalEntry(m);
   const prompt=m.enabled&&c.problems.length>0;
   return `<div class="pc-heading">
     <div class="pc-actions"><strong>${c.name}</strong><span class="pc-state pc-state-${c.level}">${c.label}</span>
       ${description?`<span class="pc-caption">${esc(description)}</span>`:''}</div>
-    ${prompt?`<button data-pc-prompt="${esc(m.id)}" data-dimension="${c.key}" aria-label="生成整改指令 · ${c.name}">生成整改指令</button>`:''}</div>`;
+    ${terminal|| (prompt?`<button data-pc-prompt="${esc(m.id)}" data-dimension="${c.key}" aria-label="生成整改指令 · ${c.name}">生成整改指令</button>`:'')}</div>`;
 }
 function pcSummary(data,m){
   const identity=m.checks.find(c=>c.key==='identity');
@@ -856,6 +859,7 @@ document.addEventListener('click',event=>{
     if(d.pcFilter!=='list')projectUI.issues.type=d.pcFilter;
   }
   if(d.pcCheck)return recheckProjects(d.pcCheck);
+  if(d.pcTerminal)return openProjectTerminal(d.pcTerminal,el);
   if(d.pcPrompt)return projectPrompt(d.pcPrompt,el);
   if('pcReset' in d)resetProjectFilters(view);
   else if(d.pcPage)projectUI[view].page+=Number(d.pcPage);

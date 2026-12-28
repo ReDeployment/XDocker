@@ -1,0 +1,69 @@
+// Same Flask fixtures as workstation_browser_acceptance. No actual login, services or model calls.
+const assert=require('node:assert/strict');
+module.exports=async function(browser,get,fallback){
+  const src='/data/workspace/Test/Court',base='services/admin/static/',errors=[];
+  for(const width of [1440,390,320]){
+    const page=await browser.newPage({viewport:{width,height:800}});
+    page.setDefaultTimeout(5500);
+    page.on('pageerror',e=>{console.warn(e);errors.push(e.message)});
+    let state='signed-out',starts=0,keys='',rechecks=0;
+    await page.route('**/*',async route=>{
+      const req=route.request(),u=new URL(req.url()),path=u.pathname;
+      if(path==='/')return route.fulfill({path:base+'index.html'});
+      if(path.startsWith('/assets/'))return route.fulfill({path:base+path.slice(8)});
+      if(path.startsWith('/terminal/')){
+        const asset={'xterm.js':'xterm/lib/xterm.js','fit.js':'addon-fit/lib/addon-fit.js','xterm.css':'xterm/css/xterm.css'}[path.slice(10)];
+        return route.fulfill({path:process.env.NODE_PATH+'/@xterm/'+asset});
+      }
+      if(path==='/api/service-hub'){
+        const [status,json]=await get(path+u.search);
+        json.operations_enabled=true;
+        Object.assign(json.project_groups.find(p=>p.id==='court'),{delivery:'source',directory:src,enabled:true});
+        if(json.identity)json.identity.org.members.court='team';
+        if(json.assessment)json.assessment.paths.court={state:'valid',source:src,path:src,zone:'workspace'};
+        return route.fulfill({status,json});
+      }
+      if(path.endsWith('/health'))rechecks++;
+      return route.fulfill({json:fallback});
+    });
+    await page.routeWebSocket('**/terminal/socket',ws=>{
+      ws.onMessage(raw=>{
+        if(typeof raw!=='string'){keys+=raw.toString();return}
+        const data=JSON.parse(raw);
+        if(!data.action)return;
+        assert.equal(data.csrf,'test');assert.equal(data.source,src);assert.equal(data.id,'court');
+        if(data.action==='status'){ws.send(JSON.stringify({state}));return}
+        if(data.action==='start'){
+          assert.match(data.prompt,/edited/);starts++;state='start';
+        }else assert.equal(data.action,'resume');
+        ws.send(JSON.stringify({state:'connected'}));ws.send(Buffer.from('session fixture'));
+      });
+    });
+    const suffix='#projects/detail/court/source',panel=page.locator('#project-terminal[open]');
+    await page.goto('http://xdocker.home.test/'+suffix);
+    const href=await page.locator('.pt-entry').getAttribute('href');
+    assert.equal(href,'http://127.0.0.1:19080/?terminal=court'+suffix);
+    await page.goto(href);
+    const click=sel=>page.locator(sel).first().click();
+    await panel.getByText('登录 Codex',{exact:true}).waitFor();
+    const draft=panel.locator('#pt-draft');
+    assert.ok((await draft.inputValue()).includes(src));
+    const dims=await panel.evaluate(el=>[el.clientWidth,el.scrollWidth,el.querySelector('section').getBoundingClientRect().top-el.querySelector('header').getBoundingClientRect().bottom,el.querySelector('footer').getBoundingClientRect().bottom]);
+    console.log(width,'drawer width, scroll width, notice height, footer bottom',dims);
+    assert.equal(dims[0],dims[1]);assert.ok(dims[3]<=801);
+    await draft.fill('edited');await click('[data-close]');state='busy';
+    await click('[data-pc-terminal]');await panel.getByText('重新连接',{exact:true}).waitFor();
+    state='ready';await click('[data-go]');await panel.getByText('发送给 Codex',{exact:true}).waitFor();
+    assert.equal(await draft.inputValue(),'edited');await click('[data-go]');
+    await panel.locator('.xterm').waitFor();await panel.getByText(/关闭窗口会保留会话/).waitFor();
+    await page.keyboard.type('abc');await page.waitForTimeout(150);
+    assert.ok(keys.includes('abc'));
+    if(width>650){await click('[data-full]');assert.equal((await panel.boundingBox()).width,width)}
+    await click('[data-close]');await click('[data-pc-terminal]');
+    await panel.getByText('恢复会话',{exact:true}).click();await panel.getByText(/关闭窗口会保留会话/).waitFor();
+    assert.equal(starts,1);
+    await click('[data-recheck]');await panel.waitFor({state:'detached'});await page.waitForTimeout(200);
+    assert.equal(rechecks,1);await page.close();
+  }
+  assert.deepEqual(errors,[]);
+};
