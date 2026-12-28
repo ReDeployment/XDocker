@@ -89,8 +89,8 @@ module.exports=async function(browser,get,fallback){
     assert.equal(dims[0],dims[1]);assert.ok(dims[3]<=801);
     await draft.fill('edited');
     const choice=panel.getByRole('combobox',{name:'执行器'});
-    assert.ok(await choice.locator('[value=gemini]').isDisabled());
-    assert.ok(await choice.locator('[value=opencode]').isDisabled());
+    assert.deepEqual(await choice.evaluate(select=>Array.from(select.options,o=>[o.value,o.disabled])),
+      [['codex',false],['claude',false],['gemini',true],['opencode',true]]);
     await choice.selectOption('claude');
     await panel.getByText('打开 Claude Code',{exact:true}).click();
     await panel.locator('[data-paste]').waitFor();
