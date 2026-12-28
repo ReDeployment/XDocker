@@ -78,9 +78,27 @@ async def main(tmp):
         except (KeyError, ValueError):
             continue
         raise AssertionError('bad dimensions')
+    with patch.dict(os.environ, XDOCKER_TERMINAL_HTTPS_PROXY='http://127.0.0.1:8888'):
+        assert s.local_proxy()['HTTPS_PROXY'] == 'http://127.0.0.1:8888'
+    for bad in ('http://x@localhost:8080', 'http://example.org:8080', 'http://127.0.0.1:65536'):
+        with patch.dict(os.environ, XDOCKER_TERMINAL_HTTPS_PROXY=bad), case.assertRaises(ValueError):
+            s.local_proxy()
+    assert 'codex' in s.available()
+    with case.assertRaises(ValueError):
+        s.installation('../bad')
+    with patch.object(s, 'ROOT', tmp):
+        assert 'claude' not in s.available()
+        binary = s.installation('claude') / 'bin/claude'
+        binary.parent.mkdir(parents=True)
+        binary.symlink_to('/bin/false')
+        assert 'claude' not in s.available()
+        binary.unlink()
+        binary.touch(mode=0o700)
+        assert 'claude' in s.available()
+        assert s.state(home, path, 'claude') == 'interactive'
     assert s.state(home,path) == 'signed-out'
     print('Codex login status OK')
-    script = "import sys;sys.path.insert(0,sys.argv[1]);from runner import confine;from pathlib import Path;confine(Path.cwd(),Path(sys.argv[2]),Path('/usr'));Path('probe').touch();Path('../outside').touch()"
+    script = "import sys;sys.path.insert(0,sys.argv[1]);from runner import confine;from pathlib import Path;confine(Path.cwd(),Path(sys.argv[2]),Path('/usr'));open('/etc/resolv.conf').close();Path('probe').touch();Path('../outside').touch()"
     probe = s.query([sys.executable,'-IB','-c',script,str(s.HERE),str(home)],path)
     assert probe.returncode and (path/'probe').exists() and not (tmp/'outside').exists()
     print('write scope OK')
@@ -96,6 +114,7 @@ async def main(tmp):
                     print(action, bytes(socket.data[:130]))
                 assert b'fixture-loaded' in socket.data
                 assert s.state(home,path)=='start'
+                assert s.state(home,path,'claude')=='occupied'
         finally:
             s.query([*s.tmux(home),'kill-server'],path)
 

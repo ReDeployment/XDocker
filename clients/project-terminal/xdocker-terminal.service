@@ -5,6 +5,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=/data/workspace/X/XDocker
+EnvironmentFile=-%h/.local/share/xdocker-terminal/network.env
 ExecStart=%h/.local/share/xdocker-terminal/venv/bin/python -IB clients/project-terminal/server.py
 Restart=on-failure
 UMask=0077

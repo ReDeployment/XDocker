@@ -15,7 +15,11 @@
 #project-terminal [hidden]{display:none!important}
 #project-terminal .xterm textarea{padding:0;border:none;min-height:0}
 #project-terminal [data-close]{font-size:22px;line-height:1;padding:6px 12px}
+#project-terminal .pt-choice{display:flex;gap:8px;align-items:center;color:#506381;font-size:13px}
+#project-terminal .pt-choice select{height:40px;width:190px;max-width:100%;padding:0 8px;background:white;color:#15233b;border:1px solid #bfcde2;border-radius:8px}
 @media(max-width:650px){
+  #project-terminal .pt-choice{order:1;width:100%}
+  #project-terminal .pt-choice select{flex:1;min-width:0}
   #project-terminal{width:100vw}
   #project-terminal header,#project-terminal footer,#project-terminal section,#project-terminal p{padding:12px;gap:6px}
   #project-terminal footer button{padding:8px;font-size:13px}

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import sys
 import subprocess
 import termios
 import tempfile
@@ -16,6 +17,8 @@ import tempfile
 from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, WSMsgType, web
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from runner import EXECUTABLES, local_proxy
 ROOT = Path.home() / '.local/share/xdocker-terminal'
 TOOLS = ROOT / 'node_modules/@openai/codex-linux-x64'
 RUNTIME = Path('/run/user') / str(os.getuid()) / 'xdocker-terminal'
@@ -60,8 +63,24 @@ def write_private(path, content):
     os.replace(temp.name, path)
 
 
-def profile(key, path):
-    home = ROOT / 'profiles' / profile_name(key, path)
+def installation(executor):
+    if executor not in EXECUTABLES:
+        raise ValueError
+    return TOOLS if executor == 'codex' else ROOT / 'executors' / executor
+
+
+def available():
+    result = []
+    for name, relative in EXECUTABLES.items():
+        binary = installation(name) / relative
+        if binary.is_file() and binary.resolve() == binary and os.access(binary, os.X_OK):
+            result.append(name)
+    return result
+
+
+def profile(key, path, executor='codex'):
+    suffix = '' if executor == 'codex' else '-' + executor
+    home = ROOT / 'profiles' / (profile_name(key, path) + suffix)
     for p in (home, home / '.codex', home / 'tmp'):
         p.mkdir(mode=0o700, parents=True, exist_ok=True)
         if p.resolve() != p or p.stat().st_uid != os.getuid() or p.stat().st_mode & 0o077:
@@ -72,12 +91,12 @@ def profile(key, path):
     return home
 
 
-def runner(home, action):
-    return ['/usr/bin/python3', '-IB', str(HERE / 'runner.py'), str(TOOLS), str(home), action]
+def runner(home, action, executor='codex'):
+    return ['/usr/bin/python3', '-IB', str(HERE / 'runner.py'), str(installation(executor)), str(home), action, executor]
 
 
 def tmux(home):
-    return ['/usr/bin/tmux', '-S', str(RUNTIME / (home.name + '.sock')), '-f', str(HERE / 'tmux.conf')]
+    return ['/usr/bin/tmux', '-S', str(RUNTIME / (home.name.split('-')[0] + '.sock')), '-f', str(HERE / 'tmux.conf')]
 
 
 def query(cmd, cwd):
@@ -85,13 +104,17 @@ def query(cmd, cwd):
                           stderr=subprocess.PIPE, timeout=8, text=True)
 
 
-def state(home, path):
+def state(home, path, executor='codex'):
     current = query([*tmux(home), 'list-sessions', '-F', '#{session_name}'], path)
     session = current.stdout.strip()
     if session in ('login', 'start'):
-        return session
+        return session if executor == 'codex' else 'occupied'
+    if session in EXECUTABLES and session != 'codex':
+        return 'start' if session == executor else 'occupied'
     if session or current.returncode == 0:
         raise ValueError
+    if executor != 'codex':
+        return 'interactive'
     result = query(runner(home, 'status'), path)
     if result.returncode and (result.returncode != 1 or 'Not logged in' not in result.stderr + result.stdout):
         raise ValueError
@@ -149,10 +172,12 @@ async def attach(ws, home, path, data, action):
         resize(master, data)
         os.set_blocking(master, False)
         cmd = tmux(home)
+        executor = data.get('executor', 'codex')
         if action == 'resume':
             cmd += ['attach-session', '-t', '=' + data['session']]
         else:
-            cmd += ['new-session', '-s', action, '-c', str(path), *runner(home, action)]
+            name = executor if action == 'open' else action
+            cmd += ['new-session', '-s', name, '-c', str(path), *runner(home, action, executor)]
             if action == 'start':
                 prompt = data['prompt']
                 if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode()) > 24576 or '\0' in prompt:
@@ -160,9 +185,12 @@ async def attach(ws, home, path, data, action):
                 write_private(home / 'prompt.txt', prompt.encode())
                 cmd += ['prompt']
         # tmux needs a controlling tty. Only the tmux client is tied to the WebSocket.
+        env = dict(HOME=str(home), TERM='xterm-256color', LANG='C.UTF-8', PATH='/usr/bin:/bin')
+        if proxy := local_proxy().get('HTTPS_PROXY'):
+            env['XDOCKER_TERMINAL_HTTPS_PROXY'] = proxy
         proc = await asyncio.create_subprocess_exec(
             '/usr/bin/setsid', '--ctty', *cmd, stdin=slave, stdout=slave, stderr=slave, cwd=path,
-            env=dict(HOME=str(home), TERM='xterm-256color', LANG='C.UTF-8', PATH='/usr/bin:/bin'))
+            env=env)
         os.close(slave)
         slave = None
         await ws.send_json({'state': 'connected'})
@@ -222,32 +250,44 @@ async def terminal(request):
         path = project_root(await admin(request, 'service-hub?links=1&assessment=1'), key)
         if data['source'] != str(path):
             raise ValueError
-        home = ROOT / 'profiles' / profile_name(key, path)
-        if home in request.app['busy']:
-            await ws.send_json({'state': 'busy'})
+        executor = data.get('executor', 'codex')
+        choices = available()
+        scope = ROOT / 'profiles' / profile_name(key, path)
+        if executor not in EXECUTABLES:
+            raise ValueError
+        if executor not in choices:
+            await ws.send_json({'state': 'unavailable', 'executors': choices})
+        elif scope in request.app['busy']:
+            await ws.send_json({'state': 'busy', 'executors': choices})
         else:
-            request.app['busy'].add(home)
+            request.app['busy'].add(scope)
             try:
-                if profile(key, path) != home:
+                home = profile(key, path, executor)
+                if home.name.split('-')[0] != scope.name:
                     raise ValueError
-                session = await asyncio.to_thread(state, home, path)
+                session = await asyncio.to_thread(state, home, path, executor)
                 if action == 'status':
-                    await ws.send_json({'state': session})
-                elif ((action == 'login' and session == 'signed-out') or
+                    await ws.send_json({'state': session, 'executors': choices})
+                elif ((action == 'open' and session == 'interactive') or
+                      (action == 'login' and session == 'signed-out') or
                       (action == 'start' and session == 'ready') or
                       (action == 'resume' and session in ('login', 'start'))):
-                    data['session'] = session
+                    data['session'] = session if executor == 'codex' else executor
                     async with asyncio.TaskGroup() as group:
-                        watch = group.create_task(monitor(request, ws, data, home, path))
+                        watch = group.create_task(monitor(request, ws, data, scope, path))
                         try:
                             await attach(ws, home, path, data, action)
                         finally:
                             watch.cancel()
-                    await ws.send_json({'state': 'ended'})
+                    result = 'ended'
+                    if action == 'login' or session == 'login':
+                        verified = await asyncio.to_thread(state, home, path)
+                        result = 'ready' if verified == 'ready' else 'login-failed'
+                    await ws.send_json({'state': result})
                 else:
                     raise ValueError
             finally:
-                request.app['busy'].discard(home)
+                request.app['busy'].discard(scope)
     except Exception:
         await ws.close(code=1008, message=b'unavailable')
     finally:
