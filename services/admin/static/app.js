@@ -284,10 +284,13 @@ $('login-recheck').onclick=checkConnection;$('shell-recheck').onclick=checkConne
 document.addEventListener('input',event=>{if(event.target.dataset.retention)retention[event.target.dataset.retention]=event.target.value;});
 $('login-form').addEventListener('submit',async event=>{event.preventDefault();const button=event.submitter;button.disabled=true;$('login-error').textContent='';try{const result=await api('login',{token:$('token').value.trim()});csrf=result.csrf;$('token').value='';connectionState('connected','管理连接正常，正在读取运行状态。',true);await showShell();}catch(error){$('login-error').textContent=error.message;}finally{button.disabled=false;}});
 $('logout').onclick=async()=>{try{await api('logout',{});showLogin();}catch(error){notice(error.message,true);}};
-setInterval(()=>{if(!document.hidden){if(loggedIn){refresh();loadGithubSummary();if(current==='github')loadGithub();if(current==='backup-plans')loadBackupPlans();}else checkConnection();}},5000);
-window.addEventListener('online',checkConnection);
-window.addEventListener('offline',()=>{connectionState('offline','浏览器处于离线状态，请恢复网络后重新检查。');if(loggedIn)render();});
-showLogin();connectionState('checking','正在检查管理连接…');checkConnection();
+// app.js runs first. Wait for the other deferred page scripts before any session refresh.
+document.addEventListener('DOMContentLoaded',()=>{
+  setInterval(()=>{if(!document.hidden){if(loggedIn){refresh();loadGithubSummary();if(current==='github')loadGithub();if(current==='backup-plans')loadBackupPlans();}else checkConnection();}},5000);
+  window.addEventListener('online',checkConnection);
+  window.addEventListener('offline',()=>{connectionState('offline','浏览器处于离线状态，请恢复网络后重新检查。');if(loggedIn)render();});
+  showLogin();connectionState('checking','正在检查管理连接…');checkConnection();
+},{once:true});
 
 function clearCredentials(){for(const value of credentials.values())clearTimeout(value.timer);credentials.clear();document.querySelectorAll('.credential-input').forEach(input=>{input.value='';input.type='password';});}
 function hideCredential(service){const value=credentials.get(service);if(value)clearTimeout(value.timer);credentials.delete(service);const field=$('credential-'+service);if(field){field.value='';field.type='password';}if(current==='instances'&&loggedIn)render();}
