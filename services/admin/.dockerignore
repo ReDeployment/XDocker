@@ -93,6 +93,8 @@ static/**
 !project_health.py
 !static/project_center.js
 !static/project_center.css
+!static/project_terminal.css
+!static/project_terminal.js
 !static/project_groups.js
 !static/project_groups.css
 !static/workstation.js

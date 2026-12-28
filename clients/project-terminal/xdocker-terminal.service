@@ -1,0 +1,19 @@
+[Unit]
+Description=XDocker project terminal over private SSH forwarding
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/data/workspace/X/XDocker
+ExecStart=%h/.local/share/xdocker-terminal/venv/bin/python -IB clients/project-terminal/server.py
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+RuntimeDirectory=xdocker-terminal
+RuntimeDirectoryMode=0700
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
