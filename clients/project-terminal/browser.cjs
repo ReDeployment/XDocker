@@ -6,13 +6,14 @@ module.exports=async function(browser,get,fallback){
     const page=await browser.newPage({viewport:{width,height:800}});
     page.setDefaultTimeout(5500);
     page.on('pageerror',e=>{console.warn(e);errors.push(e.message)});
-    let groupsPending=true,earlySessions=0;
+    let failOnce=width===320,groupsPending=true,earlySessions=0;
     let state='signed-out',starts=0,keys='',rechecks=0;
     await page.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url()),path=u.pathname;
       if(path==='/')return route.fulfill({path:base+'index.html'});
       // A fast session can finish before the last deferred project script arrives.
       if(path==='/assets/project_groups.js'){
+        if(failOnce){failOnce=false;groupsPending=false;return route.abort()}
         if(width!==320)await new Promise(resolve=>setTimeout(resolve,800));
         groupsPending=false;
       }
@@ -51,6 +52,10 @@ module.exports=async function(browser,get,fallback){
     const protocol=width===390?'https:':'http:';
     const address=protocol+'//xdocker.home.test/'+suffix;
     await page.goto(address);
+    if(width===320){
+      await page.getByRole('button',{name:'重新加载页面'}).click();
+      await page.waitForLoadState('domcontentloaded');
+    }
     assert.equal(groupsPending,false);
     assert.doesNotMatch(await page.locator('#notice').textContent(),/is not defined/);
     assert.equal(earlySessions,0);

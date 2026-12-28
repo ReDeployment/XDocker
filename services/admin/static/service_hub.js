@@ -335,6 +335,12 @@ function projectServicePanel(data, actions){
 function renderServiceHubPage(){
  if(location.hash==='#service-hub/gateway'){current='sites';moduleViews.sites='gateway';location.replace('#sites/gateway');render();if(loggedIn)loadServiceHub();return;}
  const projectEntry=current==='projects';
+ if(projectEntry&&typeof renderProjectSection!=='function'){
+   const content=$('content');
+   content.innerHTML='<div class="hub-alert" role="alert">项目页面未能加载。<button type="button">重新加载页面</button></div>';
+   content.querySelector('button').onclick=()=>location.reload();
+   return;
+ }
  const d=serviceHubUI.data,view=projectEntry?'projects':moduleViews['service-hub'],errors=[serviceHubUI.error,d?.gateway?.error].filter(Boolean);
  if(d?.projects.some(p=>!p.endpoint_available||!p.service_available||p.monitor_available===false))errors.push('部分项目的接入绑定已失效，请重新核对登记。');
  if(d?.operations.some(o=>o.state==='unconfirmed'))errors.push('有运行操作结果未确认，请在操作记录中核对实际状态，勿自动重复执行。');
