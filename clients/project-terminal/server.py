@@ -12,15 +12,13 @@ import struct
 import sys
 import subprocess
 import termios
-import tempfile
 
 from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, WSMsgType, web
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from runner import EXECUTABLES, local_proxy
+from runner import EXECUTABLES, default_codex, local_proxy
 ROOT = Path.home() / '.local/share/xdocker-terminal'
-TOOLS = ROOT / 'node_modules/@openai/codex-linux-x64'
 RUNTIME = Path('/run/user') / str(os.getuid()) / 'xdocker-terminal'
 ADMIN = 'http://127.0.0.1:19081'
 ID = re.compile('[a-z0-9]+(?:-[a-z0-9]+)*')
@@ -56,23 +54,19 @@ def profile_name(key, path):
     return scope
 
 
-def write_private(path, content):
-    # Replace the directory entry, never follow a file left by a previous CLI.
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
-        temp.write(content)
-    os.replace(temp.name, path)
-
-
 def installation(executor):
     if executor not in EXECUTABLES:
         raise ValueError
-    return TOOLS if executor == 'codex' else ROOT / 'executors' / executor
+    return default_codex().parent if executor == 'codex' else ROOT / 'executors' / executor
 
 
 def available():
     result = []
     for name, relative in EXECUTABLES.items():
-        binary = installation(name) / relative
+        try:
+            binary = installation(name) / relative
+        except (OSError, ValueError):
+            continue
         if binary.is_file() and binary.resolve() == binary and os.access(binary, os.X_OK):
             result.append(name)
     return result
@@ -81,18 +75,15 @@ def available():
 def profile(key, path, executor='codex'):
     suffix = '' if executor == 'codex' else '-' + executor
     home = ROOT / 'profiles' / (profile_name(key, path) + suffix)
-    for p in (home, home / '.codex', home / 'tmp'):
+    for p in (home, home / 'tmp'):
         p.mkdir(mode=0o700, parents=True, exist_ok=True)
         if p.resolve() != p or p.stat().st_uid != os.getuid() or p.stat().st_mode & 0o077:
             raise ValueError
-    rules = Path.home() / '.codex/AGENTS.md'
-    if rules.is_file():
-        write_private(home / '.codex/AGENTS.md', rules.read_bytes())
     return home
 
 
-def runner(home, action, executor='codex'):
-    return ['/usr/bin/python3', '-IB', str(HERE / 'runner.py'), str(installation(executor)), str(home), action, executor]
+def runner(home, executor):
+    return ['/usr/bin/python3', '-IB', str(HERE / 'runner.py'), str(home), executor]
 
 
 def tmux(home):
@@ -107,18 +98,15 @@ def query(cmd, cwd):
 def state(home, path, executor='codex'):
     current = query([*tmux(home), 'list-sessions', '-F', '#{session_name}'], path)
     session = current.stdout.strip()
-    if session in ('login', 'start'):
-        return session if executor == 'codex' else 'occupied'
-    if session in EXECUTABLES and session != 'codex':
+    if session == 'login':
+        return 'legacy-login'
+    if session == 'start':  # pre-upgrade, project-local Codex session
+        return 'legacy-session'
+    if session in EXECUTABLES:
         return 'start' if session == executor else 'occupied'
     if session or current.returncode == 0:
         raise ValueError
-    if executor != 'codex':
-        return 'interactive'
-    result = query(runner(home, 'status'), path)
-    if result.returncode and (result.returncode != 1 or 'Not logged in' not in result.stderr + result.stdout):
-        raise ValueError
-    return 'ready' if result.returncode == 0 else 'signed-out'
+    return 'interactive'
 
 
 def resize(fd, data):
@@ -176,16 +164,9 @@ async def attach(ws, home, path, data, action):
         if action == 'resume':
             cmd += ['attach-session', '-t', '=' + data['session']]
         else:
-            name = executor if action == 'open' else action
-            cmd += ['new-session', '-s', name, '-c', str(path), *runner(home, action, executor)]
-            if action == 'start':
-                prompt = data['prompt']
-                if not isinstance(prompt, str) or not prompt.strip() or len(prompt.encode()) > 24576 or '\0' in prompt:
-                    raise ValueError
-                write_private(home / 'prompt.txt', prompt.encode())
-                cmd += ['prompt']
+            cmd += ['new-session', '-s', executor, '-c', str(path), *runner(home, executor)]
         # tmux needs a controlling tty. Only the tmux client is tied to the WebSocket.
-        env = dict(HOME=str(home), TERM='xterm-256color', LANG='C.UTF-8', PATH='/usr/bin:/bin')
+        env = dict(HOME=str(Path.home()), TERM='xterm-256color', LANG='C.UTF-8', PATH='/usr/bin:/bin')
         if proxy := local_proxy().get('HTTPS_PROXY'):
             env['XDOCKER_TERMINAL_HTTPS_PROXY'] = proxy
         proc = await asyncio.create_subprocess_exec(
@@ -212,7 +193,6 @@ async def attach(ws, home, path, data, action):
                 with contextlib.suppress(ProcessLookupError):
                     proc.kill()
                 await proc.wait()
-        (home / 'prompt.txt').unlink(missing_ok=True)
 
 
 async def admin(request, route):
@@ -268,22 +248,16 @@ async def terminal(request):
                 session = await asyncio.to_thread(state, home, path, executor)
                 if action == 'status':
                     await ws.send_json({'state': session, 'executors': choices})
-                elif ((action == 'open' and session == 'interactive') or
-                      (action == 'login' and session == 'signed-out') or
-                      (action == 'start' and session == 'ready') or
-                      (action == 'resume' and session in ('login', 'start'))):
-                    data['session'] = session if executor == 'codex' else executor
+                elif 'prompt' not in data and ((action == 'open' and session == 'interactive') or
+                                               (action == 'resume' and session == 'start')):
+                    data['session'] = executor
                     async with asyncio.TaskGroup() as group:
                         watch = group.create_task(monitor(request, ws, data, scope, path))
                         try:
                             await attach(ws, home, path, data, action)
                         finally:
                             watch.cancel()
-                    result = 'ended'
-                    if action == 'login' or session == 'login':
-                        verified = await asyncio.to_thread(state, home, path)
-                        result = 'ready' if verified == 'ready' else 'login-failed'
-                    await ws.send_json({'state': result})
+                    await ws.send_json({'state': 'ended'})
                 else:
                     raise ValueError
             finally:

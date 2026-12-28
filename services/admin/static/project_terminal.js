@@ -52,10 +52,10 @@ function openProjectTerminal(id,trigger){
     <small>${esc(m.workspace)} · ${esc(source)}</small></div>
     <label class="pt-choice">执行器<select aria-label="执行器" disabled></select></label>
     <button data-full aria-label="最大化">最大化</button><button data-close aria-label="关闭终端">×</button></header>
-    <p role="status"></p><section><label for="pt-draft">整改提示词</label>
+    <p role="status"></p><section hidden><label for="pt-draft">整改提示词</label>
     <textarea id="pt-draft" spellcheck="false"></textarea></section>
     <div class="pt-screen" hidden></div>
-    <footer><button data-recheck>重新体检</button><span></span><button data-paste hidden>粘贴提示词</button><button data-copy>复制提示词</button>
+    <footer><button data-recheck>重新体检</button><span></span><button data-paste hidden>粘贴提示词</button><button data-edit hidden>整改提示词</button><button data-copy hidden>复制提示词</button>
     <button class="primary" data-go>连接中</button></footer>`;
   document.body.append(dialog);
   const get=s=>dialog.querySelector(s), draft=get('textarea'),screen=get('.pt-screen'),go=get('[data-go]'),
@@ -71,10 +71,11 @@ function openProjectTerminal(id,trigger){
       return option;
     }));
   }
-  options([executor]);
-  let socket,term,fit,observer,resumingLogin=false,next='status',timer;
+  const edit=get('[data-edit]');
+  options([executor]);go.disabled=true;
+  let socket,term,fit,observer,first=true,next='status',timer;
   function release(){
-    clearTimeout(timer);
+    clearTimeout(timer);edit.hidden=paste.hidden=true;edit.textContent='整改提示词';
     if(socket){socket.onopen=socket.onclose=socket.onmessage=null;socket.close();socket=null;}
     observer?.disconnect();term?.dispose();term=null;screen.replaceChildren();
   }
@@ -85,7 +86,7 @@ function openProjectTerminal(id,trigger){
   }
   function send(value){if(socket?.readyState===1)socket.send(value);}
   function size(){
-    if(!term)return;
+    if(!term||screen.hidden)return;
     fit.fit();
     send(JSON.stringify({cols:Math.min(term.cols,400),rows:Math.min(term.rows,150)}));
   }
@@ -108,7 +109,7 @@ function openProjectTerminal(id,trigger){
     const ws=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/terminal/socket');ws.binaryType='arraybuffer';
     timer=setTimeout(()=>ws.close(),15000);
     ws.onopen=()=>send(JSON.stringify({id,source,csrf,action,executor,cols:Math.min(term?.cols||80,400),
-      rows:Math.min(term?.rows||24,150),prompt:action==='start'?draft.value:undefined}));
+      rows:Math.min(term?.rows||24,150)}));
     let answered=false;
     ws.onmessage=e=>{
       clearTimeout(timer);
@@ -117,35 +118,32 @@ function openProjectTerminal(id,trigger){
       if(Array.isArray(executors))options(executors);
       if(state==='connected'){
         answered=false;
-        const login=action==='login'||(action==='resume'&&resumingLogin);
-        paste.hidden=executor==='codex';
-        status.textContent=login?'请按终端提示完成设备登录。登录不会发送提示词。':
-          '关闭窗口会保留会话，退出 '+engines[executor]+' 才会结束会话。';
+        edit.hidden=false;
+        status.textContent='关闭窗口会保留会话，退出 '+engines[executor]+' 才会结束会话。';
         observer=new ResizeObserver(size);observer.observe(screen);term.focus();
         return;
       }
-      const finished=!!term;
       release();
-      resumingLogin=state==='login';
+      // Skip the chooser only on first entry when there is nothing to choose.
+      const direct=first&&executor==='codex'&&executors?.length===1&&executors[0]==='codex';
+      first=false;
       switch(state){
-        case 'ready':
-          show((finished?'登录成功。':'已连接项目。')+'请确认提示词后再发送。','start','发送给 Codex');break;
-        case 'signed-out':
-          show('首次使用请先登录 Codex。登录不会发送提示词。','login','登录 Codex');break;
-        case 'login-failed':
-          show('未完成 Codex 登录。提示词已保留，请重新登录。','login','重试登录');break;
         case 'interactive':
-          show('打开后按终端提示登录，在对话输入框中粘贴提示词。','open','打开 '+engines[executor]);break;
+          if(direct){connect('open');break;}
+          show('选择执行器，在当前项目中开始对话。打开时不会发送提示词。','open','打开 '+engines[executor]);break;
+        case 'legacy-login':case 'legacy-session':
+          show('此项目仍有旧版终端会话，请先在工作站确认并退出旧会话。','status','重新检查');break;
         case 'unavailable':
-          show(engines[executor]+' 尚未接入这台工作站。请选择其他执行器。','status','重新检查');break;
+          show(engines[executor]+(executors?.length?' 尚未接入这台工作站。请选择其他执行器。':' 不可用，请在工作站确认已安装并可运行。'),'status','重新检查');break;
         case 'occupied':
           show('此项目已有其他执行器的会话。请切回原执行器，退出会话后再切换。','status','重新检查');break;
         case 'busy':
           show('另一个窗口正在使用此会话。请先关闭那里的终端。','status','重新连接');break;
         case 'ended':
           show('终端已退出，提示词仍保留。','status','检查会话');break;
-        case 'login':case 'start':
-          show('已找到保留的会话，恢复时不会重复发送提示词。','resume',resumingLogin?'继续登录':'恢复会话');break;
+        case 'start':
+          if(direct){connect('resume');break;}
+          show('已找到保留的会话，恢复时不会重复发送提示词。','resume','恢复会话');break;
         default:
           show('无法确认执行器状态，请重试。','status','重试');
       }
@@ -167,22 +165,29 @@ function openProjectTerminal(id,trigger){
   };
   get('[data-recheck]').onclick=()=>{dialog.close();recheckProjects(id);};
   copy.onclick=async()=>{try{await navigator.clipboard.writeText(draft.value);status.textContent='已复制提示词。';}
-    catch{draft.select();status.textContent='请复制选中的提示词。';}};
+    catch{draft.focus();draft.select();status.textContent='请复制选中的提示词。';}};
   choice.onchange=()=>{
     executor=choice.value;selection.set(id,executor);connect('status');
   };
+  function toggleDraft(){
+    const editing=section.hidden;
+    section.hidden=copy.hidden=paste.hidden=!editing;screen.hidden=editing;
+    edit.textContent=editing?'返回对话':'整改提示词';
+    if(editing)draft.focus();else{size();term.focus();}
+  }
+  edit.onclick=toggleDraft;
   paste.onclick=()=>{
-    if(!term||executor==='codex')return;
-    if(!term.modes.bracketedPasteMode){
-      status.textContent='请先进入支持粘贴的对话输入框。提示词未发送。';return;
-    }
-    term.paste(draft.value);term.focus();
-  };
-  go.onclick=()=>{
-    if(['start','open'].includes(next)&&(!draft.value.trim()||new TextEncoder().encode(draft.value).length>24576)){
+    if(!term||section.hidden)return;
+    if(!draft.value.trim()||new TextEncoder().encode(draft.value).length>24576){
       status.textContent='请填写提示词并控制在 24 KiB 以内。';return;
     }
-    connect(next);
+    if(!term.modes.bracketedPasteMode){
+      toggleDraft();
+      status.textContent='请先进入支持粘贴的对话输入框。提示词未发送。';return;
+    }
+    toggleDraft();term.paste(draft.value);
+    status.textContent='已填入提示词，请确认后按回车发送。';
   };
+  go.onclick=()=>connect(next);
   dialog.showModal();connect('status');
 }

@@ -3,7 +3,6 @@ import ctypes as c
 import os
 from pathlib import Path
 import platform
-import subprocess
 import sys
 import re
 
@@ -19,7 +18,7 @@ def local_proxy():
     return {'HTTPS_PROXY': proxy, 'https_proxy': proxy, 'NO_PROXY': '127.0.0.1,localhost,::1'}
 
 
-def confine(project, home, tools):
+def confine(project, home, tools, codex_home=None):
     # Linux Landlock ABI >= 3. Always enforce TRUNCATE and cross-directory REFER.
     if sys.platform != 'linux' or platform.machine() != 'x86_64':
         raise RuntimeError('Linux x86-64 required')
@@ -47,7 +46,12 @@ def confine(project, home, tools):
         extra = [(resolver, 4)] if resolver in (
             Path('/run/systemd/resolve/stub-resolv.conf'),
             Path('/run/systemd/resolve/resolv.conf')) else []
-        for path, access in extra + [(project, writable), (home, writable), (tools, read),
+        if codex_home is not None:
+            # Only the native CLI file and the user's Codex profile, never the whole home directory.
+            extra.extend([(tools, 1 | 4), (codex_home, writable)])
+        else:
+            extra.append((tools, read))
+        for path, access in extra + [(project, writable), (home, writable),
                              ('/usr', read), ('/etc', 4 | 8), ('/proc/self', 4 | 8),
                              ('/dev/null', 6), ('/dev/tty', 6), ('/dev/urandom', 4),
                              ('/dev/pts', 4 | 8)]:
@@ -62,39 +66,45 @@ def confine(project, home, tools):
         os.close(handle)
 
 
-EXECUTABLES = {'codex': 'vendor/x86_64-unknown-linux-musl/bin/codex',
-               'claude': 'bin/claude', 'gemini': 'bin/gemini', 'opencode': 'bin/opencode'}
+EXECUTABLES = {'codex': 'codex', 'claude': 'bin/claude', 'gemini': 'bin/gemini', 'opencode': 'bin/opencode'}
+
+
+def default_codex():
+    # Match the workstation's user command first. Never search the repository or browser input.
+    for directory in (Path.home() / '.local/bin', Path('/usr/local/bin'), Path('/usr/bin')):
+        binary = directory / 'codex'
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            continue
+        if binary.resolve() != binary or binary.stat().st_uid not in (0, os.getuid()) or binary.stat().st_mode & 0o022:
+            raise ValueError('Untrusted Codex installation')
+        return binary
+    raise FileNotFoundError('Codex CLI not installed')
+
+
+def launch(home, executor):
+    project = Path.cwd()
+    env = dict(HOME=str(home), TMPDIR=str(home / 'tmp'), LANG='C.UTF-8', TERM='xterm-256color',
+               COLORTERM='truecolor', PATH='/usr/local/bin:/usr/bin:/bin')
+    env.update(local_proxy())
+    if executor == 'codex':
+        binary = default_codex()
+        user = Path.home()
+        settings = user / '.codex'
+        settings.mkdir(mode=0o700, exist_ok=True)
+        if settings.resolve() != settings or settings.stat().st_uid != os.getuid():
+            raise ValueError('Invalid Codex directory')
+        env.update(HOME=str(user), CODEX_HOME=str(settings), PATH=str(binary.parent) + ':' + env['PATH'])
+        confine(project, home / 'tmp', binary, settings)
+        # Keep project write boundaries and approvals, leave model and sign-in to the CLI.
+        args = ['-s', 'workspace-write', '-a', 'on-request', '--cd', str(project)]
+    else:
+        tools = Path.home() / '.local/share/xdocker-terminal/executors' / executor
+        binary = tools / EXECUTABLES[executor]
+        env['PATH'] = str(binary.parent) + ':/usr/bin:/bin'
+        confine(project, home, tools)
+        args = []
+    os.execve(binary, [str(binary), *args], env)
 
 
 if __name__ == '__main__':
-    tools, home = Path(sys.argv[1]), Path(sys.argv[2])
-    mode, executor = sys.argv[3:5]
-    project = Path.cwd()
-    binary = tools / EXECUTABLES[executor]
-    if executor != 'codex' and mode != 'open':
-        raise ValueError
-    args = {'open': [], 'login': ['login', '--device-auth'], 'status': ['login', 'status'],
-            'start': ['-s', 'workspace-write', '-a', 'on-request', '--cd', str(project)]}[mode]
-    if mode == 'start' and len(sys.argv) == 6:
-        prompt = home / 'prompt.txt'
-        args += ['--', prompt.read_text()]
-        prompt.unlink()
-    # Do not expose admin service environment, shell startup files or SSH agent.
-    env = dict(HOME=str(home), CODEX_HOME=str(home / '.codex'), TMPDIR=str(home / 'tmp'),
-               LANG='C.UTF-8', TERM='xterm-256color', COLORTERM='truecolor',
-               PATH=str(binary.parent.parent / 'codex-path') + ':/usr/bin:/bin')
-    if executor != 'codex':
-        env.pop('CODEX_HOME')
-        env['PATH'] = str(binary.parent) + ':/usr/bin:/bin'
-    env.update(local_proxy())
-    confine(project, home, tools)
-    if mode == 'login':
-        result = subprocess.run([str(binary), *args], env=env)
-        if result.returncode:
-            # Keep the CLI diagnostic visible in tmux until the user acknowledges it.
-            try:
-                input('登录未完成。请查看上方提示，按回车键返回重试。')
-            except (EOFError, KeyboardInterrupt):
-                pass
-        sys.exit(result.returncode)
-    os.execve(binary, [str(binary), *args], env)
+    launch(Path(sys.argv[1]), sys.argv[2])
