@@ -12,6 +12,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import server as s
 import runner
+import json
+import stations
+import station_agent as agent
 
 
 class Socket:
@@ -33,10 +36,72 @@ class Socket:
             yield None
 
 
+async def check_stations(tmp, path):
+    case = TestCase()
+    assert stations.locations(tmp)[1] == 'local'
+    config = tmp / 'stations.json'
+    config.write_text(json.dumps(dict(stations={'local':'Ubuntu','mac':'Mac'},default='mac')))
+    config.chmod(0o600)
+    assert stations.locations(tmp)[1] == 'mac'
+    config.chmod(0o644)
+    with case.assertRaises(ValueError):
+        stations.locations(tmp)
+    config.chmod(0o600)
+    config.write_text(json.dumps(dict(stations={'local':'Ubuntu','../mac':'Mac'})))
+    with case.assertRaises(ValueError):
+        stations.locations(tmp)
+    row = dict(path=str(path), source='/data/workspace/test/court', executors=['codex','shell'])
+    data = dict(id='court', station='mac', source=row['source'], executor='shell', action='status',
+                cols=88, rows=26)
+    table = dict(station='mac', projects={'court':row})
+    assert agent.mapping(table, data)[0] == path
+    for wrong in ({'source':'/wrong'}, {'station':'other'}, {'id':'../court'}):
+        with case.assertRaises(ValueError):
+            agent.mapping(table, {**data, **wrong})
+    with patch.dict(row, entry='remote.sh'):
+        with case.assertRaises(ValueError):
+            agent.mapping(table, data)
+        (path / 'remote.sh').touch(mode=0o700)
+        assert agent.mapping(table, data)[2] == 'remote.sh'
+    with patch.object(stations, 'STATIONS', tmp):
+        with case.assertRaises(ValueError):
+            stations.station_socket('../mac')
+        result = SimpleNamespace(closed=False, send_json=AsyncMock())
+        await stations.remote_terminal(result,'mac','court',path,'shell','status',data)
+        result.send_json.assert_awaited_once_with({'state':'offline'})
+    for text, expected in [('No Sockets found in /tmp','interactive'),
+                           ('123.xd-test-shell (Detached)','start'),
+                           ('123.xd-test-shell (Attached)','busy'),
+                           ('123.xd-test-codex (Detached)','occupied')]:
+        with patch.object(agent.subprocess, 'run', return_value=SimpleNamespace(stdout=text,stderr='')):
+            assert agent.screen_state('xd-test','shell')[0] == expected
+    for allowed in (False, True):
+        sock = SimpleNamespace(prepare=AsyncMock(), receive_json=AsyncMock(return_value={**data, 'action':'open'}),
+                               send_json=AsyncMock(), receive=AsyncMock(side_effect=asyncio.TimeoutError),
+                               closed=False, close=AsyncMock())
+        request = SimpleNamespace(app={'active':set()})
+        with patch.object(agent.web,'WebSocketResponse',return_value=sock), \
+             patch.object(agent,'private_config',return_value=table), \
+             patch.object(agent,'screen_state',return_value=('interactive',None)), \
+             patch.object(agent,'consent',AsyncMock(return_value=allowed)), \
+             patch.object(agent,'run_pty',AsyncMock()) as start, \
+             patch.object(agent.shutil,'which',return_value='/usr/bin/false'):
+            await agent.terminal(request)
+            assert not request.app['active']
+            assert start.await_count == int(allowed)
+            assert sock.send_json.await_args_list[0].args[0]['state'] == 'approval'
+            if allowed:
+                assert start.await_args.args[1] == path
+            else:
+                assert sock.send_json.await_args.args[0]['state'] == 'declined'
+    print('station selection, project mapping, session and local consent checks OK')
+
+
 async def main(tmp):
     path = tmp / 'workspace' / 'repo'
     path.mkdir(parents=True)
     (path / '.git').mkdir()
+    await check_stations(tmp, path)
     home = tmp / 'profile'
     for child in ('.codex','tmp'):
         (home / child).mkdir(parents=True)
@@ -154,6 +219,10 @@ if (echo fixture > "$HOME/outside") 2>/dev/null; then exit 1; fi
         assert 'claude' in s.available()
         assert s.state(home, path, 'claude') == 'interactive'
     assert s.state(home,path) == 'interactive'
+    assert 'shell' in s.available()
+    probe = subprocess.run(s.runner(home, 'shell'), input='pwd; exit\n', text=True, capture_output=True,
+                           cwd=path, timeout=8)
+    assert probe.returncode == 0 and str(path) in probe.stdout
     print('workstation CLI and project session checks OK')
     script = "import sys;sys.path.insert(0,sys.argv[1]);from runner import confine;from pathlib import Path;confine(Path.cwd(),Path(sys.argv[2]),Path('/usr'));open('/etc/resolv.conf').close();Path('probe').touch();Path('../outside').touch()"
     probe = s.query([sys.executable,'-IB','-c',script,str(s.HERE),str(home)],path)

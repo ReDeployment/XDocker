@@ -26,3 +26,19 @@
   #project-terminal [data-full],#project-terminal footer span{display:none}
   #project-terminal footer{justify-content:space-between}
 }
+
+#project-terminal .pt-locations{display:flex;align-items:flex-end;gap:14px;padding:14px 22px 10px}
+#project-terminal .pt-locations .pt-choice{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0;gap:6px}
+#project-terminal .pt-locations select{width:100%}
+#project-terminal [data-default]{height:40px;padding:0 12px}
+#project-terminal .pt-directory{padding:0 22px 12px}
+#project-terminal header{padding-block:12px}
+#project-terminal [data-paste]{background:#215ae8;color:white}
+@media(max-width:650px){
+  #project-terminal .pt-locations{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:8px 12px;gap:8px}
+  #project-terminal .pt-locations .pt-choice{order:0}
+  #project-terminal .pt-directory{padding:0 12px 8px}
+  #project-terminal [data-default]{grid-column:1/-1;justify-self:start;height:30px;font-size:12px}
+  #project-terminal [data-default]:disabled{display:none}
+  #project-terminal footer button{padding-inline:6px}
+}

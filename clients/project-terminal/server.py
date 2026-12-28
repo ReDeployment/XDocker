@@ -18,6 +18,7 @@ from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, WSMsgType, web
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from runner import EXECUTABLES, default_codex, local_proxy
+from stations import locations, remote_terminal
 ROOT = Path.home() / '.local/share/xdocker-terminal'
 RUNTIME = Path('/run/user') / str(os.getuid()) / 'xdocker-terminal'
 ADMIN = 'http://127.0.0.1:19081'
@@ -57,6 +58,8 @@ def profile_name(key, path):
 def installation(executor):
     if executor not in EXECUTABLES:
         raise ValueError
+    if executor == 'shell':
+        return Path('/usr/bin')
     return default_codex().parent if executor == 'codex' else ROOT / 'executors' / executor
 
 
@@ -153,24 +156,27 @@ async def keyboard(ws, master):
 
 
 async def attach(ws, home, path, data, action):
+    cmd = tmux(home)
+    executor = data.get('executor', 'codex')
+    if action == 'resume':
+        cmd += ['attach-session', '-t', '=' + data['session']]
+    else:
+        cmd += ['new-session', '-s', executor, '-c', str(path), *runner(home, executor)]
+    env = dict(HOME=str(Path.home()), TERM='xterm-256color', LANG='C.UTF-8', PATH='/usr/bin:/bin')
+    if proxy := local_proxy().get('HTTPS_PROXY'):
+        env['XDOCKER_TERMINAL_HTTPS_PROXY'] = proxy
+    await run_pty(ws, path, data, ['/usr/bin/setsid', '--ctty', *cmd], env)
+
+
+async def run_pty(ws, path, data, cmd, env):
     master, slave = os.openpty()
     proc = None
     tasks = []
     try:
         resize(master, data)
         os.set_blocking(master, False)
-        cmd = tmux(home)
-        executor = data.get('executor', 'codex')
-        if action == 'resume':
-            cmd += ['attach-session', '-t', '=' + data['session']]
-        else:
-            cmd += ['new-session', '-s', executor, '-c', str(path), *runner(home, executor)]
-        # tmux needs a controlling tty. Only the tmux client is tied to the WebSocket.
-        env = dict(HOME=str(Path.home()), TERM='xterm-256color', LANG='C.UTF-8', PATH='/usr/bin:/bin')
-        if proxy := local_proxy().get('HTTPS_PROXY'):
-            env['XDOCKER_TERMINAL_HTTPS_PROXY'] = proxy
         proc = await asyncio.create_subprocess_exec(
-            '/usr/bin/setsid', '--ctty', *cmd, stdin=slave, stdout=slave, stderr=slave, cwd=path,
+            *cmd, stdin=slave, stdout=slave, stderr=slave, cwd=path,
             env=env)
         os.close(slave)
         slave = None
@@ -208,11 +214,13 @@ async def validate(request, csrf):
         raise PermissionError
 
 
-async def monitor(request, ws, data, home, path):
+async def monitor(request, ws, data, home, path, station='local'):
     while True:
         await asyncio.sleep(15)
         await validate(request, data['csrf'])
         fresh = project_root(await admin(request, 'service-hub?links=1&assessment=1'), data['id'])
+        if station != 'local' and station not in locations(ROOT)[0]:
+            raise PermissionError
         if fresh != path or profile_name(data['id'], fresh) != home.name:
             raise PermissionError
 
@@ -231,10 +239,23 @@ async def terminal(request):
         if data['source'] != str(path):
             raise ValueError
         executor = data.get('executor', 'codex')
-        choices = available()
-        scope = ROOT / 'profiles' / profile_name(key, path)
-        if executor not in EXECUTABLES:
+        nodes, default = locations(ROOT)
+        if action == 'locations':
+            await ws.send_json({'state': 'locations', 'stations': nodes, 'defaultStation': default})
+            return ws
+        station = data.get('station', 'local')
+        if executor not in EXECUTABLES or station not in nodes or 'prompt' in data:
             raise ValueError
+        scope = ROOT / 'profiles' / profile_name(key, path)
+        if station != 'local':
+            async with asyncio.TaskGroup() as group:
+                watch = group.create_task(monitor(request, ws, data, scope, path, station))
+                try:
+                    await remote_terminal(ws, station, key, path, executor, action, data)
+                finally:
+                    watch.cancel()
+            return ws
+        choices = available()
         if executor not in choices:
             await ws.send_json({'state': 'unavailable', 'executors': choices})
         elif scope in request.app['busy']:
@@ -248,8 +269,8 @@ async def terminal(request):
                 session = await asyncio.to_thread(state, home, path, executor)
                 if action == 'status':
                     await ws.send_json({'state': session, 'executors': choices})
-                elif 'prompt' not in data and ((action == 'open' and session == 'interactive') or
-                                               (action == 'resume' and session == 'start')):
+                elif ((action == 'open' and session == 'interactive') or
+                      (action == 'resume' and session == 'start')):
                     data['session'] = executor
                     async with asyncio.TaskGroup() as group:
                         watch = group.create_task(monitor(request, ws, data, scope, path))

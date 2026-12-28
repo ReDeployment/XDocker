@@ -7,7 +7,7 @@ module.exports=async function(browser,get,fallback){
     page.setDefaultTimeout(5500);
     page.on('pageerror',e=>{console.warn(e);errors.push(e.message)});
     let failOnce=width===320,groupsPending=true,earlySessions=0;
-    let state='interactive',single=true,starts=0,keys='',rechecks=0;
+    let state='interactive',macOnline=false,starts=0,keys='',rechecks=0,denied=true;
     await page.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url()),path=u.pathname;
       if(path==='/')return route.fulfill({path:base+'index.html'});
@@ -41,9 +41,23 @@ module.exports=async function(browser,get,fallback){
         const data=JSON.parse(raw);
         if(!data.action)return;
         assert.equal(data.csrf,'test');assert.equal(data.source,src);assert.equal(data.id,'court');
-        const executors=single?['codex']:['codex','claude'];
+        assert.equal(data.prompt,undefined);assert.equal(data.directory,undefined);
+        if(data.action==='locations'){
+          ws.send(JSON.stringify({state:'locations',stations:{local:'工作站',mac:'Mac 本机'},defaultStation:'local'}));return;
+        }
+        if(data.station==='mac'){
+          if(!macOnline){ws.send(JSON.stringify({state:'offline'}));return;}
+          if(data.action==='status'){
+            ws.send(JSON.stringify({state:'interactive',executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
+          }
+          assert.equal(data.action,'open');
+          ws.send(JSON.stringify({state:'approval'}));
+          if(denied){denied=false;ws.send(JSON.stringify({state:'declined'}));return}
+          ws.send(JSON.stringify({state:'connected'}));ws.send(Buffer.from('mac fixture'));return;
+        }
+        assert.equal(data.station,'local');
+        const executors=['codex','claude','shell'];
         assert.ok(executors.includes(data.executor));
-        assert.equal(data.prompt,undefined);
         if(data.action==='status'){
           ws.send(JSON.stringify({state:data.executor==='claude'?'interactive':state,executors}));return;
         }
@@ -73,6 +87,9 @@ module.exports=async function(browser,get,fallback){
     assert.equal(page.url(),address);
     assert.equal(browser.contexts().flatMap(c=>c.pages()).length,1);
     const draft=panel.locator('#pt-draft');
+    const place=panel.getByRole('combobox',{name:'运行位置'});
+    const choice=panel.getByRole('combobox',{name:'执行器'});
+    await panel.getByText('打开 Codex',{exact:true}).click();
     await panel.locator('.xterm').waitFor();await panel.locator('[data-edit]').waitFor();
     assert.equal(starts,1);assert.equal(await draft.isVisible(),false);
     assert.equal(await panel.getByText('登录 Codex',{exact:true}).count(),0);
@@ -84,6 +101,7 @@ module.exports=async function(browser,get,fallback){
     await click('[data-edit]');assert.ok((await draft.inputValue()).includes(src));
     await draft.fill('edited');await click('[data-edit]');
     await click('[data-close]');await click('[data-pc-terminal]');
+    await panel.getByText('恢复会话',{exact:true}).click();
     await panel.locator('[data-edit]').waitFor();await click('[data-edit]');
     assert.equal(await draft.inputValue(),'edited');assert.equal(starts,1);
     assert.ok(!keys.includes('edited'));
@@ -91,12 +109,11 @@ module.exports=async function(browser,get,fallback){
     assert.ok(keys.includes('\x1b[200~edited\x1b[201~'));assert.ok(!keys.includes('\r'));
     assert.equal(await draft.isVisible(),false);
     if(width>650){await click('[data-full]');assert.equal((await panel.boundingBox()).width,width)}
-    await click('[data-close]');single=false;state='busy';
+    await click('[data-close]');state='busy';
     await click('[data-pc-terminal]');await panel.getByText('重新连接',{exact:true}).waitFor();
     state='interactive';await click('[data-go]');await panel.getByText('打开 Codex',{exact:true}).waitFor();
-    const choice=panel.getByRole('combobox',{name:'执行器'});
     assert.deepEqual(await choice.evaluate(select=>Array.from(select.options,o=>[o.value,o.disabled])),
-      [['codex',false],['claude',false],['gemini',true],['opencode',true]]);
+      [['codex',false],['claude',false],['gemini',true],['opencode',true],['shell',false]]);
     await choice.selectOption('claude');
     await panel.getByText('打开 Claude Code',{exact:true}).click();
     await panel.locator('[data-edit]').waitFor();
@@ -110,6 +127,38 @@ module.exports=async function(browser,get,fallback){
     await click('[data-close]');await click('[data-pc-terminal]');
     await panel.getByText('恢复会话',{exact:true}).click();await panel.locator('[data-edit]').waitFor();
     assert.equal(starts,2);
+    await place.selectOption('mac');
+    await panel.getByText(/未连接/).waitFor();
+    assert.equal(starts,2);assert.equal(await draft.isVisible(),false);
+    macOnline=true;await click('[data-go]');
+    await panel.getByText('打开 Codex',{exact:true}).waitFor();
+    assert.match(await panel.locator('.pt-directory').textContent(),/Users\/test\/Court/);
+    assert.ok((await draft.inputValue()).includes('./remote.sh'));
+    await draft.fill('mac draft');
+    await click('[data-default]');
+    assert.equal(await place.inputValue(),'');
+    await click('[data-go]');await panel.getByText(/未确认本次连接/).waitFor();
+    assert.equal(await draft.inputValue(),'mac draft');
+    await choice.selectOption('shell');
+    await panel.getByText('打开 Shell',{exact:true}).click();
+    await panel.getByText(/当前在 Mac 本机/).waitFor();
+    assert.equal(await panel.locator('[data-edit]').isVisible(),false);
+    await click('[data-close]');await click('[data-pc-terminal]');
+    await panel.getByText('打开 Shell',{exact:true}).waitFor();
+    assert.equal(await place.inputValue(),'');
+    await place.selectOption('local');
+    await panel.getByText('恢复会话',{exact:true}).waitFor();
+    assert.equal(await draft.inputValue(),'edited');
+    await click('[data-close]');await click('[data-pc-terminal]');
+    await panel.getByText('恢复会话',{exact:true}).waitFor();
+    assert.equal(await place.inputValue(),'local');
+    await place.selectOption('');
+    await panel.getByText('打开 Shell',{exact:true}).waitFor();
+    await choice.selectOption('codex');
+    await panel.getByText('打开 Codex',{exact:true}).waitFor();
+    assert.equal(await draft.inputValue(),'mac draft');
+    const boxes=await panel.locator('.pt-locations select').evaluateAll(nodes=>nodes.map(n=>[n.offsetTop,n.offsetHeight]));
+    assert.deepEqual(boxes[0],boxes[1]);
     await click('[data-recheck]');await panel.waitFor({state:'detached'});await page.waitForTimeout(200);
     assert.equal(rechecks,1);assert.equal(page.url(),address);await page.close();
   }

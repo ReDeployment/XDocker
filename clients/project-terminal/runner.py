@@ -66,7 +66,7 @@ def confine(project, home, tools, codex_home=None):
         os.close(handle)
 
 
-EXECUTABLES = {'codex': 'codex', 'claude': 'bin/claude', 'gemini': 'bin/gemini', 'opencode': 'bin/opencode'}
+EXECUTABLES = {'codex': 'codex', 'shell': 'bash', 'claude': 'bin/claude', 'gemini': 'bin/gemini', 'opencode': 'bin/opencode'}
 
 
 def codex_bundle(binary):
@@ -101,7 +101,12 @@ def launch(home, executor):
     env = dict(HOME=str(home), TMPDIR=str(home / 'tmp'), LANG='C.UTF-8', TERM='xterm-256color',
                COLORTERM='truecolor', PATH='/usr/local/bin:/usr/bin:/bin')
     env.update(local_proxy())
-    if executor == 'codex':
+    if executor == 'shell':
+        binary = Path('/usr/bin/bash')
+        # Keep the project shell under the same filesystem policy, without the user's dotfiles.
+        confine(project, home, Path('/usr'))
+        args = ['--noprofile', '--norc', '-i']
+    elif executor == 'codex':
         binary = default_codex()
         user = Path.home()
         settings = user / '.codex'
