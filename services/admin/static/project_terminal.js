@@ -44,14 +44,30 @@ function openProjectTerminal(id,trigger){
   const data=serviceHubUI.data,m=projectModels(data).find(row=>row.id===id);
   if(!m||!terminalEntry(m))return;
   const source=m.location.source||m.location.path,dialog=document.createElement('dialog');
-  const engines={codex:'Codex',claude:'Claude Code',gemini:'Gemini CLI',opencode:'OpenCode'};
-  const selection=projectUI.terminalEngines??=new Map();
-  let executor=selection.get(id)||'codex';
+  const engines={codex:'Codex',claude:'Claude Code',gemini:'Gemini CLI',opencode:'OpenCode',shell:'Shell'};
+  // Store only preferences. Project data, prompts and console output stay in memory.
+  const prefKey='xdocker.terminal.',memory=projectUI.terminalEngines??=new Map();
+  function saved(key){
+    if(memory.has(key))return memory.get(key);
+    try{return localStorage.getItem(prefKey+key)||'';}catch{return '';}
+  }
+  function save(key,value){
+    memory.set(key,value);
+    try{localStorage.setItem(prefKey+key,value);}catch{status.textContent='浏览器未允许保存，本次选择仅在当前页面有效。';}
+  }
+  let nodes={},base='',station='',executor='codex',directory='',entry='',connected=false;
+  const override='project.'+id;
+  const toolKey=()=>JSON.stringify([station,id]);
   dialog.id='project-terminal';dialog.setAttribute('aria-labelledby','pt-title');
   dialog.innerHTML=`<header><div><h2 id="pt-title">${esc(m.p.name)} · AI 执行器</h2>
-    <small>${esc(m.workspace)} · ${esc(source)}</small></div>
-    <label class="pt-choice">执行器<select aria-label="执行器" disabled></select></label>
+    <small>${esc(m.workspace)}</small></div>
     <button data-full aria-label="最大化">最大化</button><button data-close aria-label="关闭终端">×</button></header>
+    <div class="pt-locations">
+      <label class="pt-choice">运行位置<select aria-label="运行位置" data-station disabled></select></label>
+      <label class="pt-choice">执行器<select aria-label="执行器" data-engine disabled></select></label>
+      <button data-default disabled>设为默认位置</button>
+    </div>
+    <small class="pt-directory"></small>
     <p role="status"></p><section hidden><label for="pt-draft">整改提示词</label>
     <textarea id="pt-draft" spellcheck="false"></textarea></section>
     <div class="pt-screen" hidden></div>
@@ -59,10 +75,34 @@ function openProjectTerminal(id,trigger){
     <button class="primary" data-go>连接中</button></footer>`;
   document.body.append(dialog);
   const get=s=>dialog.querySelector(s), draft=get('textarea'),screen=get('.pt-screen'),go=get('[data-go]'),
-    choice=get('select'),paste=get('[data-paste]'),status=get('p'), section=get('section'),copy=get('[data-copy]');
+    choice=get('[data-engine]'),paste=get('[data-paste]'),status=get('p'), section=get('section'),copy=get('[data-copy]');
   const drafts=projectUI.terminalDrafts??=new Map();
-  draft.value=drafts.get(id)??terminalPrompt(data,m);
-  draft.oninput=()=>drafts.set(id,draft.value);
+  const place=get('[data-station]'),setDefault=get('[data-default]'),pathLine=get('.pt-directory');
+  const systemDraft=terminalPrompt(data,m);
+  draft.oninput=()=>drafts.set(toolKey(),draft.value);
+  function syncPlace(){
+    const fallback=saved('default')||base,selected=saved(override);
+    station=selected||fallback;
+    const label=key=>Object.hasOwn(nodes,key)?nodes[key]:'位置已移除';
+    place.replaceChildren(new Option('跟随默认 · '+label(fallback),''),
+      ...Object.entries(nodes).map(([key,name])=>new Option(name,key)));
+    if(selected&&!Object.hasOwn(nodes,selected))place.add(new Option('位置已移除',selected));
+    place.value=selected;
+    executor=saved(toolKey())||'codex';
+    if(!Object.hasOwn(engines,executor))executor='codex';
+    directory=station==='local'?source:'';entry='';
+    options([executor]);updateDirectory();
+  }
+  function updateDirectory(){
+    pathLine.textContent=directory?'工作目录　'+directory+(entry?'　·　通过 ./remote.sh 访问远端源码':''):'工作目录待确认';
+    const note=entry?'此处是本地会话入口，源码在远端。先读入口说明，通过 ./remote.sh 核对目标，禁止在入口目录创建源码副本或构建。\n':'';
+    draft.value=drafts.get(toolKey())??(note+systemDraft);
+  }
+  function enableLocations(){
+    place.disabled=!base;
+    setDefault.disabled=!directory||!Object.hasOwn(nodes,station)||station===(saved('default')||base);
+    choice.disabled=!directory;
+  }
   function options(installed){
     choice.replaceChildren(...Object.entries(engines).map(([key,name])=>{
       const enabled=installed.includes(key);
@@ -73,26 +113,32 @@ function openProjectTerminal(id,trigger){
   }
   const edit=get('[data-edit]');
   options([executor]);go.disabled=true;
-  let socket,term,fit,observer,first=true,next='status',timer;
+  let socket,term,fit,observer,next='locations',timer;
   function release(){
-    clearTimeout(timer);edit.hidden=paste.hidden=true;edit.textContent='整改提示词';
+    connected=false;clearTimeout(timer);edit.hidden=paste.hidden=true;edit.textContent='整改提示词';
     if(socket){socket.onopen=socket.onclose=socket.onmessage=null;socket.close();socket=null;}
     observer?.disconnect();term?.dispose();term=null;screen.replaceChildren();
   }
   function show(message,action,label){
-    choice.disabled=false;paste.hidden=true;
+    enableLocations();paste.hidden=true;
     status.textContent=message;next=action;go.disabled=!action;go.textContent=label;
-    section.hidden=false;screen.hidden=true;go.hidden=false;copy.hidden=false;
+    section.hidden=copy.hidden=executor==='shell'||!directory;screen.hidden=true;go.hidden=false;
+    if(!base)next='locations';
   }
   function send(value){if(socket?.readyState===1)socket.send(value);}
   function size(){
-    if(!term||screen.hidden)return;
+    if(!connected||!term||screen.hidden)return;
     fit.fit();
     send(JSON.stringify({cols:Math.min(term.cols,400),rows:Math.min(term.rows,150)}));
   }
   async function connect(action){
-    release();choice.disabled=true;go.disabled=true;status.textContent='正在核对项目和会话…';
-    if(action!=='status'){
+    release();place.disabled=setDefault.disabled=choice.disabled=go.disabled=true;
+    screen.hidden=section.hidden=copy.hidden=true;
+    status.textContent='正在核对项目和会话…';
+    if(action!=='locations'&&!Object.hasOwn(nodes,station)){
+      show('已保存的位置不在工作站列表中，请重新选择。','locations','刷新位置');return;
+    }
+    if(action==='open'||action==='resume'){
       try{await loadTerminalLibraries();}catch{return show('终端组件未加载，请重试。','status','重试');}
       if(!dialog.open)return;
       section.hidden=true;screen.hidden=false;go.hidden=true;copy.hidden=true;
@@ -101,36 +147,52 @@ function openProjectTerminal(id,trigger){
       fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(screen);fit.fit();
       const encoder=new TextEncoder();
       term.onData(data=>{
+        if(!connected)return;
         const bytes=encoder.encode(data);
         for(let pos=0;pos<bytes.length;pos+=8192)send(bytes.slice(pos,pos+8192));
       });
       term.onKey(e=>{if(e.domEvent.key==='Escape')e.domEvent.preventDefault();});
     }
+    if(!dialog.open)return;
     const ws=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/terminal/socket');ws.binaryType='arraybuffer';
     timer=setTimeout(()=>ws.close(),15000);
-    ws.onopen=()=>send(JSON.stringify({id,source,csrf,action,executor,cols:Math.min(term?.cols||80,400),
+    ws.onopen=()=>send(JSON.stringify({id,source,csrf,action,executor,station,cols:Math.min(term?.cols||80,400),
       rows:Math.min(term?.rows||24,150)}));
     let answered=false;
     ws.onmessage=e=>{
       clearTimeout(timer);
-      if(typeof e.data!=='string'){term?.write(new Uint8Array(e.data));return;}
-      const {state,executors}=JSON.parse(e.data);answered=true;
+      if(typeof e.data!=='string'){if(connected)term?.write(new Uint8Array(e.data));return;}
+      const msg=JSON.parse(e.data),{state,executors}=msg;answered=true;
+      if(state==='locations'){
+        nodes=msg.stations;base=msg.defaultStation;
+        syncPlace();connect('status');return;
+      }
+      if(state==='approval'){
+        status.textContent='请在 '+nodes[station]+' 上确认本次终端连接。';
+        answered=false;timer=setTimeout(()=>ws.close(),55000);return;
+      }
+      if(station!=='local'&&action==='status'){
+        directory=msg.directory||'';entry=msg.entry||'';updateDirectory();
+      }
       if(Array.isArray(executors))options(executors);
       if(state==='connected'){
         answered=false;
-        edit.hidden=false;
-        status.textContent='关闭窗口会保留会话，退出 '+engines[executor]+' 才会结束会话。';
+        connected=true;edit.hidden=executor==='shell';
+        enableLocations();
+        status.textContent='当前在 '+nodes[station]+'。切换位置或关闭窗口会保留会话。';
         observer=new ResizeObserver(size);observer.observe(screen);term.focus();
         return;
       }
       release();
-      // Skip the chooser only on first entry when there is nothing to choose.
-      const direct=first&&executor==='codex'&&executors?.length===1&&executors[0]==='codex';
-      first=false;
       switch(state){
         case 'interactive':
-          if(direct){connect('open');break;}
-          show('选择执行器，在当前项目中开始对话。打开时不会发送提示词。','open','打开 '+engines[executor]);break;
+          show(executor==='shell'?'将在所选工作目录打开命令行。':'打开后可以直接对话，提示词由你确认发送。','open','打开 '+engines[executor]);break;
+        case 'offline':
+          show(nodes[station]+' 未连接，请检查工作站代理或选择其他位置。','locations','重新连接');break;
+        case 'unmapped':
+          show('此工作站未确认项目目录，请核对本机项目登记。','status','重新检查');break;
+        case 'declined':
+          show('工作站未确认本次连接，草稿已保留。','status','重新连接');break;
         case 'legacy-login':case 'legacy-session':
           show('此项目仍有旧版终端会话，请先在工作站确认并退出旧会话。','status','重新检查');break;
         case 'unavailable':
@@ -142,7 +204,6 @@ function openProjectTerminal(id,trigger){
         case 'ended':
           show('终端已退出，提示词仍保留。','status','检查会话');break;
         case 'start':
-          if(direct){connect('resume');break;}
           show('已找到保留的会话，恢复时不会重复发送提示词。','resume','恢复会话');break;
         default:
           show('无法确认执行器状态，请重试。','status','重试');
@@ -166,8 +227,16 @@ function openProjectTerminal(id,trigger){
   get('[data-recheck]').onclick=()=>{dialog.close();recheckProjects(id);};
   copy.onclick=async()=>{try{await navigator.clipboard.writeText(draft.value);status.textContent='已复制提示词。';}
     catch{draft.focus();draft.select();status.textContent='请复制选中的提示词。';}};
+  place.onchange=()=>{
+    save(override,place.value);syncPlace();connect('status');
+  };
+  setDefault.onclick=()=>{
+    save('default',station);save(override,'');
+    place.options[0].textContent='跟随默认 · '+nodes[station];place.value='';enableLocations();
+    status.textContent='已将 '+nodes[station]+' 设为本浏览器的默认位置。已指定位置的其他项目不变。';
+  };
   choice.onchange=()=>{
-    executor=choice.value;selection.set(id,executor);connect('status');
+    executor=choice.value;save(toolKey(),executor);connect('status');
   };
   function toggleDraft(){
     const editing=section.hidden;
@@ -177,7 +246,7 @@ function openProjectTerminal(id,trigger){
   }
   edit.onclick=toggleDraft;
   paste.onclick=()=>{
-    if(!term||section.hidden)return;
+    if(!term||!connected||executor==='shell'||section.hidden)return;
     if(!draft.value.trim()||new TextEncoder().encode(draft.value).length>24576){
       status.textContent='请填写提示词并控制在 24 KiB 以内。';return;
     }
@@ -189,5 +258,5 @@ function openProjectTerminal(id,trigger){
     status.textContent='已填入提示词，请确认后按回车发送。';
   };
   go.onclick=()=>connect(next);
-  dialog.showModal();connect('status');
+  dialog.showModal();connect('locations');
 }
