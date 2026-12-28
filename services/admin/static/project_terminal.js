@@ -231,7 +231,8 @@ function openProjectTerminal(id,trigger){
     save(override,place.value);syncPlace();connect('status');
   };
   setDefault.onclick=()=>{
-    save('default',station);save(override,'');syncPlace();enableLocations();
+    save('default',station);save(override,'');
+    place.options[0].textContent='跟随默认 · '+nodes[station];place.value='';enableLocations();
     status.textContent='已将 '+nodes[station]+' 设为本浏览器的默认位置。已指定位置的其他项目不变。';
   };
   choice.onchange=()=>{

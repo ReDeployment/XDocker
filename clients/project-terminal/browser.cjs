@@ -137,6 +137,8 @@ module.exports=async function(browser,get,fallback){
     await draft.fill('mac draft');
     await click('[data-default]');
     assert.equal(await place.inputValue(),'');
+    assert.equal(await choice.isEnabled(),true);
+    assert.match(await panel.locator('.pt-directory').textContent(),/Users\/test\/Court/);
     await click('[data-go]');await panel.getByText(/未确认本次连接/).waitFor();
     assert.equal(await draft.inputValue(),'mac draft');
     await choice.selectOption('shell');
