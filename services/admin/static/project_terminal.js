@@ -1,26 +1,13 @@
 'use strict';
-// Only the local SSH companion can serve the terminal. Never hand off a login or a prompt in the URL.
-const terminalOrigin='http://127.0.0.1:19080';
 function terminalEntry(m){
   if(!m.enabled||m.group==='_none'||m.location.state!=='valid'||!serviceHubUI.data?.operations_enabled)return '';
-  const local=location.origin===terminalOrigin;
-  if(!local&&location.hostname!=='xdocker.home.test')return '';
+  if(!serviceHubUI.data?.project_terminal)return '';
   const source=m.location.source||(m.p.delivery==='source'?m.location.path:'');
   if(!source?.startsWith('/data/workspace/')||source.endsWith('/XDocker')||m.location.nameConflict)return '';
   if(m.p.delivery==='source'?source!==m.p.directory:
      m.p.delivery!=='image'||!m.location.linked||!['powerx','powerx-home'].includes(m.id))return '';
   const id=esc(m.id);
-  if(!local)return `<a class="pt-entry" href="${terminalOrigin}/?terminal=${id}#projects/detail/${id}/source" target="_blank" rel="noopener noreferrer">打开 AI 执行器 ↗</a>`;
   return `<button class="primary" data-pc-terminal="${id}">打开 AI 执行器</button>`;
-}
-function openPendingTerminal(){
-  if(location.origin!==terminalOrigin)return;
-  const key=new URL(location.href).searchParams.get('terminal');
-  if(!key||location.hash!=='#projects/detail/'+key+'/source')return;
-  const button=document.querySelector('[data-pc-terminal]');
-  if(button?.dataset.pcTerminal!==key)return;
-  history.replaceState(history.state,'',location.pathname+location.hash);
-  openProjectTerminal(key,button);
 }
 function terminalPrompt(data,m){
   const check=m.checks.find(c=>c.key==='directory');
@@ -43,8 +30,8 @@ function loadTerminalLibraries(){
   if(!terminalLibraries){
     const asset=(file,css=false)=>new Promise((resolve,reject)=>{
       const node=document.createElement(css?'link':'script');
-      if(css){node.rel='stylesheet';node.href='/terminal/'+file;}
-      else node.src='/terminal/'+file;
+      if(css){node.rel='stylesheet';node.href='/api/terminal/'+file;}
+      else node.src='/api/terminal/'+file;
       node.onload=resolve;node.onerror=reject;document.head.append(node);
     });
     terminalLibraries=Promise.all([asset('xterm.css',true),asset('xterm.js'),asset('fit.js')])
@@ -53,7 +40,7 @@ function loadTerminalLibraries(){
   return terminalLibraries;
 }
 function openProjectTerminal(id,trigger){
-  if(!loggedIn||location.origin!==terminalOrigin||$('project-terminal'))return;
+  if(!loggedIn||$('project-terminal'))return;
   const data=serviceHubUI.data,m=projectModels(data).find(row=>row.id===id);
   if(!m||!terminalEntry(m))return;
   const source=m.location.source||m.location.path,dialog=document.createElement('dialog');
@@ -91,7 +78,7 @@ function openProjectTerminal(id,trigger){
   async function connect(action){
     release();go.disabled=true;status.textContent='正在核对项目和会话…';
     if(action!=='status'){
-      try{await loadTerminalLibraries();}catch{return show('终端组件未加载，请检查 SSH 连接。','status','重试');}
+      try{await loadTerminalLibraries();}catch{return show('终端组件未加载，请重试。','status','重试');}
       if(!dialog.open)return;
       section.hidden=true;screen.hidden=false;go.hidden=true;copy.hidden=true;
       term=new Terminal({cursorBlink:true,fontSize:14,scrollback:3000,theme:{background:'#101b30',foreground:'#e4edff'},
@@ -104,7 +91,7 @@ function openProjectTerminal(id,trigger){
       });
       term.onKey(e=>{if(e.domEvent.key==='Escape')e.domEvent.preventDefault();});
     }
-    const ws=socket=new WebSocket('ws://'+location.host+'/terminal/socket');ws.binaryType='arraybuffer';
+    const ws=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/terminal/socket');ws.binaryType='arraybuffer';
     timer=setTimeout(()=>ws.close(),15000);
     ws.onopen=()=>send(JSON.stringify({id,source,csrf,action,cols:Math.min(term?.cols||80,400),
       rows:Math.min(term?.rows||24,150),prompt:action==='start'?draft.value:undefined}));
@@ -130,7 +117,7 @@ function openProjectTerminal(id,trigger){
       clearTimeout(timer);
       if(!answered){
         release();
-        show(e.code===1008?'无法核实项目或登录状态，请刷新项目后重试。':'终端连接中断。请检查 SSH 通道，再恢复会话。','status','重试');
+        show(e.code===1008?'无法核实项目或登录状态，请刷新项目后重试。':'终端连接中断，请重试。恢复会话不会重复发送提示词。','status','重试');
       }
     };
   }

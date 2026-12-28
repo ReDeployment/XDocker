@@ -66,9 +66,9 @@ async def main(tmp):
     with patch.object(s,'admin',AsyncMock(side_effect=PermissionError)), case.assertRaises(PermissionError):
         await s.validate(None,'fixture')
     print('registration, scope and login checks OK')
-    for host, origin in [('other','http://other'), (s.HOST,'http://other')]:
+    for host, origin in [('example.test',''), ('example.test','http://other')]:
         try:
-            await s.handle(SimpleNamespace(host=host, headers={'Origin': origin}))
+            await s.handle(SimpleNamespace(method='GET',host=host, headers={'Origin': origin}))
         except s.web.HTTPForbidden:
             continue
         raise AssertionError('untrusted origin')

@@ -1,5 +1,5 @@
 [Unit]
-Description=XDocker project terminal over private SSH forwarding
+Description=XDocker project terminal for the native admin gateway
 After=network.target
 
 [Service]

@@ -22,6 +22,8 @@ def register_service_hub(app,state,audit,redactor,domains):
         try:
             value=hub.listing();value['native']=bool(app.config.get('NATIVE_MODE'))
             value['operations_enabled']=bool(app.config.get('NATIVE_MODE') and app.config.get('NATIVE_OPERATIONS_ENABLED'))
+            terminal = app.extensions.get('terminal_available')
+            value['project_terminal'] = bool(value['operations_enabled'] and terminal and terminal())
             value['batch_read_grants_available'] = True
             if request.args.get('links') == '1':
                 value['identity'] = identities(app, detail=True)
