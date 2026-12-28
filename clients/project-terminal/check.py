@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import server as s
+import runner
 
 
 class Socket:
@@ -83,7 +84,63 @@ async def main(tmp):
     for bad in ('http://x@localhost:8080', 'http://example.org:8080', 'http://127.0.0.1:65536'):
         with patch.dict(os.environ, XDOCKER_TERMINAL_HTTPS_PROXY=bad), case.assertRaises(ValueError):
             s.local_proxy()
-    assert 'codex' in s.available()
+    # A private fixture stands in for the workstation user's native command.
+    user = tmp / 'operator'
+    cli = user / '.local/bin/codex'
+    cli.parent.mkdir(parents=True)
+    cli.write_text("""#!/bin/sh
+set -eu
+test "$CODEX_HOME" = "$HOME/.codex"
+test "$PWD" = "$6"
+test "$#" -eq 6
+test -d "$TMPDIR"
+echo fixture >> "$CODEX_HOME/seen"
+echo fixture > "$TMPDIR/started"
+if (echo fixture > "$HOME/outside") 2>/dev/null; then exit 1; fi
+""")
+    cli.chmod(0o700)
+    with patch.object(Path, 'home', return_value=user), patch.object(s, 'ROOT', tmp / 'terminal'):
+        assert 'codex' in s.available() and runner.default_codex() == cli
+        a = s.profile('court', path)
+        b = s.profile('other', path)
+        assert s.tmux(a) != s.tmux(b)
+        assert not (a / '.codex').exists() and not (b / '.codex').exists()
+        with patch.object(runner, 'confine') as restrict, patch.object(os, 'execve') as execute:
+            for folder in (a, b):
+                runner.launch(folder, 'codex')
+                binary, args, env = execute.call_args.args
+                assert binary == cli and env['HOME'] == str(user)
+                assert env['CODEX_HOME'] == str(user / '.codex')
+                assert env['TMPDIR'] == str(folder / 'tmp')
+                assert args == [str(cli), '-s','workspace-write','-a','on-request','--cd',str(Path.cwd())]
+                restrict.assert_called_with(Path.cwd(), folder / 'tmp', cli, user / '.codex')
+        # Execute the launcher against only the temporary user and project.
+        for folder in (a, b):
+            subprocess.run(s.runner(folder, 'codex'), cwd=path, check=True, timeout=8,
+                           env={'HOME': str(user), 'PATH': '/usr/bin:/bin'})
+            assert (folder / 'tmp/started').read_text().strip() == 'fixture'
+        assert (user / '.codex/seen').read_text().splitlines() == ['fixture', 'fixture']
+        assert not (user / 'outside').exists()
+        cli.chmod(0o722)
+        assert 'codex' not in s.available()
+        cli.chmod(0o700)
+        bundle = user / '.local/opt/codex-0.180.0'
+        (bundle / 'bin').mkdir(parents=True)
+        bundle.chmod(0o700)
+        (bundle / 'bin').chmod(0o700)
+        target = bundle / 'bin/codex'
+        cli.rename(target)
+        cli.symlink_to(target)
+        assert 'codex' not in s.available()
+        (bundle / 'codex-package.json').write_text('{}')
+        assert 'codex' in s.available() and runner.default_codex() == target
+        subprocess.run(s.runner(a, 'codex'), cwd=path, check=True, timeout=8,
+                       env={'HOME': str(user), 'PATH': '/usr/bin:/bin'})
+        cli.unlink()
+        cli.symlink_to('/bin/false')
+        assert 'codex' not in s.available()
+    with patch.object(s, 'default_codex', side_effect=FileNotFoundError):
+        assert 'codex' not in s.available()
     with case.assertRaises(ValueError):
         s.installation('../bad')
     with patch.object(s, 'ROOT', tmp):
@@ -96,8 +153,8 @@ async def main(tmp):
         binary.touch(mode=0o700)
         assert 'claude' in s.available()
         assert s.state(home, path, 'claude') == 'interactive'
-    assert s.state(home,path) == 'signed-out'
-    print('Codex login status OK')
+    assert s.state(home,path) == 'interactive'
+    print('workstation CLI and project session checks OK')
     script = "import sys;sys.path.insert(0,sys.argv[1]);from runner import confine;from pathlib import Path;confine(Path.cwd(),Path(sys.argv[2]),Path('/usr'));open('/etc/resolv.conf').close();Path('probe').touch();Path('../outside').touch()"
     probe = s.query([sys.executable,'-IB','-c',script,str(s.HERE),str(home)],path)
     assert probe.returncode and (path/'probe').exists() and not (tmp/'outside').exists()
@@ -105,9 +162,9 @@ async def main(tmp):
     with patch.object(s, 'runner', return_value=['/usr/bin/python3','-u','-c',
                     'import time; print("fixture-loaded"); time.sleep(45)']):
         try:
-            for action in ('start', 'resume'):
+            for action in ('open', 'resume'):
                 socket = Socket()
-                data = dict(session='start',cols=95,rows=26,prompt='only data')
+                data = dict(session='codex',cols=95,rows=26)
                 try:
                     await asyncio.wait_for(s.attach(socket,home,path,data,action), 6)
                 finally:
