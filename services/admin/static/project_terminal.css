@@ -1,4 +1,3 @@
-#project-catalog .pt-entry{display:inline-flex;align-items:center;min-height:38px;background:#245fea;color:white;padding:0 15px;border-radius:8px;font-weight:600}
 #project-terminal{box-sizing:border-box;color:#15233b;border:0;padding:0;margin:0 0 0 auto;width:min(900px,95vw);max-width:none;height:100dvh;max-height:none;box-shadow:0 10px 50px #101b3030}
 #project-terminal[open]{display:flex;flex-direction:column}
 #project-terminal[open].pt-full{width:100vw}

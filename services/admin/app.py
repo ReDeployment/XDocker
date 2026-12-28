@@ -205,6 +205,12 @@ def create_app(settings=None, docker=None):
         response.headers['X-Frame-Options'] = 'DENY'
         response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:19079; frame-src http://127.0.0.1:19079; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        if request.path == '/' and 'terminal_available' in app.extensions and app.extensions['terminal_available']():
+            # xterm generates font metrics and theme styles at runtime. Keep script-src strict.
+            protocol = 'wss' if request.is_secure else 'ws'
+            response.headers['Content-Security-Policy'] = response.headers['Content-Security-Policy'].replace(
+                "connect-src 'self'", f"connect-src 'self' {protocol}://{request.host}"
+            ) + "; style-src-elem 'self' 'unsafe-inline'"
         return response
 
     @app.errorhandler(Exception)

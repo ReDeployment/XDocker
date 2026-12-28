@@ -1,4 +1,4 @@
-"""SSH-only companion to native XDocker. No listening TCP port on the workstation."""
+"""Unix socket companion to native XDocker. No listening TCP port on the workstation."""
 import asyncio
 import contextlib
 import fcntl
@@ -19,11 +19,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = Path.home() / '.local/share/xdocker-terminal'
 TOOLS = ROOT / 'node_modules/@openai/codex-linux-x64'
 RUNTIME = Path('/run/user') / str(os.getuid()) / 'xdocker-terminal'
-HOST = '127.0.0.1:19080'
-ORIGIN = 'http://' + HOST
 ADMIN = 'http://127.0.0.1:19081'
-ASSETS = {'xterm.js': 'xterm/lib/xterm.js', 'xterm.css': 'xterm/css/xterm.css',
-          'fit.js': 'addon-fit/lib/addon-fit.js'}
 ID = re.compile('[a-z0-9]+(?:-[a-z0-9]+)*')
 WORKSPACE = Path('/data/workspace')
 CORE = '/data/workspace/X/PowerX/Core/PowerX'
@@ -193,7 +189,7 @@ async def attach(ws, home, path, data, action):
 
 async def admin(request, route):
     async with request.app['http'].get(ADMIN + '/api/' + route, allow_redirects=False,
-            headers={'Host': HOST, 'Cookie': request.headers.get('Cookie', '')}) as response:
+            headers={'Cookie': request.headers.get('Cookie', '')}) as response:
         if response.status != 200:
             raise PermissionError
         return await response.json()
@@ -214,7 +210,7 @@ async def monitor(request, ws, data, home, path):
 
 
 async def terminal(request):
-    if request.headers.get('Origin') != ORIGIN or request.method != 'GET':
+    if request.headers.get('Origin') not in ('http://' + request.host, 'https://' + request.host) or request.method != 'GET':
         raise web.HTTPForbidden()
     await admin(request, 'session')
     ws = web.WebSocketResponse(max_msg_size=32768, heartbeat=20, compress=False)
@@ -260,37 +256,10 @@ async def terminal(request):
 
 
 async def handle(request):
-    if request.host != HOST or request.headers.get('Origin', ORIGIN) != ORIGIN:
+    try:
+        return await terminal(request)
+    except PermissionError:
         raise web.HTTPForbidden()
-    if request.path == '/terminal/socket':
-        try:
-            return await terminal(request)
-        except PermissionError:
-            raise web.HTTPForbidden()
-    if request.path.startswith('/terminal/'):
-        asset = ASSETS.get(request.path[10:])
-        if not asset:
-            raise web.HTTPNotFound()
-        return web.FileResponse(ROOT / 'node_modules/@xterm' / asset, headers={'X-Content-Type-Options':'nosniff'})
-    if not request.raw_path.startswith('/') or request.raw_path.startswith('//'):
-        raise web.HTTPForbidden()
-    if request.method not in ('GET', 'POST', 'HEAD') or not (
-            request.path in ('/', '/healthz') or request.path.startswith(('/api/', '/assets/'))):
-        raise web.HTTPNotFound()
-    # Fixed upstream only. Native Admin still checks its own login, origin and CSRF.
-    headers = {k: request.headers[k] for k in ('Cookie', 'Origin', 'Content-Type', 'X-CSRF-Token', 'Accept')
-               if k in request.headers}
-    headers['Host'] = HOST
-    async with request.app['http'].request(request.method, ADMIN + request.raw_path,
-            data=await request.read(), headers=headers, allow_redirects=False) as resp:
-        out = {k: v for k,v in resp.headers.items() if k.lower() in {
-            'content-type','cache-control','set-cookie','content-security-policy','x-frame-options',
-            'referrer-policy','x-content-type-options','content-disposition','retry-after'}}
-        if 'Content-Security-Policy' in out:
-            out['Content-Security-Policy'] = out['Content-Security-Policy'].replace(
-                "connect-src 'self'", "connect-src 'self' ws://" + HOST).replace(
-                "style-src 'self'", "style-src 'self' 'unsafe-inline'")  # xterm's generated theme
-        return web.Response(status=resp.status, body=await resp.read(), headers=out)
 
 
 async def client(app):
@@ -303,7 +272,7 @@ def application():
     app = web.Application(client_max_size=8192)
     app['busy'] = set()
     app.cleanup_ctx.append(client)
-    app.router.add_route('*', '/{tail:.*}', handle)
+    app.router.add_get('/terminal/socket', handle, allow_head=False)
     return app
 
 

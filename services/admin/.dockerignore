@@ -37,6 +37,7 @@ static/**
 !service_hub_api.py
 !service_binding_matches.py
 !native_runtime.py
+!native_terminal.py
 !static/service_hub.js
 !static/service_hub.css
 

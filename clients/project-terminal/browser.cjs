@@ -11,13 +11,13 @@ module.exports=async function(browser,get,fallback){
       const req=route.request(),u=new URL(req.url()),path=u.pathname;
       if(path==='/')return route.fulfill({path:base+'index.html'});
       if(path.startsWith('/assets/'))return route.fulfill({path:base+path.slice(8)});
-      if(path.startsWith('/terminal/')){
-        const asset={'xterm.js':'xterm/lib/xterm.js','fit.js':'addon-fit/lib/addon-fit.js','xterm.css':'xterm/css/xterm.css'}[path.slice(10)];
+      if(path.startsWith('/api/terminal/')){
+        const asset={'xterm.js':'xterm/lib/xterm.js','fit.js':'addon-fit/lib/addon-fit.js','xterm.css':'xterm/css/xterm.css'}[path.slice(14)];
         return route.fulfill({path:process.env.NODE_PATH+'/@xterm/'+asset});
       }
       if(path==='/api/service-hub'){
         const [status,json]=await get(path+u.search);
-        json.operations_enabled=true;
+        json.operations_enabled=true;json.project_terminal=true;
         Object.assign(json.project_groups.find(p=>p.id==='court'),{delivery:'source',directory:src,enabled:true});
         if(json.identity)json.identity.org.members.court='team';
         if(json.assessment)json.assessment.paths.court={state:'valid',source:src,path:src,zone:'workspace'};
@@ -26,7 +26,8 @@ module.exports=async function(browser,get,fallback){
       if(path.endsWith('/health'))rechecks++;
       return route.fulfill({json:fallback});
     });
-    await page.routeWebSocket('**/terminal/socket',ws=>{
+    await page.routeWebSocket('**/api/terminal/socket',ws=>{
+      assert.equal(ws.url(),(protocol==='https:'?'wss:':'ws:')+'//xdocker.home.test/api/terminal/socket');
       ws.onMessage(raw=>{
         if(typeof raw!=='string'){keys+=raw.toString();return}
         const data=JSON.parse(raw);
@@ -40,11 +41,13 @@ module.exports=async function(browser,get,fallback){
       });
     });
     const suffix='#projects/detail/court/source',panel=page.locator('#project-terminal[open]');
-    await page.goto('http://xdocker.home.test/'+suffix);
-    const href=await page.locator('.pt-entry').getAttribute('href');
-    assert.equal(href,'http://127.0.0.1:19080/?terminal=court'+suffix);
-    await page.goto(href);
+    const protocol=width===390?'https:':'http:';
+    const address=protocol+'//xdocker.home.test/'+suffix;
+    await page.goto(address);
     const click=sel=>page.locator(sel).first().click();
+    await click('[data-pc-terminal]');
+    assert.equal(page.url(),address);
+    assert.equal(browser.contexts().flatMap(c=>c.pages()).length,1);
     await panel.getByText('登录 Codex',{exact:true}).waitFor();
     const draft=panel.locator('#pt-draft');
     assert.ok((await draft.inputValue()).includes(src));
@@ -63,7 +66,7 @@ module.exports=async function(browser,get,fallback){
     await panel.getByText('恢复会话',{exact:true}).click();await panel.getByText(/关闭窗口会保留会话/).waitFor();
     assert.equal(starts,1);
     await click('[data-recheck]');await panel.waitFor({state:'detached'});await page.waitForTimeout(200);
-    assert.equal(rechecks,1);await page.close();
+    assert.equal(rechecks,1);assert.equal(page.url(),address);await page.close();
   }
   assert.deepEqual(errors,[]);
 };

@@ -32,7 +32,6 @@ function carryAssessment(data,old,requested){
 function projectFocus(){
   // The initial loading screen must not consume a detail deep link.
   if(moduleViews.projects==='detail'&&!$('pc-detail-title'))return;
-  if(typeof openPendingTerminal==='function')openPendingTerminal();
   if(projectUI.route===location.hash)return;
   const sameProject=projectUI.route.split('/').slice(0,3).join('/')===location.hash.split('/').slice(0,3).join('/');
   projectUI.route=location.hash;
