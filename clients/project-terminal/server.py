@@ -25,6 +25,7 @@ ADMIN = 'http://127.0.0.1:19081'
 ASSETS = {'xterm.js': 'xterm/lib/xterm.js', 'xterm.css': 'xterm/css/xterm.css',
           'fit.js': 'addon-fit/lib/addon-fit.js'}
 ID = re.compile('[a-z0-9]+(?:-[a-z0-9]+)*')
+WORKSPACE = Path('/data/workspace')
 CORE = '/data/workspace/X/PowerX/Core/PowerX'
 
 
@@ -33,7 +34,9 @@ def project_root(data, key):
         raise ValueError
     row, = (p for p in data['project_groups'] if p['id'] == key)
     info = data['assessment']['paths'][key]
-    if not row.get('enabled') or info['state'] != 'valid' or not data['identity']['org']['members'].get(key):
+    group = data['identity']['org']['members'].get(key)
+    if (not row.get('enabled') or info['state'] != 'valid' or info.get('nameConflict')
+            or not group or group == '_none'):
         raise ValueError
     path = Path(info.get('source') or info['path'])
     if row['delivery'] == 'image':
@@ -41,9 +44,9 @@ def project_root(data, key):
             raise ValueError
     elif row['delivery'] != 'source' or str(path) != row['directory']:
         raise ValueError
-    if (not path.is_relative_to('/data/workspace') or len(path.parts) < 5 or path.resolve(strict=True) != path
+    if (not path.is_relative_to(WORKSPACE) or len(path.parts) < len(WORKSPACE.parts) + 2 or path.resolve(strict=True) != path
             or not (path / '.git').is_dir() or (path / '.git').is_symlink()
-            or path == HERE.parents[1]):
+            or path.is_relative_to(HERE.parents[1]) or HERE.is_relative_to(path)):
         raise ValueError
     return path
 
@@ -223,12 +226,14 @@ async def terminal(request):
         path = project_root(await admin(request, 'service-hub?links=1&assessment=1'), key)
         if data['source'] != str(path):
             raise ValueError
-        home = profile(key, path)
+        home = ROOT / 'profiles' / profile_name(key, path)
         if home in request.app['busy']:
             await ws.send_json({'state': 'busy'})
         else:
             request.app['busy'].add(home)
             try:
+                if profile(key, path) != home:
+                    raise ValueError
                 session = await asyncio.to_thread(state, home, path)
                 if action == 'status':
                     await ws.send_json({'state': session})

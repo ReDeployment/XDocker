@@ -5,7 +5,8 @@ import os
 import subprocess
 import tempfile
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
+from unittest import TestCase
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,13 +33,39 @@ class Socket:
 
 
 async def main(tmp):
-    path = tmp / 'repo'
-    path.mkdir()
+    path = tmp / 'workspace' / 'repo'
+    path.mkdir(parents=True)
     (path / '.git').mkdir()
     home = tmp / 'profile'
     for child in ('.codex','tmp'):
         (home / child).mkdir(parents=True)
     s.RUNTIME = tmp
+    case = TestCase()
+    row = dict(id='powerx-home', enabled=True, delivery='image', directory='/deployment')
+    info = dict(state='valid', linked=True, source=str(path))
+    members = {'powerx-home':'team'}
+    listing = dict(operations_enabled=True, project_groups=[row], assessment=dict(paths={'powerx-home':info}),
+                   identity=dict(org=dict(members=members)))
+    with patch.object(s,'WORKSPACE',tmp), patch.object(s,'CORE',str(path)):
+        assert s.project_root(listing,'powerx-home') == path
+        for obj, key, value in [(info,'linked',False),(row,'enabled',False),
+                                (members,'powerx-home','_none'), (listing,'operations_enabled',False),
+                                (info,'state','unavailable'),(info,'source','/some/other/repo')]:
+            with patch.dict(obj,{key:value}), case.assertRaises(ValueError):
+                s.project_root(listing,'powerx-home')
+        with patch.dict(row,delivery='source',directory=str(path)):
+            assert s.project_root(listing,'powerx-home') == path
+            alias = path.parent / 'alias'
+            alias.symlink_to(path)
+            with patch.dict(row,directory=str(alias)), patch.dict(info,source=str(alias)), case.assertRaises(ValueError):
+                s.project_root(listing,'powerx-home')
+    with patch.object(s,'admin',AsyncMock(return_value={'csrf':'fixture'})):
+        await s.validate(None,'fixture')
+        with case.assertRaises(PermissionError):
+            await s.validate(None,'')
+    with patch.object(s,'admin',AsyncMock(side_effect=PermissionError)), case.assertRaises(PermissionError):
+        await s.validate(None,'fixture')
+    print('registration, scope and login checks OK')
     for host, origin in [('other','http://other'), (s.HOST,'http://other')]:
         try:
             await s.handle(SimpleNamespace(host=host, headers={'Origin': origin}))
