@@ -78,6 +78,11 @@ async def main(tmp):
         except (KeyError, ValueError):
             continue
         raise AssertionError('bad dimensions')
+    with patch.dict(os.environ, XDOCKER_TERMINAL_HTTPS_PROXY='http://127.0.0.1:8888'):
+        assert s.local_proxy()['HTTPS_PROXY'] == 'http://127.0.0.1:8888'
+    for bad in ('http://x@localhost:8080', 'http://example.org:8080', 'http://127.0.0.1:65536'):
+        with patch.dict(os.environ, XDOCKER_TERMINAL_HTTPS_PROXY=bad), case.assertRaises(ValueError):
+            s.local_proxy()
     assert 'codex' in s.available()
     with case.assertRaises(ValueError):
         s.installation('../bad')

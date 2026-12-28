@@ -18,7 +18,7 @@ from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, WSMsgType, web
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from runner import EXECUTABLES
+from runner import EXECUTABLES, local_proxy
 ROOT = Path.home() / '.local/share/xdocker-terminal'
 TOOLS = ROOT / 'node_modules/@openai/codex-linux-x64'
 RUNTIME = Path('/run/user') / str(os.getuid()) / 'xdocker-terminal'
@@ -185,9 +185,12 @@ async def attach(ws, home, path, data, action):
                 write_private(home / 'prompt.txt', prompt.encode())
                 cmd += ['prompt']
         # tmux needs a controlling tty. Only the tmux client is tied to the WebSocket.
+        env = dict(HOME=str(home), TERM='xterm-256color', LANG='C.UTF-8', PATH='/usr/bin:/bin')
+        if proxy := local_proxy().get('HTTPS_PROXY'):
+            env['XDOCKER_TERMINAL_HTTPS_PROXY'] = proxy
         proc = await asyncio.create_subprocess_exec(
             '/usr/bin/setsid', '--ctty', *cmd, stdin=slave, stdout=slave, stderr=slave, cwd=path,
-            env=dict(HOME=str(home), TERM='xterm-256color', LANG='C.UTF-8', PATH='/usr/bin:/bin'))
+            env=env)
         os.close(slave)
         slave = None
         await ws.send_json({'state': 'connected'})

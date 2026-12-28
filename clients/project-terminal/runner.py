@@ -5,6 +5,18 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import re
+
+
+def local_proxy():
+    # Optional workstation setting, never a project or WebSocket parameter.
+    proxy = os.environ.get('XDOCKER_TERMINAL_HTTPS_PROXY', '')
+    if not proxy:
+        return {}
+    match = re.fullmatch(r'http://(?:127[.]0[.]0[.]1|localhost|\[::1\]):([1-9][0-9]{0,4})/?', proxy)
+    if not match or int(match[1]) > 65535:
+        raise ValueError('Invalid workstation proxy')
+    return {'HTTPS_PROXY': proxy, 'https_proxy': proxy, 'NO_PROXY': '127.0.0.1,localhost,::1'}
 
 
 def confine(project, home, tools):
@@ -74,6 +86,7 @@ if __name__ == '__main__':
     if executor != 'codex':
         env.pop('CODEX_HOME')
         env['PATH'] = str(binary.parent) + ':/usr/bin:/bin'
+    env.update(local_proxy())
     confine(project, home, tools)
     if mode == 'login':
         result = subprocess.run([str(binary), *args], env=env)
