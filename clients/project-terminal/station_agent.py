@@ -208,9 +208,18 @@ async def terminal(request):
         if set(data) != {'id','station','source','action','executor','cols','rows'}:
             raise ValueError
         key, engine, action = data['id'], data['executor'], data['action']
-        if engine not in EXECUTABLES or action not in ('status', 'open', 'resume', 'resume-screen'):
+        if engine not in EXECUTABLES or action not in ('status', 'open', 'resume'):
             raise ValueError
         path, programs, entry = mapping(private_config(CONFIG), data)
+        # Keep the relay's resume protocol. Select a backend before taking
+        # the snapshot so a disappearing session never changes the target.
+        if action == 'resume':
+            await ws.send_json({'state': 'select-session'})
+            selection = await ws.receive_json(timeout=6)
+            if selection == {'session': 'screen'}:
+                action = 'resume-screen'
+            elif selection != {'session': 'tmux'}:
+                raise ValueError
         prefix = 'xd-' + profile_name(key, path)
         snapshot = await asyncio.to_thread(session_state, prefix, engine)
         state, screen_id, binary = snapshot

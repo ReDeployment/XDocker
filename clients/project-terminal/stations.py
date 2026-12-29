@@ -58,7 +58,7 @@ async def pipe(source, target):
 
 
 async def remote_terminal(ws, name, key, source, executor, action, data):
-    if action not in ('status', 'open', 'resume', 'resume-screen'):
+    if action not in ('status', 'open', 'resume'):
         raise ValueError
     # Neither admin cookies nor the original request (including CSRF) cross workstations.
     hello = dict(station=name, id=key, source=str(source), executor=executor, action=action,

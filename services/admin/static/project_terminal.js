@@ -367,13 +367,17 @@ function openProjectTerminal(id,trigger){
     if(!dialog.open)return;
     const ws=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/terminal/socket');ws.binaryType='arraybuffer';
     timer=setTimeout(()=>ws.close(),15000);
-    ws.onopen=()=>send(JSON.stringify({id,source,csrf,action,executor,station,cols:Math.min(term?.cols||80,400),
+    ws.onopen=()=>send(JSON.stringify({id,source,csrf,action:action==='resume-screen'?'resume':action,executor,station,cols:Math.min(term?.cols||80,400),
       rows:Math.min(term?.rows||24,150)}));
     let answered=false;
     ws.onmessage=e=>{
       if(typeof e.data!=='string'){if(connected)term?.write(new Uint8Array(e.data));return;}
+      const msg=JSON.parse(e.data),{state,executors}=msg;
+      if(state==='select-session'&&!connected&&!answered&&station!=='local'&&['resume','resume-screen'].includes(action)){
+        send(JSON.stringify({session:action==='resume-screen'?'screen':'tmux'}));return;
+      }
       stopWaiting();
-      const msg=JSON.parse(e.data),{state,executors}=msg;answered=true;
+      answered=true;
       if(state==='locations'){
         nodes=msg.stations;base=msg.defaultStation;
         syncPlace();connect('status');return;

@@ -40,6 +40,15 @@ module.exports=async function(browser,get,fallback){
       ws.onMessage(raw=>{
         if(typeof raw!=='string'){keys+=raw.toString();return}
         const data=JSON.parse(raw);
+        if(data.session){
+          assert.equal(data.session,legacyScreen&&!macResume?'screen':'tmux');
+          ws.send(JSON.stringify({state:'approval',seconds:45}));macConsole=ws;
+          if(!hold){
+            ws.send(JSON.stringify({state:'connected'}));
+            ws.send(Buffer.from('\x1b[?1049h› old prompt\r\n› 1. Sign in\r\x1b[2C'));
+          }
+          return;
+        }
         if(!data.action)return;
         assert.equal(data.csrf,'test');assert.equal(data.source,src);assert.equal(data.id,'court');
         assert.equal(data.prompt,undefined);assert.equal(data.directory,undefined);
@@ -51,9 +60,9 @@ module.exports=async function(browser,get,fallback){
           if(data.action==='status'){
             ws.send(JSON.stringify({state:macResume?'start':'interactive',legacyScreen,executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
           }
-          if(data.action==='resume-screen'){
-            assert.ok(legacyScreen);
-            ws.send(JSON.stringify({state:'approval',seconds:45}));macConsole=ws;return;
+          if(data.action==='resume'){
+            assert.ok(legacyScreen||macResume);
+            ws.send(JSON.stringify({state:'select-session'}));return;
           }
           assert.equal(data.action,macResume?'resume':'open');
           ws.send(JSON.stringify({state:'approval',seconds:45}));
@@ -186,8 +195,10 @@ module.exports=async function(browser,get,fallback){
     await panel.getByText('恢复会话',{exact:true}).waitFor();
     macResume=true;
     await place.selectOption('');
-    await panel.getByText('恢复彩色会话',{exact:true}).waitFor();
     await panel.getByText('恢复旧会话',{exact:true}).waitFor();
+    await panel.getByText('恢复彩色会话',{exact:true}).click();
+    await panel.getByText(/确认恢复会话/).waitFor();
+    await click('[data-cancel]');
     legacyScreen=false;
     await place.selectOption('local');
     await panel.getByText('恢复会话',{exact:true}).waitFor();

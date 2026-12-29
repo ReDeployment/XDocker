@@ -102,7 +102,10 @@ async def check_stations(tmp, path):
     for action, result in product(('open', 'resume', 'resume-screen'), ('declined', 'expired', 'approval-error', 'allowed')):
         allowed = result == 'allowed'
         session = ('interactive' if action == 'open' else 'start', '123.xd-test-shell', '/usr/bin/tmux')
-        sock = SimpleNamespace(prepare=AsyncMock(), receive_json=AsyncMock(return_value={**data, 'action':action}),
+        incoming = [{**data, 'action':'open' if action == 'open' else 'resume'}]
+        if action != 'open':
+            incoming.append({'session':'screen' if action == 'resume-screen' else 'tmux'})
+        sock = SimpleNamespace(prepare=AsyncMock(), receive_json=AsyncMock(side_effect=incoming),
                                send_json=AsyncMock(), receive=AsyncMock(side_effect=receive),
                                closed=False, close=AsyncMock())
         request = SimpleNamespace(app={'active':set()})
@@ -115,7 +118,10 @@ async def check_stations(tmp, path):
             await agent.terminal(request)
             assert not request.app['active']
             assert start.await_count == int(allowed)
-            assert sock.send_json.await_args_list[0].args[0] == {'state':'approval','seconds':45}
+            messages = [call.args[0] for call in sock.send_json.await_args_list]
+            if action != 'open':
+                assert messages.pop(0) == {'state':'select-session'}
+            assert messages[0] == {'state':'approval','seconds':45}
             if allowed:
                 assert start.await_args.args[1] == path
                 cmd = start.await_args.args[3]
