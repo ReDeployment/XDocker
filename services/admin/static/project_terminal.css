@@ -46,6 +46,16 @@
 /* FitAddon measures the parent's border box. Keep padding outside the host. */
 #project-terminal .pt-host,#project-terminal .xterm{height:100%;min-width:0}
 #project-terminal .pt-host{width:100%}
+#project-terminal .pt-tools,#project-terminal .pt-compose{display:flex;align-items:center;gap:6px}
+#project-terminal .pt-compose{padding:8px 12px;background:#f1f6fe}
+#project-terminal .pt-compose textarea{flex:1;min-width:0;resize:none;padding:6px 8px;font:14px/1.5 system-ui}
+#project-terminal [data-readable]{
+  display:block;width:100%;height:100%;box-sizing:border-box;resize:none;overflow:auto;
+  background:#101318;color:#eef2fa;font:14px/22px Menlo,monospace;white-space:pre-wrap;
+  user-select:text;overscroll-behavior:contain;padding:8px;border:none
+}
+#project-terminal:has([data-readable]:not([hidden])) .pt-tools button:not([data-read]){display:none}
+#project-terminal [data-compose],#project-terminal [data-insert]{color:#174ec7;border-color:#c1d3ff}
 #project-terminal .pt-history .xterm .scrollbar.vertical{opacity:1;pointer-events:auto;z-index:11}
 #project-terminal [data-bottom]{color:#174ec7;border-color:#c1d3ff}
 #project-terminal [data-selection]{color:#174ec7;border-color:#c1d3ff}
@@ -79,6 +89,8 @@
 #project-terminal [data-paste]{background:#215ae8;color:white}
 @media(max-width:650px){
   #project-terminal .pt-screen{padding:6px}
+  #project-terminal .pt-tools{order:-1;width:100%;justify-content:space-between;gap:3px}
+  #project-terminal .pt-tools button,#project-terminal .pt-compose button{padding:8px 4px;font-size:12px}
   #project-terminal .pt-theme{padding:0 12px 8px}
   #project-terminal header:has([data-settings]:not([hidden])) small{display:none}
   #project-terminal h2{font-size:15px;margin:0}

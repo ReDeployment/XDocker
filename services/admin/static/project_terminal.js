@@ -39,7 +39,7 @@ function loadTerminalLibraries(){
   }
   return terminalLibraries;
 }
-function enableCodexScrollback(term){
+function enableCodexScrollback(term,page){
   // The PTY is already inside screen/tmux. Its outer alternate screen would
   // disable xterm scrollback for the whole connection. Keep the browser on
   // its normal buffer without changing modes on the workstation.
@@ -52,10 +52,14 @@ function enableCodexScrollback(term){
   }
   // On reattach, clearing the live display must not erase earlier output.
   term.parser.registerCsiHandler({final:'J'},params=>params[0]===3);
-  // Some clients request mouse reporting. Never send a wheel as cursor keys
-  // or mouse packets to the composer. Keep fractional trackpad motion.
-  let remainder=0;
+  // A full-screen Codex session scrolls inside the application. Screen can
+  // repaint a single grid with no browser history at all. Page keys work
+  // through both multiplexers without forwarding clicks or cursor keys.
+  let remainder=0,lastPage=-Infinity,lastDirection=0;
   const element=term.element;
+  element.addEventListener('pointerdown',event=>{
+    if(event.button===0&&!event.target.closest('.scrollbar'))term.focus();
+  },true);
   element.addEventListener('wheel',event=>{
     if(event.ctrlKey||!event.deltaY)return;
     event.preventDefault();
@@ -63,6 +67,19 @@ function enableCodexScrollback(term){
     const rowHeight=element.clientHeight/term.rows;
     if(!rowHeight)return;
     const scale=event.deltaMode===1?1:event.deltaMode===2?term.rows:1/rowHeight;
+    const direction=Math.sign(event.deltaY);
+    if(direction!==lastDirection)remainder=0;
+    lastDirection=direction;
+    const now=performance.now();
+    if(!term.buffer.active.baseY){
+      if(term.hasSelection()||now-lastPage<180)return;
+      remainder+=event.deltaY*scale;
+      if(Math.abs(remainder)>=1){
+        remainder=0;
+        if(page(direction))lastPage=now;
+      }
+      return;
+    }
     remainder+=event.deltaY*scale;
     const rows=Math.trunc(remainder);
     remainder-=rows;
@@ -80,7 +97,11 @@ function enableCodexScrollback(term){
     event.preventDefault();
     if(event.type==='keydown'){
       if(event.key==='End')term.scrollToBottom();
-      else term.scrollPages(event.key==='PageUp'?-1:1);
+      else{
+        const direction=event.key==='PageUp'?-1:1;
+        if(term.buffer.active.baseY)term.scrollPages(direction);
+        else page(direction);
+      }
     }
     return false;
   });
@@ -224,8 +245,19 @@ function openProjectTerminal(id,trigger){
       <small role="timer"></small>
       <button data-cancel>取消连接</button>
     </div>
-    <div class="pt-screen" hidden><div class="pt-host"></div></div>
-    <footer><button data-recheck>重新体检</button><span></span><button data-selection hidden aria-live="polite">复制选中内容</button><button data-bottom hidden>↓ 回到底部</button><button data-paste hidden>填入对话</button><button data-edit hidden>整改提示词</button><button data-copy hidden>复制提示词</button>
+    <div class="pt-screen" hidden><div class="pt-host"></div>
+      <textarea data-readable readonly hidden aria-label="终端文字" spellcheck="false"></textarea>
+    </div>
+    <div class="pt-compose" hidden>
+      <textarea rows="2" aria-label="输入消息" placeholder="输入消息，填入后在 Codex 中按回车发送"></textarea>
+      <button data-insert>填入对话</button><button data-collapse>收起</button>
+    </div>
+    <footer><button data-recheck>重新体检</button><span></span>
+    <div class="pt-tools" hidden>
+      <button data-previous title="Page Up">↑ 上页</button><button data-next title="Page Down">↓ 下页</button>
+      <button data-read>选取文字</button><button data-compose>输入消息</button>
+    </div>
+    <button data-selection hidden aria-live="polite">复制选中内容</button><button data-bottom hidden>↓ 回到底部</button><button data-paste hidden>填入对话</button><button data-edit hidden>整改提示词</button><button data-copy hidden>复制提示词</button>
     <button data-old hidden>恢复旧会话</button><button class="primary" data-go>连接中</button></footer>`;
   document.body.append(dialog);
   const get=s=>dialog.querySelector(s), draft=get('textarea'),screen=get('.pt-screen'),go=get('[data-go]'),
@@ -268,7 +300,7 @@ function openProjectTerminal(id,trigger){
   const edit=get('[data-edit]');
   const selection=get('[data-selection]');
   function updateSelection(){
-    selection.hidden=!connected||screen.hidden||!term?.hasSelection();
+    selection.hidden=!connected||screen.hidden||host.hidden||!term?.hasSelection();
     selection.textContent='复制选中内容';
   }
   selection.onmousedown=event=>event.preventDefault();
@@ -288,6 +320,71 @@ function openProjectTerminal(id,trigger){
   const oldSession=get('[data-old]');
   oldSession.onclick=()=>connect('resume-screen');
   const host=get('.pt-host'),bottom=get('[data-bottom]'),settings=get('[data-settings]'),panel=get('#pt-options');
+  const tools=get('.pt-tools'),readable=get('[data-readable]'),composer=get('.pt-compose'),message=composer.querySelector('textarea');
+  const messageKey=()=>JSON.stringify([station,id,'message']);
+  message.oninput=()=>drafts.set(messageKey(),message.value);
+  function pageCodex(direction,explicit=false){
+    if(!connected||screen.hidden||executor!=='codex'||socket?.readyState!==WebSocket.OPEN)return false;
+    // Don't turn trackpad motion into keystrokes at a login or a menu.
+    if(!explicit&&!codexInput()&&!inHistory())return false;
+    send(new TextEncoder().encode(direction<0?'\x1b[5~':'\x1b[6~'));
+    return true;
+  }
+  function inHistory(){
+    const buffer=term.buffer.active;
+    for(let y=term.rows-1;y>=Math.max(0,term.rows-4);y--){
+      if(/Back to bottom|enter\/esc latest/i.test(buffer.getLine(buffer.baseY+y)?.translateToString(true)))return true;
+    }
+    return false;
+  }
+  for(const [button,direction] of [['[data-previous]',-1],['[data-next]',1]]){
+    get(button).onclick=()=>{
+      if(!term)return;
+      const {viewportY,baseY}=term.buffer.active;
+      if(viewportY<baseY)term.scrollPages(direction);
+      else pageCodex(direction,true);
+      term.focus();
+    };
+  }
+  function closeTools(){
+    tools.hidden=composer.hidden=readable.hidden=true;
+    readable.value='';
+    host.hidden=false;
+    get('[data-read]').textContent='选取文字';
+  }
+  get('[data-read]').onclick=()=>{
+    if(!term)return;
+    if(!readable.hidden){
+      closeTools();tools.hidden=false;updateSelection();size();term.focus();return;
+    }
+    // A frozen plain-text view provides native selection and copy, including
+    // on touch devices. Leave the live terminal and its socket running.
+    const b=term.buffer.active,lines=[];
+    for(let i=0;i<b.length;i++){
+      const line=b.getLine(i);
+      lines.push(line.translateToString(true));
+    }
+    readable.value=lines.join('\n');
+    host.hidden=true;readable.hidden=false;
+    get('[data-read]').textContent='返回终端';
+    selection.hidden=bottom.hidden=true;
+    readable.focus();
+    if(b.viewportY===b.baseY)readable.scrollTop=readable.scrollHeight;
+    else readable.scrollTop=b.viewportY*parseFloat(getComputedStyle(readable).lineHeight);
+  };
+  get('[data-compose]').onclick=()=>{
+    message.value=drafts.get(messageKey())||'';
+    tools.hidden=true;composer.hidden=false;message.focus();
+  };
+  get('[data-collapse]').onclick=()=>{
+    status.textContent='';
+    composer.hidden=true;tools.hidden=false;size();term.focus();
+  };
+  get('[data-insert]').onclick=()=>{
+    if(fillCodex(message.value)){
+      drafts.delete(messageKey());message.value='';get('[data-collapse]').click();toBottom();
+    }
+  };
   function setPanel(expanded){
     panel.hidden=!expanded;
     settings.hidden=!connected;
@@ -299,7 +396,7 @@ function openProjectTerminal(id,trigger){
   function updateBottom(){
     const buffer=term?.buffer.active;
     host.classList.toggle('pt-history',!!buffer?.baseY);
-    bottom.hidden=!connected||screen.hidden||!buffer||buffer.viewportY>=buffer.baseY;
+    bottom.hidden=!connected||screen.hidden||!readable.hidden||!buffer||buffer.viewportY>=buffer.baseY;
   }
   function toBottom(){
     term.scrollToBottom();
@@ -363,6 +460,7 @@ function openProjectTerminal(id,trigger){
     },(seconds+10)*1000);
   }
   function release(){
+    closeTools();message.value='';
     clearTimeout(settle);clearTimeout(deadline);
     selection.hidden=true;
     oldSession.hidden=true;
@@ -402,7 +500,7 @@ function openProjectTerminal(id,trigger){
       // Measure the initial grid, but only reveal a terminal after attachment.
       screen.hidden=true;
       if(executor==='codex'){
-        enableCodexScrollback(term);
+        enableCodexScrollback(term,direction=>pageCodex(direction));
         term.onSelectionChange(updateSelection);
       }
       term.onScroll(updateBottom);
@@ -482,6 +580,7 @@ function openProjectTerminal(id,trigger){
         host.classList.toggle('pt-legacy',legacy);
         if(legacy)highlightScreenRows(term);
         connected=true;screen.hidden=false;edit.hidden=executor==='shell';
+        tools.hidden=executor!=='codex';
         enableLocations();setPanel(false);
         status.textContent='';
         if(history){
@@ -579,6 +678,7 @@ function openProjectTerminal(id,trigger){
   };
   function toggleDraft(){
     const editing=section.hidden;
+    closeTools();tools.hidden=editing||executor!=='codex';
     section.hidden=copy.hidden=paste.hidden=!editing;screen.hidden=editing;
     updateSelection();
     updateBottom();
@@ -596,28 +696,32 @@ function openProjectTerminal(id,trigger){
   // macOS screen can consume DECSET 2004 even though Codex accepts pasted input.
   // Only inspect the live cursor line, never a previous prompt in scrollback.
   function codexInput(){
-    if(station==='local'||executor!=='codex')return false;
+    if(executor!=='codex')return false;
     const buffer=term.buffer.active;
     const line=buffer.getLine(buffer.baseY+buffer.cursorY)?.translateToString(true)||'';
     return buffer.cursorX>=2 && /^\s*›(?:\s|$)/u.test(line) && !/^\s*›\s*\d+[.)]\s/u.test(line);
   }
-  paste.onclick=()=>{
-    if(!term||!connected||executor==='shell'||section.hidden)return;
-    if(!draft.value.trim()||new TextEncoder().encode(draft.value).length>24576){
+  function fillCodex(value){
+    if(!term||!connected||executor==='shell')return;
+    if(!value.trim()||new TextEncoder().encode(value).length>24576){
       status.textContent='请填写提示词并控制在 24 KiB 以内。';return;
     }
-    if(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(draft.value)){
+    if(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(value)){
       status.textContent='提示词含终端控制字符，请删除后重试。';return;
     }
     if(socket?.readyState!==WebSocket.OPEN){
       status.textContent='终端已断开，草稿已保留。请重新连接后再填入。';return;
     }
-    if(!term.modes.bracketedPasteMode&&!codexInput()){
+    if(!term.modes.bracketedPasteMode&&(station==='local'||!codexInput())){
       status.textContent='尚未识别到对话输入框。请返回对话，确认可以输入后再试。草稿已保留。';return;
     }
     // One binary message (< 32 KiB), with no Enter keystroke or raw paste fallback.
     // Preserve LF inside the paste, never turn newlines into carriage returns.
-    socket.send(new TextEncoder().encode('\x1b[200~'+draft.value+'\x1b[201~'));
+    socket.send(new TextEncoder().encode('\x1b[200~'+value+'\x1b[201~'));
+    return true;
+  }
+  paste.onclick=()=>{
+    if(section.hidden||!fillCodex(draft.value))return;
     toggleDraft();toBottom();
     status.textContent='请在 '+engines[executor]+' 中核对提示词，按回车发送。';
   };
