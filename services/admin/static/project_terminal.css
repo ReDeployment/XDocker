@@ -15,19 +15,29 @@
 #project-terminal section{flex:1;min-height:0;padding:18px 22px}
 #project-terminal section:not([hidden]){display:flex;flex-direction:column;gap:10px}
 #project-terminal #pt-draft{flex:1;min-height:0;width:100%;resize:none;padding:14px;font:14px/1.75 system-ui;border:1px solid #bfcde2;border-radius:8px;color:inherit;box-sizing:border-box}
-#project-terminal .pt-screen{background:#000;padding:12px;flex:1;min-height:0;min-width:0;overflow:hidden;overscroll-behavior:contain}
+#project-terminal .pt-theme{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:0 22px 10px;font-size:13px;color:#506381}
+#project-terminal .pt-theme button{font-size:13px;padding:6px 9px}
+#project-terminal [data-theme-error]{color:#a32a1e;flex-basis:100%}
+#project-terminal .pt-screen{background:var(--pt-bg);padding:12px;flex:1;min-height:0;min-width:0;overflow:hidden;overscroll-behavior:contain}
 /* xterm halves foreground opacity for SGR 2 after checking contrast. Keep
    neutral text readable without overriding colored or inverse cells. */
 #project-terminal .xterm-rows .xterm-dim:not([class*="xterm-bg-"]):not([style*="background-color"]):is(
   :not([class*="xterm-fg-"]),.xterm-fg-7,.xterm-fg-8,.xterm-fg-15
-){color:#c6ccd5}
+){color:var(--pt-dim)}
+/* xterm DOM uses 257 for the inverse default background. Pair it with the
+   theme's opposite ink even when the contrast pass supplied an inline color.
+   Selected cells and the cursor have their own foreground/background pair. */
+#project-terminal .xterm-rows .xterm-bg-257:not(.xterm-decoration-top,.xterm-cursor){
+  background-color:var(--pt-fg);
+  color:var(--pt-bg)!important;
+}
 /* FitAddon measures the parent's border box. Keep padding outside the host. */
 #project-terminal .pt-host,#project-terminal .xterm{height:100%;min-width:0}
 #project-terminal .pt-host{width:100%}
 #project-terminal .pt-history .xterm .scrollbar.vertical{opacity:1;pointer-events:auto;z-index:11}
 #project-terminal [data-bottom]{color:#174ec7;border-color:#c1d3ff}
 #project-terminal [data-settings]{font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:46%}
-#project-terminal #pt-options{min-width:0}
+#project-terminal #pt-options{min-width:0;max-height:40dvh;overflow:auto}
 #project-terminal [hidden]{display:none!important}
 #project-terminal .xterm textarea{padding:0;border:none;min-height:0}
 #project-terminal [data-close]{font-size:22px;line-height:1;padding:6px 12px}
@@ -55,6 +65,7 @@
 #project-terminal [data-paste]{background:#215ae8;color:white}
 @media(max-width:650px){
   #project-terminal .pt-screen{padding:6px}
+  #project-terminal .pt-theme{padding:0 12px 8px}
   #project-terminal header:has([data-settings]:not([hidden])) small{display:none}
   #project-terminal h2{font-size:15px;margin:0}
   #project-terminal [data-settings]{padding-inline:6px;font-size:12px}
