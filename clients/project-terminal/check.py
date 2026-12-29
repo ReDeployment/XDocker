@@ -124,7 +124,7 @@ async def check_stations(tmp, path):
                 elif action == 'resume':
                     assert cmd[-3:] == ['attach-session', '-t', '=shell']
                 else:
-                    assert cmd[-4:] == ['/usr/bin/env', 'COLORTERM=truecolor', '/bin/zsh', '-l']
+                    assert cmd[-4:] == ['/usr/bin/env', 'COLORTERM=truecolor', '/usr/bin/false', '-l']
             else:
                 assert sock.send_json.await_args.args[0]['state'] == result
     print('station selection, project mapping, session and local consent checks OK')
