@@ -15,7 +15,12 @@
 #project-terminal section{flex:1;min-height:0;padding:18px 22px}
 #project-terminal section:not([hidden]){display:flex;flex-direction:column;gap:10px}
 #project-terminal #pt-draft{flex:1;min-height:0;width:100%;resize:none;padding:14px;font:14px/1.75 system-ui;border:1px solid #bfcde2;border-radius:8px;color:inherit;box-sizing:border-box}
-#project-terminal .pt-screen{background:#101b30;padding:12px;flex:1;min-height:0;min-width:0;overflow:hidden;overscroll-behavior:contain}
+#project-terminal .pt-screen{background:#000;padding:12px;flex:1;min-height:0;min-width:0;overflow:hidden;overscroll-behavior:contain}
+/* xterm halves foreground opacity for SGR 2 after checking contrast. Keep
+   neutral text readable without overriding colored or inverse cells. */
+#project-terminal .xterm-rows .xterm-dim:not([class*="xterm-bg-"]):not([style*="background-color"]):is(
+  :not([class*="xterm-fg-"]),.xterm-fg-7,.xterm-fg-8,.xterm-fg-15
+){color:#c6ccd5}
 /* FitAddon measures the parent's border box. Keep padding outside the host. */
 #project-terminal .pt-host,#project-terminal .xterm{height:100%;min-width:0}
 #project-terminal .pt-host{width:100%}
