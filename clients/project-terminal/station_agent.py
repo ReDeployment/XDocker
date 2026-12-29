@@ -132,7 +132,24 @@ def client_command(prefix, engine, program, action, screen_id, binary):
         return [*cmd, 'attach-session', '-t', '=' + engine]
     # Multiple arguments make tmux use execvp, not a shell command string.
     return [*cmd, 'new-session', '-s', engine, '/usr/bin/env', 'COLORTERM=truecolor',
-            program, *(['-l'] if engine == 'shell' else [])]
+            program, *(['-l'] if engine == 'shell' else []),
+            *([';', 'set-option', '-w', '-t', '=codex:', 'alternate-screen', 'off']
+              if engine == 'codex' else [])]
+
+
+def retained_lines(prefix, binary):
+    """Read only the detached Codex scrollback, excluding the live grid."""
+    def read(cmd):
+        return subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL, capture_output=True, timeout=3).stdout
+
+    cmd = tmux_command(binary, prefix)
+    target = ['-t', '=codex:']
+    size = int(read([*cmd, 'display-message', '-p', *target, '#{history_size}']))
+    if size < 1:
+        return ''
+    history = read([*cmd, 'capture-pane', '-p', *target, '-S', str(-min(size, 3000)), '-E', '-1'])
+    lines = history[-512*1024:].decode('utf-8', errors='replace').splitlines()
+    return '\n'.join(lines[-3000:]).strip('\n')
 
 
 APPROVAL_SECONDS = 45
@@ -238,6 +255,12 @@ async def terminal(request):
         try:
             if not await confirm_connection(ws, key, path, engine, action):
                 return ws
+            history = ''
+            if engine == 'codex' and action == 'resume':
+                try:
+                    history = await asyncio.to_thread(retained_lines, prefix, binary)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass  # A missing scrollback must not prevent reconnection.
             if (mapping(private_config(CONFIG), data) != (path, programs, entry)
                     or 'xd-' + profile_name(key, path) != prefix or
                     await asyncio.to_thread(session_state, prefix, engine) != snapshot):
@@ -248,6 +271,9 @@ async def terminal(request):
                 return ws
             except asyncio.TimeoutError:
                 pass
+            # Stay below the relay's 32 KiB JSON frame limit even for emoji.
+            for offset in range(0, len(history), 2048):
+                await ws.send_json({'state': 'history', 'text': history[offset:offset+2048]})
             args = client_command(prefix, engine, programs[engine], action, screen_id, binary)
             env = dict(HOME=str(Path.home()), USER=os.environ['USER'], SHELL='/bin/zsh',
                        PATH=SEARCH, TERM='xterm-256color', LANG='en_US.UTF-8', COLORTERM='truecolor')

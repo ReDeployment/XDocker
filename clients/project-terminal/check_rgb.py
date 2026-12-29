@@ -35,6 +35,7 @@ async def verify(tmp, binary):
     colors = ['255;222;151', '255;117;151', '136;239;139']
     program = tmp / 'rgb-fixture'
     program.write_text('#!/bin/sh\n' +
+                       'echo "早先的回答"; i=0; while [ "$i" -lt 40 ]; do echo "history-$i"; i=$((i+1)); done\n' +
                        'printf "%s %s\\n" "$TERM" "$COLORTERM"\n' +
                        ''.join(f'printf "\\033[38;2;{rgb}mtext\\033[0m "\n' for rgb in colors) +
                        'printf "fixture-done\\n"\nexec sleep 30\n')
@@ -44,10 +45,10 @@ async def verify(tmp, binary):
     env = dict(HOME=str(tmp), USER=os.environ.get('USER', 'tester'), PATH=agent.SEARCH,
                TERM='xterm-256color', COLORTERM='truecolor', SHELL='/bin/sh', LANG='en_US.UTF-8')
 
-    async def capture(args):
+    async def capture(args, rows=24):
         sock = Capture()
         cmd = [sys.executable, '-IB', str(agent.HERE / 'station_agent.py'), '--pty', *args]
-        await asyncio.wait_for(agent.run_pty(sock, tmp, dict(cols=96, rows=24), cmd, env), 8)
+        await asyncio.wait_for(agent.run_pty(sock, tmp, dict(cols=96, rows=rows), cmd, env), 8)
         assert b'fixture-done' in sock.data, bytes(sock.data[:300])
         return bytes(sock.data).replace(b':', b';')
 
@@ -67,6 +68,8 @@ async def verify(tmp, binary):
                     await asyncio.sleep(0.05)
                 assert agent.session_state(prefix, 'codex') == ('start', legacy[1], binary)
                 assert agent.session_state(prefix, 'shell')[0] == 'occupied'
+                saved = agent.retained_lines(prefix, binary)
+                assert '早先的回答\nhistory-0\nhistory-1\n' in saved and 'fixture-done' not in saved
                 print('RGB heading, emphasis and path OK:', action)
         finally:
             subprocess.run([*cmd, 'kill-server'], env=env, capture_output=True, timeout=5)
@@ -74,6 +77,21 @@ async def verify(tmp, binary):
         try:
             old = await capture([agent.SCREEN, '-c', '/dev/null', '-S', prefix, str(program)])
             print('System Screen preserved RGB samples:', sum(c.encode() in old for c in colors))
+            # Resolve the detached session exactly as the station does.
+            for _ in range(30):
+                listing = subprocess.run([agent.SCREEN, '-ls', prefix], capture_output=True, text=True)
+                matches = [line.split()[0] for line in listing.stdout.splitlines()
+                           if '.' + prefix + '\t' in line and '(Detached)' in line]
+                if matches:
+                    break
+                await asyncio.sleep(.05)
+            assert len(matches) == 1
+            # macOS Screen marks itself detached while the previous PTY is
+            # still closing. Allow the normal reattachment interval.
+            await asyncio.sleep(2.5)
+            saved = await capture([agent.SCREEN, '-r', matches[0]], rows=124)
+            assert '早先的回答'.encode() in saved and b'history-0' in saved
+            print('Screen restored Chinese history in the expanded grid')
         finally:
             subprocess.run([agent.SCREEN, '-S', prefix, '-X', 'quit'], env=env, capture_output=True, timeout=5)
 

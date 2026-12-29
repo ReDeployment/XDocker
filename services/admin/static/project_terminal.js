@@ -43,10 +43,15 @@ function enableCodexScrollback(term){
   // The PTY is already inside screen/tmux. Its outer alternate screen would
   // disable xterm scrollback for the whole connection. Keep the browser on
   // its normal buffer without changing modes on the workstation.
+  // The browser owns selection and scrolling, even when the CLI requests
+  // VT mouse tracking. Allow unrelated modes (notably bracketed paste).
+  const localModes=new Set([9,47,1000,1002,1003,1047,1049]);
   for(const final of ['h','l']){
     term.parser.registerCsiHandler({prefix:'?',final},params=>
-      params.length===1&&[47,1047,1049].includes(params[0]));
+      params.some(mode=>localModes.has(mode)));
   }
+  // On reattach, clearing the live display must not erase earlier output.
+  term.parser.registerCsiHandler({final:'J'},params=>params[0]===3);
   // Some clients request mouse reporting. Never send a wheel as cursor keys
   // or mouse packets to the composer. Keep fractional trackpad motion.
   let remainder=0;
@@ -64,6 +69,13 @@ function enableCodexScrollback(term){
     if(rows)term.scrollLines(rows);
   },{capture:true,passive:false});
   term.attachCustomKeyEventHandler(event=>{
+    if((event.metaKey||event.ctrlKey)&&event.code==='KeyC'&&term.hasSelection()){
+      if(event.type==='keydown'&&event.ctrlKey){
+        event.preventDefault();
+        document.execCommand('copy');
+      }
+      return false;
+    }
     if(!event.shiftKey||!['PageUp','PageDown','End'].includes(event.key))return true;
     event.preventDefault();
     if(event.type==='keydown'){
@@ -213,7 +225,7 @@ function openProjectTerminal(id,trigger){
       <button data-cancel>取消连接</button>
     </div>
     <div class="pt-screen" hidden><div class="pt-host"></div></div>
-    <footer><button data-recheck>重新体检</button><span></span><button data-bottom hidden>↓ 回到底部</button><button data-paste hidden>填入对话</button><button data-edit hidden>整改提示词</button><button data-copy hidden>复制提示词</button>
+    <footer><button data-recheck>重新体检</button><span></span><button data-selection hidden aria-live="polite">复制选中内容</button><button data-bottom hidden>↓ 回到底部</button><button data-paste hidden>填入对话</button><button data-edit hidden>整改提示词</button><button data-copy hidden>复制提示词</button>
     <button data-old hidden>恢复旧会话</button><button class="primary" data-go>连接中</button></footer>`;
   document.body.append(dialog);
   const get=s=>dialog.querySelector(s), draft=get('textarea'),screen=get('.pt-screen'),go=get('[data-go]'),
@@ -254,6 +266,25 @@ function openProjectTerminal(id,trigger){
     }));
   }
   const edit=get('[data-edit]');
+  const selection=get('[data-selection]');
+  function updateSelection(){
+    selection.hidden=!connected||screen.hidden||!term?.hasSelection();
+    selection.textContent='复制选中内容';
+  }
+  selection.onmousedown=event=>event.preventDefault();
+  selection.onclick=async()=>{
+    const current=term,text=current?.getSelection();
+    if(!text)return;
+    current.focus();
+    try{
+      // The management site can run over HTTP. A trusted click can still
+      // invoke xterm's native copy handler there without clipboard access.
+      if(!document.execCommand('copy'))await navigator.clipboard.writeText(text);
+      if(current===term)selection.textContent='已复制';
+    }catch{
+      if(current===term)selection.textContent='请按 ⌘C 或 Ctrl+C';
+    }
+  };
   const oldSession=get('[data-old]');
   oldSession.onclick=()=>connect('resume-screen');
   const host=get('.pt-host'),bottom=get('[data-bottom]'),settings=get('[data-settings]'),panel=get('#pt-options');
@@ -277,7 +308,7 @@ function openProjectTerminal(id,trigger){
   bottom.onclick=toBottom;
   options([executor]);go.disabled=true;
   const approval=get('.pt-approval'),clock=approval.querySelector('[role=timer]');
-  let socket,term,fit,observer,next='locations',timer,countdown;
+  let socket,term,fit,observer,next='locations',timer,countdown,settle,deadline;
   const themeFile=get('[data-theme-file]'),resetTheme=get('[data-theme-reset]'),themeError=get('[data-theme-error]');
   let palette,supportsTmux=false;
   function applyPalette(colors){
@@ -332,6 +363,8 @@ function openProjectTerminal(id,trigger){
     },(seconds+10)*1000);
   }
   function release(){
+    clearTimeout(settle);clearTimeout(deadline);
+    selection.hidden=true;
     oldSession.hidden=true;
     connected=false;stopWaiting();edit.hidden=paste.hidden=true;edit.textContent='整改提示词';
     if(socket){socket.onopen=socket.onclose=socket.onmessage=null;socket.close();socket=null;}
@@ -368,7 +401,10 @@ function openProjectTerminal(id,trigger){
       fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(host);fit.fit();
       // Measure the initial grid, but only reveal a terminal after attachment.
       screen.hidden=true;
-      if(executor==='codex')enableCodexScrollback(term);
+      if(executor==='codex'){
+        enableCodexScrollback(term);
+        term.onSelectionChange(updateSelection);
+      }
       term.onScroll(updateBottom);
       const encoder=new TextEncoder();
       term.onData(data=>{
@@ -381,12 +417,46 @@ function openProjectTerminal(id,trigger){
     if(!dialog.open)return;
     const ws=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/terminal/socket');ws.binaryType='arraybuffer';
     timer=setTimeout(()=>ws.close(),15000);
-    ws.onopen=()=>send(JSON.stringify({id,source,csrf,action:action==='resume-screen'?'resume':action,executor,station,cols:Math.min(term?.cols||80,400),
-      rows:Math.min(term?.rows||24,150)}));
-    let answered=false;
+    // macOS Screen hardcopies lose Unicode. Ask for a taller first repaint,
+    // then let xterm move the extra rows into its ordinary scrollback.
+    let expanded=executor==='codex'&&station!=='local'&&
+      (action==='resume-screen'||(!supportsTmux&&action==='resume'));
+    const rows=Math.min((term?.rows||24)+(expanded?100:0),150);
+    function finishRepaint(){
+      if(socket!==ws||!connected||!expanded)return;
+      clearTimeout(settle);clearTimeout(deadline);
+      expanded=false;
+      size();
+      const buffer=term.buffer.active;
+      let empty=0;
+      while(empty<buffer.baseY&&!buffer.getLine(empty).translateToString(true))empty++;
+      if(empty){
+        const limit=term.options.scrollback;
+        term.options.scrollback=buffer.baseY-empty;
+        term.options.scrollback=limit;
+      }
+      updateBottom();
+      observer.observe(host);
+    }
+    ws.onopen=()=>send(JSON.stringify({id,source,csrf,action:action==='resume-screen'?'resume':action,executor,station,cols:Math.min(term?.cols||80,400),rows}));
+    let answered=false,history='';
     ws.onmessage=e=>{
-      if(typeof e.data!=='string'){if(connected)term?.write(new Uint8Array(e.data));return;}
+      if(typeof e.data!=='string'){
+        if(connected){
+          if(expanded)clearTimeout(settle);
+          term.write(new Uint8Array(e.data),()=>{
+            if(expanded&&socket===ws){
+              clearTimeout(settle);settle=setTimeout(finishRepaint,100);
+            }
+          });
+        }
+        return;
+      }
       const msg=JSON.parse(e.data),{state,executors}=msg;
+      if(state==='history'&&!connected&&executor==='codex'&&action.startsWith('resume')){
+        if(typeof msg.text==='string'&&history.length<1024*1024)history+=msg.text;
+        return;
+      }
       if(state==='select-session'&&!connected&&!answered&&station!=='local'&&['resume','resume-screen'].includes(action)){
         send(JSON.stringify({session:action==='resume-screen'?'screen':'tmux'}));return;
       }
@@ -414,7 +484,20 @@ function openProjectTerminal(id,trigger){
         connected=true;screen.hidden=false;edit.hidden=executor==='shell';
         enableLocations();setPanel(false);
         status.textContent='';
-        observer=new ResizeObserver(size);observer.observe(host);term.focus();
+        if(history){
+          fit.fit();
+          // Restore plain scrollback above a blank grid. Never replay
+          // terminal commands, OSC clipboard sequences or device queries.
+          const safe=history.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g,'');
+          term.write(safe.replaceAll('\n','\r\n')+'\r\n'.repeat(term.rows)+'\x1b[H');
+          history='';
+        }
+        observer=new ResizeObserver(size);
+        if(expanded){
+          term.resize(term.cols,rows);
+          deadline=setTimeout(finishRepaint,2000);
+        }else observer.observe(host);
+        term.focus();
         return;
       }
       release();
@@ -497,6 +580,7 @@ function openProjectTerminal(id,trigger){
   function toggleDraft(){
     const editing=section.hidden;
     section.hidden=copy.hidden=paste.hidden=!editing;screen.hidden=editing;
+    updateSelection();
     updateBottom();
     edit.textContent=editing?'返回对话':'整改提示词';
     if(editing){
