@@ -52,6 +52,7 @@
   #project-terminal [data-full],#project-terminal footer span{display:none}
   #project-terminal footer{justify-content:space-between}
   #project-terminal footer:has([data-paste]:not([hidden])){display:grid;grid-template-columns:1fr 1fr}
+  #project-terminal footer:has([data-old]:not([hidden])){display:grid;grid-template-columns:1fr 1fr}
   #project-terminal footer [data-paste]{grid-column:2;grid-row:2}
   #project-terminal footer [data-edit]{grid-column:1;grid-row:2}
 }

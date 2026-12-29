@@ -16,6 +16,7 @@ import runner
 import json
 import stations
 import station_agent as agent
+import check_rgb
 
 
 class Socket:
@@ -98,16 +99,16 @@ async def check_stations(tmp, path):
     async def receive():
         await asyncio.Future()
 
-    for action, result in product(('open', 'resume'), ('declined', 'expired', 'approval-error', 'allowed')):
+    for action, result in product(('open', 'resume', 'resume-screen'), ('declined', 'expired', 'approval-error', 'allowed')):
         allowed = result == 'allowed'
-        session = ('start', '123.xd-test-shell') if action == 'resume' else ('interactive', None)
+        session = ('interactive' if action == 'open' else 'start', '123.xd-test-shell', '/usr/bin/tmux')
         sock = SimpleNamespace(prepare=AsyncMock(), receive_json=AsyncMock(return_value={**data, 'action':action}),
                                send_json=AsyncMock(), receive=AsyncMock(side_effect=receive),
                                closed=False, close=AsyncMock())
         request = SimpleNamespace(app={'active':set()})
         with patch.object(agent.web,'WebSocketResponse',return_value=sock), \
              patch.object(agent,'private_config',return_value=table), \
-             patch.object(agent,'screen_state',return_value=session), \
+             patch.object(agent,'session_state',return_value=session), \
              patch.object(agent,'consent',AsyncMock(return_value=result)), \
              patch.object(agent,'run_pty',AsyncMock()) as start, \
              patch.object(agent.shutil,'which',return_value='/usr/bin/false'):
@@ -117,14 +118,20 @@ async def check_stations(tmp, path):
             assert sock.send_json.await_args_list[0].args[0] == {'state':'approval','seconds':45}
             if allowed:
                 assert start.await_args.args[1] == path
-                if action == 'resume':
-                    assert start.await_args.args[3][-2:] == ['-r', session[1]]
+                cmd = start.await_args.args[3]
+                if action == 'resume-screen':
+                    assert cmd[-3:] == [agent.SCREEN, '-r', session[1]]
+                elif action == 'resume':
+                    assert cmd[-3:] == ['attach-session', '-t', '=shell']
+                else:
+                    assert cmd[-4:] == ['/usr/bin/env', 'COLORTERM=truecolor', '/bin/zsh', '-l']
             else:
                 assert sock.send_json.await_args.args[0]['state'] == result
     print('station selection, project mapping, session and local consent checks OK')
 
 
 async def main(tmp):
+    await check_rgb.verify(tmp, '/usr/bin/tmux')
     path = tmp / 'workspace' / 'repo'
     path.mkdir(parents=True)
     (path / '.git').mkdir()

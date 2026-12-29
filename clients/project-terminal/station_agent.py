@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import termios
@@ -12,11 +13,11 @@ import termios
 HERE = Path(__file__).resolve().parent
 SCREEN = '/usr/bin/screen'
 
-# Start screen in a new controlling tty without executing shell startup commands in the adapter.
-if __name__ == '__main__' and sys.argv[1:2] == ['--screen']:
+# Both multiplexers require a controlling terminal. Only the adapter builds argv.
+if __name__ == '__main__' and sys.argv[1:2] == ['--pty']:
     os.setsid()
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-    os.execv(SCREEN, [SCREEN, *sys.argv[2:]])
+    os.execv(sys.argv[2], sys.argv[2:])
 
 sys.path.insert(0, str(HERE))
 from aiohttp import web
@@ -74,6 +75,66 @@ def screen_state(prefix, engine):
     return ('start', identifier) if state == 'Detached' else ('busy', None)
 
 
+def tmux_binary():
+    for name in ('/opt/homebrew/bin/tmux', '/usr/local/bin/tmux'):
+        try:
+            target = Path(name).resolve(strict=True)
+            info = target.stat()
+        except FileNotFoundError:
+            continue
+        if (stat.S_ISREG(info.st_mode) and info.st_uid in (0, os.getuid())
+                and not info.st_mode & 0o022 and os.access(target, os.X_OK)):
+            return str(target)
+    return None
+
+
+def tmux_command(binary, prefix):
+    return [binary, '-u', '-T', 'RGB', '-S', str(ROOT / (prefix + '.sock')),
+            '-f', str(HERE / 'tmux.conf')]
+
+
+def session_state(prefix, engine):
+    legacy, screen_id = screen_state(prefix, engine)
+    if legacy in ('busy', 'occupied'):
+        return legacy, None, None
+    binary = tmux_binary()
+    if not binary:
+        return 'unavailable', screen_id, None
+    sock = ROOT / (prefix + '.sock')
+    try:
+        info = sock.lstat()
+    except FileNotFoundError:
+        return 'interactive', screen_id, binary
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid():
+        raise ValueError
+    current = subprocess.run([*tmux_command(binary, prefix), 'list-sessions',
+                              '-F', '#{session_name}:#{session_attached}'],
+                             capture_output=True, timeout=4, text=True, env={'HOME': str(Path.home()),
+                             'PATH': SEARCH, 'LC_ALL': 'C', 'TERM': 'xterm-256color'})
+    if current.returncode:
+        # A dead server can leave a socket. Never remove it or steal a client.
+        if 'no server running' in current.stderr or not sock.exists():
+            return 'interactive', screen_id, binary
+        raise ValueError
+    listing = current.stdout.strip()
+    if not re.fullmatch(r'[a-z]+:0', listing):
+        return 'busy', None, None
+    if listing != engine + ':0':
+        return 'occupied', None, None
+    return 'start', screen_id, binary
+
+
+def client_command(prefix, engine, program, action, screen_id, binary):
+    if action == 'resume-screen':
+        return [SCREEN, '-r', screen_id]
+    cmd = tmux_command(binary, prefix)
+    if action == 'resume':
+        return [*cmd, 'attach-session', '-t', '=' + engine]
+    # Multiple arguments make tmux use execvp, not a shell command string.
+    return [*cmd, 'new-session', '-s', engine, '/usr/bin/env', 'COLORTERM=truecolor',
+            program, *(['-l'] if engine == 'shell' else [])]
+
+
 APPROVAL_SECONDS = 45
 APPROVAL_SCRIPT = '''use framework "AppKit"
 use scripting additions
@@ -93,7 +154,7 @@ end run'''
 
 
 async def consent(key, path, engine, action):
-    verb = '恢复' if action == 'resume' else '打开'
+    verb = {'resume-screen': '恢复旧会话', 'resume': '恢复', 'open': '新开'}[action]
     message = (f'允许 XDocker {verb} {engine}？\n项目 {key}\n目录 {path}\n'
                '对方可以使用你的本机账号操作终端。仅允许你刚才在管理页发起的请求。')
     try:
@@ -147,17 +208,22 @@ async def terminal(request):
         if set(data) != {'id','station','source','action','executor','cols','rows'}:
             raise ValueError
         key, engine, action = data['id'], data['executor'], data['action']
-        if engine not in EXECUTABLES or action not in ('status', 'open', 'resume'):
+        if engine not in EXECUTABLES or action not in ('status', 'open', 'resume', 'resume-screen'):
             raise ValueError
         path, programs, entry = mapping(private_config(CONFIG), data)
         prefix = 'xd-' + profile_name(key, path)
-        state, existing = await asyncio.to_thread(screen_state, prefix, engine)
+        snapshot = await asyncio.to_thread(session_state, prefix, engine)
+        state, screen_id, binary = snapshot
         if prefix in request.app['active']:
-            state = 'busy'
+            state, screen_id = 'busy', None
         elif engine not in programs:
-            state = 'unavailable'
-        if action == 'status' or (action, state) not in (('open', 'interactive'), ('resume', 'start')):
-            await ws.send_json(dict(state=state, executors=list(programs), directory=str(path), entry=entry))
+            state, screen_id = 'unavailable', None
+        allowed = ((action, state) in (('open', 'interactive'), ('resume', 'start'))
+                   or (action == 'resume-screen' and screen_id is not None))
+        if not allowed:
+            await ws.send_json(dict(state=state, executors=list(programs), directory=str(path), entry=entry,
+                                    legacyScreen=bool(screen_id),
+                                    needsTmux=state == 'unavailable' and engine in programs))
             return ws
         request.app['active'].add(prefix)
         try:
@@ -165,7 +231,7 @@ async def terminal(request):
                 return ws
             if (mapping(private_config(CONFIG), data) != (path, programs, entry)
                     or 'xd-' + profile_name(key, path) != prefix or
-                    await asyncio.to_thread(screen_state, prefix, engine) != (state, existing)):
+                    await asyncio.to_thread(session_state, prefix, engine) != snapshot):
                 raise ValueError
             # Discard disconnected requests or any input queued before approval.
             try:
@@ -173,14 +239,11 @@ async def terminal(request):
                 return ws
             except asyncio.TimeoutError:
                 pass
-            args = ['-r', existing] if existing else [
-                '-c', '/dev/null', '-S', prefix + '-' + engine, programs[engine]]
-            if engine == 'shell' and not existing:
-                args.append('-l')
+            args = client_command(prefix, engine, programs[engine], action, screen_id, binary)
             env = dict(HOME=str(Path.home()), USER=os.environ['USER'], SHELL='/bin/zsh',
                        PATH=SEARCH, TERM='xterm-256color', LANG='en_US.UTF-8', COLORTERM='truecolor')
             await run_pty(ws, path, data, [sys.executable, '-IB', str(HERE / 'station_agent.py'),
-                                         '--screen', *args], env)
+                                         '--pty', *args], env)
             await ws.send_json({'state': 'ended'})
         finally:
             request.app['active'].discard(prefix)

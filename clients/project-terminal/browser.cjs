@@ -7,7 +7,7 @@ module.exports=async function(browser,get,fallback){
     page.setDefaultTimeout(5500);
     page.on('pageerror',e=>{console.warn(e);errors.push(e.message)});
     let failOnce=width===320,groupsPending=true,earlySessions=0;
-    let macConsole,macResume=false,hold=false;
+    let macConsole,macResume=false,hold=false,legacyScreen=false;
     let state='interactive',macOnline=false,starts=0,keys='',rechecks=0,denied=true;
     await page.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url()),path=u.pathname;
@@ -49,7 +49,11 @@ module.exports=async function(browser,get,fallback){
         if(data.station==='mac'){
           if(!macOnline){ws.send(JSON.stringify({state:'offline'}));return;}
           if(data.action==='status'){
-            ws.send(JSON.stringify({state:macResume?'start':'interactive',executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
+            ws.send(JSON.stringify({state:macResume?'start':'interactive',legacyScreen,executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
+          }
+          if(data.action==='resume-screen'){
+            assert.ok(legacyScreen);
+            ws.send(JSON.stringify({state:'approval',seconds:45}));macConsole=ws;return;
           }
           assert.equal(data.action,macResume?'resume':'open');
           ws.send(JSON.stringify({state:'approval',seconds:45}));
@@ -172,8 +176,22 @@ module.exports=async function(browser,get,fallback){
     assert.equal(await place.inputValue(),'local');
     await place.selectOption('');
     await panel.getByText('打开 Shell',{exact:true}).waitFor();
-    macResume=true;hold=true;
+    legacyScreen=true;hold=true;
     await choice.selectOption('codex');
+    await panel.getByText('新建彩色会话',{exact:true}).waitFor();
+    await panel.getByText('恢复旧会话',{exact:true}).click();
+    await panel.getByText(/确认恢复旧会话/).waitFor();
+    await click('[data-cancel]');
+    await place.selectOption('local');
+    await panel.getByText('恢复会话',{exact:true}).waitFor();
+    macResume=true;
+    await place.selectOption('');
+    await panel.getByText('恢复彩色会话',{exact:true}).waitFor();
+    await panel.getByText('恢复旧会话',{exact:true}).waitFor();
+    legacyScreen=false;
+    await place.selectOption('local');
+    await panel.getByText('恢复会话',{exact:true}).waitFor();
+    await place.selectOption('');
     await panel.getByText('恢复会话',{exact:true}).waitFor();
     assert.equal(await draft.inputValue(),'mac draft');
     const boxes=await panel.locator('.pt-locations select').evaluateAll(nodes=>nodes.map(n=>[n.offsetTop,n.offsetHeight]));
@@ -284,6 +302,11 @@ module.exports=async function(browser,get,fallback){
     assert.ok(luminance(colors.text)>luminance(colors.dim));
     assert.equal(new Set([colors.warning,colors.error,colors.text,colors.dim]).size,4);
     assert.ok((luminance(colors.inverse[1])+0.05)/(luminance(colors.inverse[0])+0.05)>=7);
+    macConsole.send(Buffer.from('\x1b[38;2;255;222;151m标题\x1b[0m \x1b[38;2;255;117;151m重点\x1b[0m \x1b[38;2;136;239;139m路径\x1b[0m\r\n'));
+    await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('标题 重点 路径'));
+    const rgbText=await grid.locator(':scope > div').filter({hasText:'标题 重点 路径'}).evaluate(row=>
+      [...row.querySelectorAll('span')].filter(el=>el.textContent.trim()).map(el=>getComputedStyle(el).color));
+    assert.deepEqual([...new Set(rgbText)],['rgb(255, 222, 151)','rgb(255, 117, 151)','rgb(136, 239, 139)']);
     // Drag over dim text, ANSI colors and an inverse heading together.
     const rowBox=text=>grid.locator(':scope > div').filter({hasText:text}).boundingBox();
     const first=await rowBox('正文示例'),last=await rowBox('反色标题');

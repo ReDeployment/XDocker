@@ -201,7 +201,7 @@ function openProjectTerminal(id,trigger){
     </div>
     <div class="pt-screen" hidden><div class="pt-host"></div></div>
     <footer><button data-recheck>重新体检</button><span></span><button data-bottom hidden>↓ 回到底部</button><button data-paste hidden>填入对话</button><button data-edit hidden>整改提示词</button><button data-copy hidden>复制提示词</button>
-    <button class="primary" data-go>连接中</button></footer>`;
+    <button data-old hidden>恢复旧会话</button><button class="primary" data-go>连接中</button></footer>`;
   document.body.append(dialog);
   const get=s=>dialog.querySelector(s), draft=get('textarea'),screen=get('.pt-screen'),go=get('[data-go]'),
     choice=get('[data-engine]'),paste=get('[data-paste]'),status=get('p'), section=get('section'),copy=get('[data-copy]');
@@ -241,6 +241,8 @@ function openProjectTerminal(id,trigger){
     }));
   }
   const edit=get('[data-edit]');
+  const oldSession=get('[data-old]');
+  oldSession.onclick=()=>connect('resume-screen');
   const host=get('.pt-host'),bottom=get('[data-bottom]'),settings=get('[data-settings]'),panel=get('#pt-options');
   function setPanel(expanded){
     panel.hidden=!expanded;
@@ -300,7 +302,8 @@ function openProjectTerminal(id,trigger){
   function waitForConfirmation(seconds,action){
     screen.hidden=true;get('[data-recheck]').hidden=true;
     status.textContent='';approval.hidden=false;
-    approval.querySelector('strong').textContent='请在「'+nodes[station]+'」确认'+(action==='resume'?'恢复会话':'连接');
+    approval.querySelector('strong').textContent='请在「'+nodes[station]+'」确认'+
+      (action==='resume-screen'?'恢复旧会话':action==='resume'?'恢复会话':'连接');
     const end=Date.now()+seconds*1000;
     const tick=()=>{
       const left=Math.ceil((end-Date.now())/1000);
@@ -315,6 +318,7 @@ function openProjectTerminal(id,trigger){
     },(seconds+10)*1000);
   }
   function release(){
+    oldSession.hidden=true;
     connected=false;stopWaiting();edit.hidden=paste.hidden=true;edit.textContent='整改提示词';
     if(socket){socket.onopen=socket.onclose=socket.onmessage=null;socket.close();socket=null;}
     observer?.disconnect();term?.dispose();term=null;host.replaceChildren();
@@ -340,7 +344,7 @@ function openProjectTerminal(id,trigger){
     if(action!=='locations'&&!Object.hasOwn(nodes,station)){
       show('已保存的位置不在工作站列表中，请重新选择。','locations','刷新位置');return;
     }
-    if(action==='open'||action==='resume'){
+    if(action==='open'||action==='resume'||action==='resume-screen'){
       try{await loadTerminalLibraries();}catch{return show('终端组件未加载，请重试。','status','重试');}
       if(!dialog.open)return;
       section.hidden=true;screen.hidden=false;go.hidden=true;copy.hidden=true;
@@ -392,6 +396,17 @@ function openProjectTerminal(id,trigger){
         return;
       }
       release();
+      if(station!=='local'&&msg.legacyScreen&&['interactive','start','unavailable'].includes(state)){
+        oldSession.hidden=false;
+        if(state==='unavailable'){
+          show('彩色终端暂不可用。可以恢复旧会话，或在 Mac 安装 tmux 后重试。','status','重新检查');
+        }else if(state==='start'){
+          show('彩色会话和旧会话分别保留。恢复时不会重复发送提示词。','resume','恢复彩色会话');
+        }else{
+          show('旧会话的颜色有限。新建彩色会话会保留旧会话，但不会带入对话记录。','open','新建彩色会话');
+        }
+        return;
+      }
       switch(state){
         case 'interactive':
           show(executor==='shell'?'将在所选工作目录打开命令行。':'打开后可以直接对话，提示词由你确认发送。','open','打开 '+engines[executor]);break;
@@ -408,6 +423,9 @@ function openProjectTerminal(id,trigger){
         case 'legacy-login':case 'legacy-session':
           show('此项目仍有旧版终端会话，请先在工作站确认并退出旧会话。','status','重新检查');break;
         case 'unavailable':
+          if(msg.needsTmux){
+            show('Mac 上找不到可用的 tmux。请安装后重试。','status','重新检查');break;
+          }
           show(engines[executor]+(executors?.length?' 尚未接入这台工作站。请选择其他执行器。':' 不可用，请在工作站确认已安装并可运行。'),'status','重新检查');break;
         case 'occupied':
           show('此项目已有其他执行器的会话。请切回原执行器，退出会话后再切换。','status','重新检查');break;
