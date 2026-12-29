@@ -1,5 +1,6 @@
 """Home isolated checks. No external calls, real login, model requests or server ports."""
 import asyncio
+from itertools import product
 from pathlib import Path
 import os
 import subprocess
@@ -75,25 +76,51 @@ async def check_stations(tmp, path):
                            ('123.xd-test-codex (Detached)','occupied')]:
         with patch.object(agent.subprocess, 'run', return_value=SimpleNamespace(stdout=text,stderr='')):
             assert agent.screen_state('xd-test','shell')[0] == expected
-    for allowed in (False, True):
-        sock = SimpleNamespace(prepare=AsyncMock(), receive_json=AsyncMock(return_value={**data, 'action':'open'}),
-                               send_json=AsyncMock(), receive=AsyncMock(side_effect=asyncio.TimeoutError),
+    for output, code, result in [(b'allowed\n', 0, 'allowed'), (b'allowed\n', 1, 'approval-error'),
+                                 (b'expired\n', 0, 'expired'), (b'declined\n', 0, 'declined'),
+                                 (b'unexpected', 0, 'approval-error')]:
+        proc = SimpleNamespace(returncode=code, communicate=AsyncMock(return_value=(output, None)))
+        with patch.object(asyncio, 'create_subprocess_exec', AsyncMock(return_value=proc)):
+            assert await agent.consent('court', path, 'shell', 'resume') == result
+
+    # A closing peer or early input must cancel the outstanding prompt.
+    stopped = asyncio.Event()
+    async def waiting(*args):
+        try:
+            await asyncio.Future()
+        finally:
+            stopped.set()
+    with patch.object(agent, 'consent', waiting):
+        sock = SimpleNamespace(send_json=AsyncMock(), receive=AsyncMock(return_value=b'unapproved'), closed=False)
+        assert not await agent.confirm_connection(sock, 'court', path, 'shell', 'resume')
+        assert stopped.is_set()
+
+    async def receive():
+        await asyncio.Future()
+
+    for action, result in product(('open', 'resume'), ('declined', 'expired', 'approval-error', 'allowed')):
+        allowed = result == 'allowed'
+        session = ('start', '123.xd-test-shell') if action == 'resume' else ('interactive', None)
+        sock = SimpleNamespace(prepare=AsyncMock(), receive_json=AsyncMock(return_value={**data, 'action':action}),
+                               send_json=AsyncMock(), receive=AsyncMock(side_effect=receive),
                                closed=False, close=AsyncMock())
         request = SimpleNamespace(app={'active':set()})
         with patch.object(agent.web,'WebSocketResponse',return_value=sock), \
              patch.object(agent,'private_config',return_value=table), \
-             patch.object(agent,'screen_state',return_value=('interactive',None)), \
-             patch.object(agent,'consent',AsyncMock(return_value=allowed)), \
+             patch.object(agent,'screen_state',return_value=session), \
+             patch.object(agent,'consent',AsyncMock(return_value=result)), \
              patch.object(agent,'run_pty',AsyncMock()) as start, \
              patch.object(agent.shutil,'which',return_value='/usr/bin/false'):
             await agent.terminal(request)
             assert not request.app['active']
             assert start.await_count == int(allowed)
-            assert sock.send_json.await_args_list[0].args[0]['state'] == 'approval'
+            assert sock.send_json.await_args_list[0].args[0] == {'state':'approval','seconds':45}
             if allowed:
                 assert start.await_args.args[1] == path
+                if action == 'resume':
+                    assert start.await_args.args[3][-2:] == ['-r', session[1]]
             else:
-                assert sock.send_json.await_args.args[0]['state'] == 'declined'
+                assert sock.send_json.await_args.args[0]['state'] == result
     print('station selection, project mapping, session and local consent checks OK')
 
 

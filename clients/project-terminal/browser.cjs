@@ -7,7 +7,7 @@ module.exports=async function(browser,get,fallback){
     page.setDefaultTimeout(5500);
     page.on('pageerror',e=>{console.warn(e);errors.push(e.message)});
     let failOnce=width===320,groupsPending=true,earlySessions=0;
-    let macConsole;
+    let macConsole,macResume=false,hold=false;
     let state='interactive',macOnline=false,starts=0,keys='',rechecks=0,denied=true;
     await page.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url()),path=u.pathname;
@@ -49,10 +49,11 @@ module.exports=async function(browser,get,fallback){
         if(data.station==='mac'){
           if(!macOnline){ws.send(JSON.stringify({state:'offline'}));return;}
           if(data.action==='status'){
-            ws.send(JSON.stringify({state:'interactive',executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
+            ws.send(JSON.stringify({state:macResume?'start':'interactive',executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
           }
-          assert.equal(data.action,'open');
-          ws.send(JSON.stringify({state:'approval'}));
+          assert.equal(data.action,macResume?'resume':'open');
+          ws.send(JSON.stringify({state:'approval',seconds:45}));
+          if(hold){macConsole=ws;return;}
           if(denied){denied=false;ws.send(JSON.stringify({state:'declined'}));return}
           macConsole=ws;
           ws.send(JSON.stringify({state:'connected'}));
@@ -171,12 +172,31 @@ module.exports=async function(browser,get,fallback){
     assert.equal(await place.inputValue(),'local');
     await place.selectOption('');
     await panel.getByText('打开 Shell',{exact:true}).waitFor();
+    macResume=true;hold=true;
     await choice.selectOption('codex');
-    await panel.getByText('打开 Codex',{exact:true}).waitFor();
+    await panel.getByText('恢复会话',{exact:true}).waitFor();
     assert.equal(await draft.inputValue(),'mac draft');
     const boxes=await panel.locator('.pt-locations select').evaluateAll(nodes=>nodes.map(n=>[n.offsetTop,n.offsetHeight]));
     assert.deepEqual(boxes[0],boxes[1]);
-    await panel.getByText('打开 Codex',{exact:true}).click();
+    const priorKeys=keys;
+    await panel.getByText('恢复会话',{exact:true}).click();
+    const retry=panel.getByRole('button',{name:'重新请求确认'});
+    await panel.getByText(/请在「Mac 本机」确认恢复会话/).waitFor();
+    await panel.getByRole('timer').filter({hasText:/剩余 4[0-4] 秒/}).waitFor();
+    assert.equal(await panel.locator('.pt-screen').isVisible(),false);
+    const cancel=panel.locator('[data-cancel]');
+    assert.ok((await cancel.boundingBox()).y<800);
+    await cancel.click();
+    await retry.click();await cancel.waitFor();
+    macConsole.send(JSON.stringify({state:'expired'}));
+    await panel.getByText(/确认已超时/).waitFor();
+    assert.equal(await draft.inputValue(),'mac draft');
+    await retry.click();await cancel.waitFor();
+    macConsole.send(JSON.stringify({state:'approval-error'}));
+    await panel.getByText(/无法显示确认窗口/).waitFor();
+    assert.equal(keys,priorKeys);
+    hold=false;
+    await retry.click();
     await click('[data-edit]');
     const fill=panel.getByRole('button',{name:'填入 Codex',exact:true});
     await fill.waitFor();
