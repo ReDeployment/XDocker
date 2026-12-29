@@ -232,7 +232,7 @@ module.exports=async function(browser,get,fallback){
     macConsole.send(Buffer.from('\r\n\x1b[0m正文示例\r\n\x1b[2m回退办法\r\n\x1b[0;90m/data/runtime\r\n'+
       '\x1b[0;33m警告\r\n\x1b[0;31m错误\r\n\x1b[0;7m反色标题\x1b[0m\r\n'));
     await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('反色标题'));
-    const colors=await grid.evaluate(el=>{
+    const readColors=()=>grid.evaluate(el=>{
       const style=text=>{
         const row=Array.from(el.children).find(r=>r.textContent.includes(text));
         return getComputedStyle(row.querySelector('span'));
@@ -244,6 +244,7 @@ module.exports=async function(browser,get,fallback){
         inverse:[style('反色标题').color,style('反色标题').backgroundColor]
       };
     });
+    const colors=await readColors();
     assert.equal(colors.background,'rgb(0, 0, 0)');
     const luminance=color=>{
       assert.match(color,/^rgb\(/,'terminal text must be opaque');
@@ -256,6 +257,27 @@ module.exports=async function(browser,get,fallback){
     assert.ok(luminance(colors.text)>luminance(colors.dim));
     assert.equal(new Set([colors.warning,colors.error,colors.text,colors.dim]).size,4);
     assert.ok((luminance(colors.inverse[1])+0.05)/(luminance(colors.inverse[0])+0.05)>=7);
+    // Drag over dim text, ANSI colors and an inverse heading together.
+    const rowBox=text=>grid.locator(':scope > div').filter({hasText:text}).boundingBox();
+    const first=await rowBox('正文示例'),last=await rowBox('反色标题');
+    await page.mouse.move(first.x+1,first.y+first.height/2);
+    await page.mouse.down();
+    await page.mouse.move(last.x+last.width/2,last.y+last.height/2,{steps:8});
+    await page.mouse.up();
+    const selection=panel.locator('.xterm-selection > div').first();
+    await selection.waitFor();
+    for(const focused of [true,false]){
+      if(!focused)await panel.locator('[data-settings]').focus();
+      const background=await selection.evaluate(el=>getComputedStyle(el).backgroundColor);
+      const selected=await readColors();
+      assert.equal(selected.inverse[1],background);
+      for(const color of [selected.text,selected.dim,selected.path,selected.warning,selected.error,selected.inverse[0]]){
+        assert.ok((luminance(color)+0.05)/(luminance(background)+0.05)>=7,[color,background].join(' on '));
+      }
+    }
+    await page.mouse.click(first.x+1,first.y+first.height/2);
+    await selection.waitFor({state:'detached'});
+    assert.deepEqual(await readColors(),colors);
     await checkFit();
     macConsole.send(Buffer.from('\x1b[?1000h\x1b[?1006h\r\n'+
       Array.from({length:180},(_,i)=>'历史记录-'+i+'\r\n').join('')+'LAST-ROW'));

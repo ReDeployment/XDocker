@@ -232,6 +232,8 @@ function openProjectTerminal(id,trigger){
         fontFamily:'"MesloLGS NF", Menlo, Consolas, monospace',lineHeight:1.25,minimumContrastRatio:7,
         theme:{
           background:'#000000',foreground:'#f3f5f7',cursor:'#ffffff',cursorAccent:'#000000',
+          // Selection replaces the cell background, including inverse headings.
+          selectionForeground:'#ffffff',selectionBackground:'#174679',selectionInactiveBackground:'#263b54',
           black:'#000000',red:'#ff8585',green:'#73d99a',yellow:'#ffd166',
           blue:'#79baff',magenta:'#e5a0ff',cyan:'#66d9e8',white:'#dce1e7',
           brightBlack:'#b9c2cf',brightRed:'#ffa3a3',brightGreen:'#9bf1b8',brightYellow:'#ffe599',
