@@ -71,7 +71,7 @@ function openProjectTerminal(id,trigger){
     <p role="status"></p><section hidden><label for="pt-draft">整改提示词</label>
     <textarea id="pt-draft" spellcheck="false"></textarea></section>
     <div class="pt-screen" hidden></div>
-    <footer><button data-recheck>重新体检</button><span></span><button data-paste hidden>粘贴提示词</button><button data-edit hidden>整改提示词</button><button data-copy hidden>复制提示词</button>
+    <footer><button data-recheck>重新体检</button><span></span><button data-paste hidden>填入对话</button><button data-edit hidden>整改提示词</button><button data-copy hidden>复制提示词</button>
     <button class="primary" data-go>连接中</button></footer>`;
   document.body.append(dialog);
   const get=s=>dialog.querySelector(s), draft=get('textarea'),screen=get('.pt-screen'),go=get('[data-go]'),
@@ -179,7 +179,7 @@ function openProjectTerminal(id,trigger){
         answered=false;
         connected=true;edit.hidden=executor==='shell';
         enableLocations();
-        status.textContent='当前在 '+nodes[station]+'。切换位置或关闭窗口会保留会话。';
+        status.textContent='';
         observer=new ResizeObserver(size);observer.observe(screen);term.focus();
         return;
       }
@@ -242,20 +242,43 @@ function openProjectTerminal(id,trigger){
     const editing=section.hidden;
     section.hidden=copy.hidden=paste.hidden=!editing;screen.hidden=editing;
     edit.textContent=editing?'返回对话':'整改提示词';
-    if(editing)draft.focus();else{size();term.focus();}
+    if(editing){
+      paste.textContent='填入 '+engines[executor];
+      status.textContent='填入后请在对话框核对内容，按回车才会发送。';
+      draft.focus();
+    }else{
+      status.textContent='';
+      size();term.focus();
+    }
   }
   edit.onclick=toggleDraft;
+  // macOS screen can consume DECSET 2004 even though Codex accepts pasted input.
+  // Only inspect the live cursor line, never a previous prompt in scrollback.
+  function codexInput(){
+    if(station==='local'||executor!=='codex')return false;
+    const buffer=term.buffer.active;
+    const line=buffer.getLine(buffer.baseY+buffer.cursorY)?.translateToString(true)||'';
+    return buffer.cursorX>=2 && /^\s*›(?:\s|$)/u.test(line) && !/^\s*›\s*\d+[.)]\s/u.test(line);
+  }
   paste.onclick=()=>{
     if(!term||!connected||executor==='shell'||section.hidden)return;
     if(!draft.value.trim()||new TextEncoder().encode(draft.value).length>24576){
       status.textContent='请填写提示词并控制在 24 KiB 以内。';return;
     }
-    if(!term.modes.bracketedPasteMode){
-      toggleDraft();
-      status.textContent='请先进入支持粘贴的对话输入框。提示词未发送。';return;
+    if(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/u.test(draft.value)){
+      status.textContent='提示词含终端控制字符，请删除后重试。';return;
     }
-    toggleDraft();term.paste(draft.value);
-    status.textContent='已填入提示词，请确认后按回车发送。';
+    if(socket?.readyState!==WebSocket.OPEN){
+      status.textContent='终端已断开，草稿已保留。请重新连接后再填入。';return;
+    }
+    if(!term.modes.bracketedPasteMode&&!codexInput()){
+      status.textContent='尚未识别到对话输入框。请返回对话，确认可以输入后再试。草稿已保留。';return;
+    }
+    // One binary message (< 32 KiB), with no Enter keystroke or raw paste fallback.
+    // Preserve LF inside the paste, never turn newlines into carriage returns.
+    socket.send(new TextEncoder().encode('\x1b[200~'+draft.value+'\x1b[201~'));
+    toggleDraft();
+    status.textContent='请在 '+engines[executor]+' 中核对提示词，按回车发送。';
   };
   go.onclick=()=>connect(next);
   dialog.showModal();connect('locations');
