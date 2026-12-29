@@ -190,12 +190,37 @@ module.exports=async function(browser,get,fallback){
     await panel.getByText('新建彩色会话',{exact:true}).waitFor();
     await panel.getByText('恢复旧会话',{exact:true}).click();
     await panel.getByText(/确认恢复旧会话/).waitFor();
+    const beforeResume=keys;
+    macConsole.send(JSON.stringify({state:'history',text:'恢复历史第一行\n\x1b[6n\n'+
+      Array.from({length:80},(_,i)=>'恢复历史-'+i).join('\n')}));
     macConsole.send(JSON.stringify({state:'connected'}));
+    macConsole.send(Buffer.from('\x1b[?1049h\x1b[3J\x1b[H\x1b[?1000;1006h\x1b[?1002h\x1b[?1003h'));
     macConsole.send(Buffer.from('\x1b[1;7m### 回退办法\x1b[0m\r\n\x1b[1m特别说明\x1b[0m\r\n\x1b[2m/data/backups/a.md\x1b[0m\r\n'));
     await panel.locator('.xterm-rows .pt-path').waitFor();
     const ink=await panel.locator('.xterm-rows').evaluate(el=>[...el.children].slice(0,3).map(row=>
       [...new Set([...row.querySelectorAll('span')].filter(s=>s.textContent.trim()).map(s=>getComputedStyle(s).color))]));
     assert.deepEqual(ink,[['rgb(255, 222, 151)'],['rgb(255, 117, 151)'],['rgb(136, 239, 139)']]);
+    const resumedRows=panel.locator('.xterm-rows'),resumedSlider=panel.locator('.scrollbar.vertical .slider');
+    await resumedSlider.waitFor();
+    const knob=await resumedSlider.boundingBox(),rail=await panel.locator('.scrollbar.vertical').boundingBox();
+    await page.mouse.move(knob.x+knob.width/2,knob.y+knob.height/2);
+    await page.mouse.down();await page.mouse.move(knob.x+3,rail.y+1,{steps:8});await page.mouse.up();
+    await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('恢复历史第一行'));
+    const line=await resumedRows.locator('div').first().boundingBox();
+    await page.mouse.move(line.x+1,line.y+line.height/2);
+    await page.mouse.down();await page.mouse.move(line.x+line.width-8,line.y+line.height/2,{steps:8});await page.mouse.up();
+    const copySelected=panel.locator('[data-selection]');
+    await copySelected.waitFor();
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await page.evaluate(()=>document.addEventListener('copy',e=>{window.copiedText=e.clipboardData.getData('text/plain')}));
+    await copySelected.click();
+    assert.equal(await page.evaluate(()=>window.copiedText?.trim()),'恢复历史第一行');
+    await page.evaluate(()=>{window.copiedText=''});
+    await page.keyboard.press('Control+c');
+    assert.equal(await page.evaluate(()=>window.copiedText?.trim()),'恢复历史第一行');
+    await panel.locator('[data-bottom]').click();
+    await panel.locator('.xterm-rows .pt-path').waitFor();
+    assert.equal(keys,beforeResume,'restored text, mouse and copy must not reach the PTY');
     await click('[data-settings]');
     await place.selectOption('local');
     await panel.getByText('恢复会话',{exact:true}).waitFor();
@@ -324,7 +349,8 @@ module.exports=async function(browser,get,fallback){
     const rgbText=await grid.locator(':scope > div').filter({hasText:'标题 重点 路径'}).evaluate(row=>
       [...row.querySelectorAll('span')].filter(el=>el.textContent.trim()).map(el=>getComputedStyle(el).color));
     assert.deepEqual([...new Set(rgbText)],['rgb(255, 222, 151)','rgb(255, 117, 151)','rgb(136, 239, 139)']);
-    // Drag over dim text, ANSI colors and an inverse heading together.
+    // Drag over dim text, ANSI colors and an inverse heading with mouse tracking requested.
+    macConsole.send(Buffer.from('\x1b[?1000h\x1b[?1006h\x1b[?1002;1003h'));
     const rowBox=text=>grid.locator(':scope > div').filter({hasText:text}).boundingBox();
     const first=await rowBox('正文示例'),last=await rowBox('反色标题');
     await page.mouse.move(first.x+1,first.y+first.height/2);

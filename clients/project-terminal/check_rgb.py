@@ -35,6 +35,7 @@ async def verify(tmp, binary):
     colors = ['255;222;151', '255;117;151', '136;239;139']
     program = tmp / 'rgb-fixture'
     program.write_text('#!/bin/sh\n' +
+                       'i=0; while [ "$i" -lt 40 ]; do echo "history-$i"; i=$((i+1)); done\n' +
                        'printf "%s %s\\n" "$TERM" "$COLORTERM"\n' +
                        ''.join(f'printf "\\033[38;2;{rgb}mtext\\033[0m "\n' for rgb in colors) +
                        'printf "fixture-done\\n"\nexec sleep 30\n')
@@ -67,6 +68,8 @@ async def verify(tmp, binary):
                     await asyncio.sleep(0.05)
                 assert agent.session_state(prefix, 'codex') == ('start', legacy[1], binary)
                 assert agent.session_state(prefix, 'shell')[0] == 'occupied'
+                saved = agent.retained_lines(prefix, 'resume', None, binary)
+                assert 'history-0\nhistory-1\n' in saved and 'fixture-done' not in saved
                 print('RGB heading, emphasis and path OK:', action)
         finally:
             subprocess.run([*cmd, 'kill-server'], env=env, capture_output=True, timeout=5)
@@ -74,6 +77,12 @@ async def verify(tmp, binary):
         try:
             old = await capture([agent.SCREEN, '-c', '/dev/null', '-S', prefix, str(program)])
             print('System Screen preserved RGB samples:', sum(c.encode() in old for c in colors))
+            # Screen exits its PTY client before the server finishes detaching.
+            await asyncio.sleep(.25)
+            with patch.object(agent, 'ROOT', tmp):
+                saved = agent.retained_lines(prefix, 'resume-screen', prefix, None)
+                assert 'history-0\nhistory-1\n' in saved and 'fixture-done' not in saved, repr(saved[:400])
+            print('Screen history OK, live rows excluded')
         finally:
             subprocess.run([agent.SCREEN, '-S', prefix, '-X', 'quit'], env=env, capture_output=True, timeout=5)
 

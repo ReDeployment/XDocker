@@ -8,7 +8,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import termios
+import time
 
 HERE = Path(__file__).resolve().parent
 SCREEN = '/usr/bin/screen'
@@ -132,7 +134,51 @@ def client_command(prefix, engine, program, action, screen_id, binary):
         return [*cmd, 'attach-session', '-t', '=' + engine]
     # Multiple arguments make tmux use execvp, not a shell command string.
     return [*cmd, 'new-session', '-s', engine, '/usr/bin/env', 'COLORTERM=truecolor',
-            program, *(['-l'] if engine == 'shell' else [])]
+            program, *(['-l'] if engine == 'shell' else []),
+            *([';', 'set-option', '-w', '-t', '=codex:', 'alternate-screen', 'off']
+              if engine == 'codex' else [])]
+
+
+def retained_lines(prefix, action, screen_id, binary):
+    """Read only the detached Codex scrollback, excluding the live grid."""
+    def read(cmd):
+        return subprocess.run(cmd, check=True, capture_output=True, timeout=3).stdout
+
+    if action == 'resume-screen':
+        # Screen writes hardcopies asynchronously. Use a private temporary
+        # directory and require matching snapshots before removing the grid.
+        with tempfile.TemporaryDirectory(dir=ROOT) as directory:
+            full, visible = (Path(directory) / name for name in ('full', 'visible'))
+            cmd = [SCREEN, '-S', screen_id, '-p', '0', '-X', 'hardcopy']
+            def snapshot(path, *flags):
+                read([*cmd, *flags, str(path)])
+                previous = None
+                for tick in range(35):
+                    time.sleep(.025)
+                    if path.exists():
+                        data = path.read_bytes()
+                        if data.endswith(b'\n') and data == previous:
+                            return data
+                        previous = data
+                    elif tick == 9:
+                        # macOS Screen can acknowledge the first request after
+                        # detach without writing. Retry only a missing snapshot.
+                        read([*cmd, *flags, str(path)])
+                return b''
+            content = snapshot(full, '-h')
+            grid = snapshot(visible)
+            if not grid or not content.endswith(grid):
+                return ''
+            history = content[:-len(grid)]
+    else:
+        cmd = tmux_command(binary, prefix)
+        target = ['-t', '=codex:']
+        size = int(read([*cmd, 'display-message', '-p', *target, '#{history_size}']))
+        if size < 1:
+            return ''
+        history = read([*cmd, 'capture-pane', '-p', *target, '-S', str(-min(size, 3000)), '-E', '-1'])
+    lines = history[-512*1024:].decode('utf-8', errors='replace').splitlines()
+    return '\n'.join(lines[-3000:]).strip('\n')
 
 
 APPROVAL_SECONDS = 45
@@ -238,6 +284,12 @@ async def terminal(request):
         try:
             if not await confirm_connection(ws, key, path, engine, action):
                 return ws
+            history = ''
+            if engine == 'codex' and action in ('resume', 'resume-screen'):
+                try:
+                    history = await asyncio.to_thread(retained_lines, prefix, action, screen_id, binary)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass  # A missing scrollback must not prevent reconnection.
             if (mapping(private_config(CONFIG), data) != (path, programs, entry)
                     or 'xd-' + profile_name(key, path) != prefix or
                     await asyncio.to_thread(session_state, prefix, engine) != snapshot):
@@ -248,6 +300,9 @@ async def terminal(request):
                 return ws
             except asyncio.TimeoutError:
                 pass
+            # Stay below the relay's 32 KiB JSON frame limit even for emoji.
+            for offset in range(0, len(history), 2048):
+                await ws.send_json({'state': 'history', 'text': history[offset:offset+2048]})
             args = client_command(prefix, engine, programs[engine], action, screen_id, binary)
             env = dict(HOME=str(Path.home()), USER=os.environ['USER'], SHELL='/bin/zsh',
                        PATH=SEARCH, TERM='xterm-256color', LANG='en_US.UTF-8', COLORTERM='truecolor')

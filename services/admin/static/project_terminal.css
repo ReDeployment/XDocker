@@ -48,6 +48,7 @@
 #project-terminal .pt-host{width:100%}
 #project-terminal .pt-history .xterm .scrollbar.vertical{opacity:1;pointer-events:auto;z-index:11}
 #project-terminal [data-bottom]{color:#174ec7;border-color:#c1d3ff}
+#project-terminal [data-selection]{color:#174ec7;border-color:#c1d3ff}
 #project-terminal [data-settings]{font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:46%}
 #project-terminal #pt-options{min-width:0;max-height:40dvh;overflow:auto}
 #project-terminal [hidden]{display:none!important}
@@ -83,6 +84,8 @@
   #project-terminal h2{font-size:15px;margin:0}
   #project-terminal [data-settings]{padding-inline:6px;font-size:12px}
   #project-terminal footer [data-bottom]{font-size:12px}
+  #project-terminal footer:has([data-selection]:not([hidden])) [data-recheck]{display:none}
+  #project-terminal footer:has([data-selection]:not([hidden])) button{font-size:12px;padding-inline:4px}
   #project-terminal .pt-locations{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:8px 12px;gap:8px}
   #project-terminal .pt-locations .pt-choice{order:0}
   #project-terminal .pt-directory{padding:0 12px 8px}
