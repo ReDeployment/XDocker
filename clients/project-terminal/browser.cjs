@@ -232,14 +232,15 @@ module.exports=async function(browser,get,fallback){
     await panel.getByText('恢复旧会话',{exact:true}).click();
     await panel.getByText(/确认恢复旧会话/).waitFor();
     macConsole.send(JSON.stringify({state:'connected'}));
-    macConsole.send(Buffer.from('\x1b[?1049h\x1b[?1003h\x1b['+resumeRows+';1H› '));
+    const stale=width===390;
+    macConsole.send(Buffer.from('\x1b[?1049h\x1b[?1003h'+(stale?'previous repaint':'')+'\x1b['+resumeRows+';1H› '));
     await panel.locator('[data-previous]').waitFor();
     await page.waitForTimeout(300);
     await checkFit();
     const repaint=()=>macConsole.send(Buffer.from('\x1b[H实时回答\x1b[3;1H› Ask Codex to do anything\x1b[3;3H'));
     repaint();
     await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('实时回答'));
-    assert.equal(await panel.locator('.pt-history').count(),0);
+    assert.equal(await panel.locator('.pt-history').count(),stale?1:0);
     await panel.locator('.xterm-screen').hover();
     await page.mouse.wheel(0,-400);
     await page.waitForTimeout(250);

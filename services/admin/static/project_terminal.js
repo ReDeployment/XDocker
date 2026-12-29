@@ -46,9 +46,12 @@ function enableCodexScrollback(term,page){
   // The browser owns selection and scrolling, even when the CLI requests
   // VT mouse tracking. Allow unrelated modes (notably bracketed paste).
   const localModes=new Set([9,47,1000,1002,1003,1047,1049]);
+  let tracking=false;
   for(const final of ['h','l']){
-    term.parser.registerCsiHandler({prefix:'?',final},params=>
-      params.some(mode=>localModes.has(mode)));
+    term.parser.registerCsiHandler({prefix:'?',final},params=>{
+      if(params.some(mode=>[9,1000,1002,1003].includes(mode)))tracking=final==='h';
+      return params.some(mode=>localModes.has(mode));
+    });
   }
   // On reattach, clearing the live display must not erase earlier output.
   term.parser.registerCsiHandler({final:'J'},params=>params[0]===3);
@@ -68,17 +71,17 @@ function enableCodexScrollback(term,page){
     if(!rowHeight)return;
     const scale=event.deltaMode===1?1:event.deltaMode===2?term.rows:1/rowHeight;
     const direction=Math.sign(event.deltaY);
-    if(direction!==lastDirection)remainder=0;
+    if(direction!==lastDirection){remainder=0;lastPage=-Infinity;}
     lastDirection=direction;
     const now=performance.now();
-    if(!term.buffer.active.baseY){
-      if(term.hasSelection()||now-lastPage<180)return;
-      remainder+=event.deltaY*scale;
-      if(Math.abs(remainder)>=1){
-        remainder=0;
-        if(page(direction))lastPage=now;
+    // Resizing a restored Screen can also leave blank rows or an old copy
+    // of the grid in scrollback. At the live edge prefer the app's pager.
+    const {baseY,viewportY}=term.buffer.active;
+    if(!event.shiftKey&&viewportY===baseY&&(tracking||!baseY)&&!term.hasSelection()){
+      if(now-lastPage<180)return;
+      if(Math.abs(remainder+event.deltaY*scale)>=1&&page(direction)){
+        remainder=0;lastPage=now;return;
       }
-      return;
     }
     remainder+=event.deltaY*scale;
     const rows=Math.trunc(remainder);
