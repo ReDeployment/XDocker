@@ -229,8 +229,15 @@ function openProjectTerminal(id,trigger){
       if(!dialog.open)return;
       section.hidden=true;screen.hidden=false;go.hidden=true;copy.hidden=true;
       term=new Terminal({cursorBlink:true,fontSize:14,scrollback:3000,scrollOnEraseInDisplay:executor==='codex',
-        theme:{background:'#101b30',foreground:'#e4edff',scrollbarSliderBackground:'#8299bd99',scrollbarSliderHoverBackground:'#a4b8d9cc'},
-        fontFamily:'Menlo, Consolas, monospace',allowProposedApi:false});
+        fontFamily:'"MesloLGS NF", Menlo, Consolas, monospace',lineHeight:1.25,minimumContrastRatio:7,
+        theme:{
+          background:'#000000',foreground:'#f3f5f7',cursor:'#ffffff',cursorAccent:'#000000',
+          black:'#000000',red:'#ff8585',green:'#73d99a',yellow:'#ffd166',
+          blue:'#79baff',magenta:'#e5a0ff',cyan:'#66d9e8',white:'#dce1e7',
+          brightBlack:'#b9c2cf',brightRed:'#ffa3a3',brightGreen:'#9bf1b8',brightYellow:'#ffe599',
+          brightBlue:'#a3d1ff',brightMagenta:'#f0c2ff',brightCyan:'#9bedf5',brightWhite:'#ffffff',
+          scrollbarSliderBackground:'#8299bd99',scrollbarSliderHoverBackground:'#a4b8d9cc'
+        },allowProposedApi:false});
       fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(host);fit.fit();
       // Measure the initial grid, but only reveal a terminal after attachment.
       screen.hidden=true;

@@ -228,6 +228,35 @@ module.exports=async function(browser,get,fallback){
     await checkFit();
     const latest=panel.locator('[data-bottom]'),grid=panel.locator('.xterm-rows');
     const sent=keys;
+    // Exercise xterm's DOM renderer, including SGR 2 as used by Codex.
+    macConsole.send(Buffer.from('\r\n\x1b[0m正文示例\r\n\x1b[2m回退办法\r\n\x1b[0;90m/data/runtime\r\n'+
+      '\x1b[0;33m警告\r\n\x1b[0;31m错误\r\n\x1b[0;7m反色标题\x1b[0m\r\n'));
+    await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('反色标题'));
+    const colors=await grid.evaluate(el=>{
+      const style=text=>{
+        const row=Array.from(el.children).find(r=>r.textContent.includes(text));
+        return getComputedStyle(row.querySelector('span'));
+      };
+      return {
+        background:getComputedStyle(el.closest('.pt-screen')).backgroundColor,
+        text:style('正文示例').color,dim:style('回退办法').color,path:style('/data/runtime').color,
+        warning:style('警告').color,error:style('错误').color,
+        inverse:[style('反色标题').color,style('反色标题').backgroundColor]
+      };
+    });
+    assert.equal(colors.background,'rgb(0, 0, 0)');
+    const luminance=color=>{
+      assert.match(color,/^rgb\(/,'terminal text must be opaque');
+      const [r,g,b]=color.match(/\d+/g).map(c=>c/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);
+      return 0.2126*r+0.7152*g+0.0722*b;
+    };
+    for(const color of [colors.text,colors.dim,colors.path,colors.warning,colors.error]){
+      assert.ok((luminance(color)+0.05)/0.05>=7,color);
+    }
+    assert.ok(luminance(colors.text)>luminance(colors.dim));
+    assert.equal(new Set([colors.warning,colors.error,colors.text,colors.dim]).size,4);
+    assert.ok((luminance(colors.inverse[1])+0.05)/(luminance(colors.inverse[0])+0.05)>=7);
+    await checkFit();
     macConsole.send(Buffer.from('\x1b[?1000h\x1b[?1006h\r\n'+
       Array.from({length:180},(_,i)=>'历史记录-'+i+'\r\n').join('')+'LAST-ROW'));
     await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('LAST-ROW'));
