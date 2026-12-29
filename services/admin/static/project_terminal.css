@@ -7,6 +7,7 @@
 #project-terminal h2{margin:0 0 5px;font-size:18px;overflow-wrap:anywhere}
 #project-terminal small,#project-terminal p{color:#506381;overflow-wrap:anywhere;font-size:13px}
 #project-terminal p{margin:0;background:#f1f6fe;padding:12px 22px}
+#project-terminal p:empty{display:none}
 #project-terminal section{flex:1;min-height:0;padding:18px 22px}
 #project-terminal section:not([hidden]){display:flex;flex-direction:column;gap:10px}
 #project-terminal #pt-draft{flex:1;min-height:0;width:100%;resize:none;padding:14px;font:14px/1.75 system-ui;border:1px solid #bfcde2;border-radius:8px;color:inherit;box-sizing:border-box}
@@ -25,6 +26,9 @@
   #project-terminal footer button{padding:8px;font-size:13px}
   #project-terminal [data-full],#project-terminal footer span{display:none}
   #project-terminal footer{justify-content:space-between}
+  #project-terminal footer:has([data-paste]:not([hidden])){display:grid;grid-template-columns:1fr 1fr}
+  #project-terminal footer [data-paste]{grid-column:2;grid-row:2}
+  #project-terminal footer [data-edit]{grid-column:1;grid-row:2}
 }
 
 #project-terminal .pt-locations{display:flex;align-items:flex-end;gap:14px;padding:14px 22px 10px}

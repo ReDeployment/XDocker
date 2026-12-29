@@ -7,6 +7,7 @@ module.exports=async function(browser,get,fallback){
     page.setDefaultTimeout(5500);
     page.on('pageerror',e=>{console.warn(e);errors.push(e.message)});
     let failOnce=width===320,groupsPending=true,earlySessions=0;
+    let macConsole;
     let state='interactive',macOnline=false,starts=0,keys='',rechecks=0,denied=true;
     await page.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url()),path=u.pathname;
@@ -53,7 +54,9 @@ module.exports=async function(browser,get,fallback){
           assert.equal(data.action,'open');
           ws.send(JSON.stringify({state:'approval'}));
           if(denied){denied=false;ws.send(JSON.stringify({state:'declined'}));return}
-          ws.send(JSON.stringify({state:'connected'}));ws.send(Buffer.from('mac fixture'));return;
+          macConsole=ws;
+          ws.send(JSON.stringify({state:'connected'}));
+          ws.send(Buffer.from('› old prompt\r\n› 1. Sign in\r\x1b[2C'));return;
         }
         assert.equal(data.station,'local');
         const executors=['codex','claude','shell'];
@@ -143,7 +146,8 @@ module.exports=async function(browser,get,fallback){
     assert.equal(await draft.inputValue(),'mac draft');
     await choice.selectOption('shell');
     await panel.getByText('打开 Shell',{exact:true}).click();
-    await panel.getByText(/当前在 Mac 本机/).waitFor();
+    await panel.locator('.xterm').waitFor();
+    await page.waitForFunction(()=>!document.querySelector('#project-terminal [data-engine]').disabled);
     assert.equal(await panel.locator('[data-edit]').isVisible(),false);
     await click('[data-close]');await click('[data-pc-terminal]');
     await panel.getByText('打开 Shell',{exact:true}).waitFor();
@@ -161,6 +165,39 @@ module.exports=async function(browser,get,fallback){
     assert.equal(await draft.inputValue(),'mac draft');
     const boxes=await panel.locator('.pt-locations select').evaluateAll(nodes=>nodes.map(n=>[n.offsetTop,n.offsetHeight]));
     assert.deepEqual(boxes[0],boxes[1]);
+    await panel.getByText('打开 Codex',{exact:true}).click();
+    await click('[data-edit]');
+    const fill=panel.getByRole('button',{name:'填入 Codex',exact:true});
+    await fill.waitFor();
+    const before=keys;
+    await fill.click();
+    await panel.getByText(/尚未识别到对话输入框/).waitFor();
+    assert.equal(await draft.inputValue(),'mac draft');
+    assert.equal(await draft.isVisible(),true);
+    assert.equal(keys,before);
+    // screen may swallow the mode switch. Emulate Codex repainting its composer.
+    macConsole.send(Buffer.from('\r\x1b[2K› Ask Codex to do anything\r\x1b[2C'));
+    await draft.fill('注入\x1b[201~\n不能发送');
+    await fill.click();
+    await panel.getByText(/控制字符/).waitFor();
+    await draft.fill('字'.repeat(8193));
+    await fill.click();
+    await panel.getByText(/24 KiB/).waitFor();
+    assert.equal(keys,before);
+    const prompt='核对目录\n'+('开发源码 🧭\n'.repeat(600))+'不要切换。';
+    await draft.fill(prompt);
+    const bounds=await panel.evaluate(el=>[el.clientWidth,el.scrollWidth,el.querySelector('footer').getBoundingClientRect().bottom]);
+    assert.equal(bounds[0],bounds[1]);assert.ok(bounds[2]<=801);
+    await fill.click();
+    await panel.getByText(/请在 Codex 中核对/).waitFor();
+    assert.equal(await draft.isVisible(),false);
+    assert.ok(await panel.locator('.xterm-helper-textarea').evaluate(el=>el===document.activeElement));
+    await page.waitForTimeout(150);
+    assert.equal(keys.slice(before.length),'\x1b[200~'+prompt+'\x1b[201~');
+    await click('[data-edit]');
+    assert.equal(await draft.inputValue(),prompt);
+    await click('[data-edit]');
+    assert.equal(keys.slice(before.length),'\x1b[200~'+prompt+'\x1b[201~');
     await click('[data-recheck]');await panel.waitFor({state:'detached'});await page.waitForTimeout(200);
     assert.equal(rechecks,1);assert.equal(page.url(),address);await page.close();
   }
