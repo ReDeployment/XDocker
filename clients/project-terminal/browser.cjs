@@ -213,7 +213,7 @@ module.exports=async function(browser,get,fallback){
     await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('LAST-ROW'));
     await checkFit();
     assert.equal(await latest.isVisible(),false);
-    await grid.hover();
+    await panel.locator('.xterm-screen').hover();
     await page.mouse.wheel(0,-480);
     await latest.waitFor();
     await page.waitForFunction(()=>!document.querySelector('.xterm-rows').textContent.includes('LAST-ROW'));
@@ -221,7 +221,8 @@ module.exports=async function(browser,get,fallback){
     const handle=await slider.boundingBox();
     assert.ok(handle&&handle.width>0&&handle.height>0);
     await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);
-    await page.mouse.down();await page.mouse.move(handle.x+3,handle.y-800,{steps:8});await page.mouse.up();
+    const track=await panel.locator('.scrollbar.vertical').boundingBox();
+    await page.mouse.down();await page.mouse.move(handle.x+3,track.y+1,{steps:8});await page.mouse.up();
     await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('历史记录-0'));
     macConsole.send(Buffer.from('\r\nNEW-ROW'));
     await page.waitForTimeout(100);
