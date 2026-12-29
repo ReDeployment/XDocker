@@ -106,6 +106,12 @@ function openProjectTerminal(id,trigger){
     <small class="pt-directory"></small></div>
     <p role="status"></p><section hidden><label for="pt-draft">整改提示词</label>
     <textarea id="pt-draft" spellcheck="false"></textarea></section>
+    <div class="pt-approval" hidden>
+      <strong role="status"></strong>
+      <div>核对 XDocker 弹窗中的项目和目录，点击「允许本次连接」。</div>
+      <small role="timer"></small>
+      <button data-cancel>取消连接</button>
+    </div>
     <div class="pt-screen" hidden><div class="pt-host"></div></div>
     <footer><button data-recheck>重新体检</button><span></span><button data-bottom hidden>↓ 回到底部</button><button data-paste hidden>填入对话</button><button data-edit hidden>整改提示词</button><button data-copy hidden>复制提示词</button>
     <button class="primary" data-go>连接中</button></footer>`;
@@ -168,9 +174,32 @@ function openProjectTerminal(id,trigger){
   }
   bottom.onclick=toBottom;
   options([executor]);go.disabled=true;
-  let socket,term,fit,observer,next='locations',timer;
+  const approval=get('.pt-approval'),clock=approval.querySelector('[role=timer]');
+  let socket,term,fit,observer,next='locations',timer,countdown;
+  function stopWaiting(){
+    clearInterval(countdown);clearTimeout(timer);
+    approval.hidden=true;
+    get('[data-recheck]').hidden=false;
+  }
+  function waitForConfirmation(seconds,action){
+    screen.hidden=true;get('[data-recheck]').hidden=true;
+    status.textContent='';approval.hidden=false;
+    approval.querySelector('strong').textContent='请在「'+nodes[station]+'」确认'+(action==='resume'?'恢复会话':'连接');
+    const end=Date.now()+seconds*1000;
+    const tick=()=>{
+      const left=Math.ceil((end-Date.now())/1000);
+      clock.textContent=left>0?'剩余 '+left+' 秒':'正在核对确认结果…';
+    };
+    tick();countdown=setInterval(tick,1000);
+    get('[data-cancel]').onclick=()=>{
+      release();show('已取消本次连接，未发送提示词。',action,'重新请求确认');
+    };
+    timer=setTimeout(()=>{
+      release();show('未收到工作站的确认结果，请检查连接后重试。',action,'重新请求确认');
+    },(seconds+10)*1000);
+  }
   function release(){
-    connected=false;clearTimeout(timer);edit.hidden=paste.hidden=true;edit.textContent='整改提示词';
+    connected=false;stopWaiting();edit.hidden=paste.hidden=true;edit.textContent='整改提示词';
     if(socket){socket.onopen=socket.onclose=socket.onmessage=null;socket.close();socket=null;}
     observer?.disconnect();term?.dispose();term=null;host.replaceChildren();
     bottom.hidden=true;host.classList.remove('pt-history');setPanel(true);
@@ -203,6 +232,8 @@ function openProjectTerminal(id,trigger){
         theme:{background:'#101b30',foreground:'#e4edff',scrollbarSliderBackground:'#8299bd99',scrollbarSliderHoverBackground:'#a4b8d9cc'},
         fontFamily:'Menlo, Consolas, monospace',allowProposedApi:false});
       fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(host);fit.fit();
+      // Measure the initial grid, but only reveal a terminal after attachment.
+      screen.hidden=true;
       if(executor==='codex')enableCodexScrollback(term);
       term.onScroll(updateBottom);
       const encoder=new TextEncoder();
@@ -220,16 +251,17 @@ function openProjectTerminal(id,trigger){
       rows:Math.min(term?.rows||24,150)}));
     let answered=false;
     ws.onmessage=e=>{
-      clearTimeout(timer);
       if(typeof e.data!=='string'){if(connected)term?.write(new Uint8Array(e.data));return;}
+      stopWaiting();
       const msg=JSON.parse(e.data),{state,executors}=msg;answered=true;
       if(state==='locations'){
         nodes=msg.stations;base=msg.defaultStation;
         syncPlace();connect('status');return;
       }
       if(state==='approval'){
-        status.textContent='请在 '+nodes[station]+' 上确认本次终端连接。';
-        answered=false;timer=setTimeout(()=>ws.close(),55000);return;
+        answered=false;
+        waitForConfirmation(Number.isInteger(msg.seconds)&&msg.seconds>0&&msg.seconds<=120?msg.seconds:45,action);
+        return;
       }
       if(station!=='local'&&action==='status'){
         directory=msg.directory||'';entry=msg.entry||'';updateDirectory();
@@ -237,7 +269,7 @@ function openProjectTerminal(id,trigger){
       if(Array.isArray(executors))options(executors);
       if(state==='connected'){
         answered=false;
-        connected=true;edit.hidden=executor==='shell';
+        connected=true;screen.hidden=false;edit.hidden=executor==='shell';
         enableLocations();setPanel(false);
         status.textContent='';
         observer=new ResizeObserver(size);observer.observe(host);term.focus();
@@ -252,7 +284,11 @@ function openProjectTerminal(id,trigger){
         case 'unmapped':
           show('此工作站未确认项目目录，请核对本机项目登记。','status','重新检查');break;
         case 'declined':
-          show('工作站未确认本次连接，草稿已保留。','status','重新连接');break;
+          show('工作站未确认本次连接，草稿已保留。',action,'重新请求确认');break;
+        case 'expired':
+          show('确认已超时。请重新请求确认，并在 Mac 弹窗中允许连接。',action,'重新请求确认');break;
+        case 'approval-error':
+          show('Mac 无法显示确认窗口，请检查本机桌面登录状态后重试。',action,'重新请求确认');break;
         case 'legacy-login':case 'legacy-session':
           show('此项目仍有旧版终端会话，请先在工作站确认并退出旧会话。','status','重新检查');break;
         case 'unavailable':
@@ -272,7 +308,11 @@ function openProjectTerminal(id,trigger){
     ws.onclose=e=>{
       clearTimeout(timer);
       if(!answered){
+        const pending=!approval.hidden;
         release();
+        if(pending&&e.code!==1008){
+          show('等待确认时连接中断。请检查工作站连接后重试。',action,'重新请求确认');return;
+        }
         show(e.code===1008?'无法核实项目或登录状态，请刷新项目后重试。':'终端连接中断，请重试。恢复会话不会重复发送提示词。','status','重试');
       }
     };

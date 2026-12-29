@@ -74,24 +74,69 @@ def screen_state(prefix, engine):
     return ('start', identifier) if state == 'Detached' else ('busy', None)
 
 
+APPROVAL_SECONDS = 45
+APPROVAL_SCRIPT = '''use framework "AppKit"
+use scripting additions
+on run argv
+    set dialogApp to current application's NSApplication's sharedApplication()
+    dialogApp's activateIgnoringOtherApps:true
+    set secondsLeft to (item 2 of argv) as integer
+    try
+        set answer to display dialog (item 1 of argv) with title "XDocker" buttons {"取消", "允许本次连接"} default button "取消" cancel button "取消" giving up after secondsLeft
+        if gave up of answer then return "expired"
+        if button returned of answer is "允许本次连接" then return "allowed"
+    on error number -128
+        return "declined"
+    end try
+    return "declined"
+end run'''
+
+
 async def consent(key, path, engine, action):
     verb = '恢复' if action == 'resume' else '打开'
     message = (f'允许 XDocker {verb} {engine}？\n项目 {key}\n目录 {path}\n'
                '对方可以使用你的本机账号操作终端。仅允许你刚才在管理页发起的请求。')
-    script = '''on run argv
-        set reply to display dialog (item 1 of argv) with title "XDocker" buttons {"取消", "允许本次连接"} default button "取消" cancel button "取消" giving up after 45
-        if gave up of reply then return "no"
-        return button returned of reply
-    end run'''
-    proc = await asyncio.create_subprocess_exec('/usr/bin/osascript', '-e', script, message,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(), 50)
-        return proc.returncode == 0 and out.decode().strip() == '允许本次连接'
+        proc = await asyncio.create_subprocess_exec('/usr/bin/osascript', '-e', APPROVAL_SCRIPT,
+            message, str(APPROVAL_SECONDS), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    except OSError:
+        return 'approval-error'
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), APPROVAL_SECONDS + 5)
+        result = out.strip()
+        if proc.returncode == 0 and result in (b'allowed', b'expired', b'declined'):
+            return result.decode('ascii')
+        return 'approval-error'
+    except asyncio.TimeoutError:
+        return 'expired'
     finally:
         if proc.returncode is None:
-            proc.kill()
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
             await proc.wait()
+
+
+async def confirm_connection(ws, key, path, engine, action):
+    await ws.send_json({'state': 'approval', 'seconds': APPROVAL_SECONDS})
+    # aiohttp processes heartbeat frames inside receive(). Keep reading while
+    # the dialog is open, but reject any actual data or disconnect before approval.
+    incoming = asyncio.create_task(ws.receive())
+    dialog = asyncio.create_task(consent(key, path, engine, action))
+    try:
+        await asyncio.wait((incoming, dialog), return_when=asyncio.FIRST_COMPLETED)
+        if incoming.done() or ws.closed:
+            return False
+        result = dialog.result()
+        if result == 'allowed':
+            return True
+        await ws.send_json({'state': result})
+        return False
+    finally:
+        for task in (incoming, dialog):
+            task.cancel()
+        await asyncio.gather(incoming, dialog, return_exceptions=True)
 
 
 async def terminal(request):
@@ -116,9 +161,7 @@ async def terminal(request):
             return ws
         request.app['active'].add(prefix)
         try:
-            await ws.send_json({'state': 'approval'})
-            if not await consent(key, path, engine, action):
-                await ws.send_json({'state': 'declined'})
+            if not await confirm_connection(ws, key, path, engine, action):
                 return ws
             if (mapping(private_config(CONFIG), data) != (path, programs, entry)
                     or 'xd-' + profile_name(key, path) != prefix or

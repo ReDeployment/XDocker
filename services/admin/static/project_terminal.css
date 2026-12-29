@@ -8,6 +8,10 @@
 #project-terminal small,#project-terminal p{color:#506381;overflow-wrap:anywhere;font-size:13px}
 #project-terminal p{margin:0;background:#f1f6fe;padding:12px 22px}
 #project-terminal p:empty{display:none}
+#project-terminal .pt-approval{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;overflow-wrap:anywhere;line-height:1.6;font-size:14px;color:#506381}
+#project-terminal .pt-approval strong{font-size:18px;color:#15233b}
+#project-terminal .pt-approval [role=timer]{color:#174ec7;font-variant-numeric:tabular-nums}
+#project-terminal:has(.pt-approval:not([hidden])) footer{display:none}
 #project-terminal section{flex:1;min-height:0;padding:18px 22px}
 #project-terminal section:not([hidden]){display:flex;flex-direction:column;gap:10px}
 #project-terminal #pt-draft{flex:1;min-height:0;width:100%;resize:none;padding:14px;font:14px/1.75 system-ui;border:1px solid #bfcde2;border-radius:8px;color:inherit;box-sizing:border-box}
