@@ -73,6 +73,87 @@ function enableCodexScrollback(term){
     return false;
   });
 }
+// Snapshot of the iTerm2 default profile. Only color channels are imported,
+// never the rest of a profile (commands, paths, or credentials).
+const projectTerminalColors=(()=>{
+  const defaults={
+    foreground:'#bbbbbb',background:'#000000',cursor:'#bbbbbb',cursorAccent:'#ffffff',
+    selectionBackground:'#b5d5ff',selectionForeground:'#000000',
+    black:'#000000',red:'#bb0000',green:'#00bb00',yellow:'#bbbb00',
+    blue:'#0000bb',magenta:'#bb00bb',cyan:'#00bbbb',white:'#bbbbbb',
+    brightBlack:'#555555',brightRed:'#ff5555',brightGreen:'#55ff55',brightYellow:'#ffff55',
+    brightBlue:'#5555ff',brightMagenta:'#ff55ff',brightCyan:'#55ffff',brightWhite:'#ffffff'
+  };
+  const fields=new Map([
+    ['Foreground Color','foreground'],['Background Color','background'],
+    ['Cursor Color','cursor'],['Cursor Text Color','cursorAccent'],
+    ['Selection Color','selectionBackground'],['Selected Text Color','selectionForeground']
+  ]);
+  const ansi=['black','red','green','yellow','blue','magenta','cyan','white',
+    'brightBlack','brightRed','brightGreen','brightYellow','brightBlue','brightMagenta','brightCyan','brightWhite'];
+  ansi.forEach((name,i)=>fields.set('Ansi '+i+' Color',name));
+  function luminance(hex){
+    const [r,g,b]=hex.slice(1).match(/../g).map(c=>parseInt(c,16)/255)
+      .map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);
+    return 0.2126*r+0.7152*g+0.0722*b;
+  }
+  function contrast(a,b){
+    const x=luminance(a),y=luminance(b);
+    return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);
+  }
+  function theme(colors){
+    const result={...defaults};
+    if(colors){
+      for(const key of Object.keys(defaults)){
+        if(!Object.hasOwn(colors,key))continue;
+        if(typeof colors[key]!=='string'||!/^#[0-9a-f]{6}$/i.test(colors[key]))throw Error();
+        result[key]=colors[key];
+      }
+      if(!colors.foreground||!colors.background||contrast(result.foreground,result.background)<4.5)throw Error();
+    }
+    const ink=bg=>luminance(bg)>0.179?'#000000':'#ffffff';
+    if(contrast(result.selectionForeground,result.selectionBackground)<4.5)
+      result.selectionForeground=ink(result.selectionBackground);
+    if(contrast(result.cursor,result.background)<3)result.cursor=result.foreground;
+    if(contrast(result.cursorAccent,result.cursor)<4.5)result.cursorAccent=ink(result.cursor);
+    return result;
+  }
+  function muted({foreground,background}){
+    const dim=foreground.replace(/[\da-f]{2}/gi,(v,i)=>{
+      const channel=0.9*parseInt(v,16)+0.1*parseInt(background.slice(i,i+2),16);
+      return Math.round(channel).toString(16).padStart(2,'0');
+    });
+    return contrast(dim,background)>=4.5?dim:foreground;
+  }
+  function dictionary(node){
+    if(node?.localName!=='dict')throw Error();
+    const items=new Map(),children=node.children;
+    for(let i=0;i<children.length;i+=2){
+      if(children[i].localName!=='key'||!children[i+1])throw Error();
+      items.set(children[i].textContent.trim(),children[i+1]);
+    }
+    return items;
+  }
+  function parse(xml){
+    if(/<!ENTITY|<!DOCTYPE[^>]*\[/i.test(xml))throw Error();
+    const root=new DOMParser().parseFromString(xml,'application/xml').documentElement;
+    if(root.localName!=='plist'||root.childElementCount!==1||root.querySelector('parsererror'))throw Error();
+    const colors={};
+    for(const [key,node] of dictionary(root.firstElementChild)){
+      if(!fields.has(key))continue;
+      const channels=dictionary(node);
+      colors[fields.get(key)]='#'+['Red','Green','Blue'].map(channel=>{
+        const value=channels.get(channel+' Component');
+        if(!['real','integer'].includes(value?.localName)||!value.textContent.trim())throw Error();
+        const n=Number(value.textContent);
+        if(!Number.isFinite(n)||n<0||n>1)throw Error();
+        return Math.round(n*255).toString(16).padStart(2,'0');
+      }).join('');
+    }
+    return theme(colors);
+  }
+  return {theme,parse,muted};
+})();
 function openProjectTerminal(id,trigger){
   if(!loggedIn||$('project-terminal'))return;
   const data=serviceHubUI.data,m=projectModels(data).find(row=>row.id===id);
@@ -103,7 +184,13 @@ function openProjectTerminal(id,trigger){
       <label class="pt-choice">执行器<select aria-label="执行器" data-engine disabled></select></label>
       <button data-default disabled>设为默认位置</button>
     </div>
-    <small class="pt-directory"></small></div>
+    <small class="pt-directory"></small>
+    <div class="pt-theme">
+      <span data-theme-name></span>
+      <input type="file" accept=".itermcolors" hidden data-theme-file>
+      <button data-theme-import>导入配色</button><button data-theme-reset hidden>恢复默认</button>
+      <small role="alert" hidden data-theme-error></small>
+    </div></div>
     <p role="status"></p><section hidden><label for="pt-draft">整改提示词</label>
     <textarea id="pt-draft" spellcheck="false"></textarea></section>
     <div class="pt-approval" hidden>
@@ -160,7 +247,7 @@ function openProjectTerminal(id,trigger){
     settings.hidden=!connected;
     settings.setAttribute('aria-expanded',String(expanded));
     settings.textContent=expanded?'收起设置':nodes[station]+' · '+engines[executor]+' ▾';
-    settings.title=expanded?'收起设置':'切换运行位置或执行器';
+    settings.title=expanded?'收起设置':'更改运行位置、执行器或终端配色';
   }
   settings.onclick=()=>setPanel(panel.hidden);
   function updateBottom(){
@@ -176,6 +263,35 @@ function openProjectTerminal(id,trigger){
   options([executor]);go.disabled=true;
   const approval=get('.pt-approval'),clock=approval.querySelector('[role=timer]');
   let socket,term,fit,observer,next='locations',timer,countdown;
+  const themeFile=get('[data-theme-file]'),resetTheme=get('[data-theme-reset]'),themeError=get('[data-theme-error]');
+  let palette;
+  function applyPalette(colors){
+    palette=projectTerminalColors.theme(colors);
+    screen.style.setProperty('--pt-bg',palette.background);
+    screen.style.setProperty('--pt-fg',palette.foreground);
+    screen.style.setProperty('--pt-dim',projectTerminalColors.muted(palette));
+    get('[data-theme-name]').textContent=colors?'自定义配色':'iTerm2 默认配色';
+    resetTheme.hidden=!colors;
+    themeError.hidden=true;
+    if(term)term.options.theme=palette;
+  }
+  try{applyPalette(JSON.parse(saved('palette')||'null'));}catch{applyPalette(null);}
+  get('[data-theme-import]').onclick=()=>themeFile.click();
+  themeFile.onchange=async()=>{
+    const file=themeFile.files[0];
+    themeFile.value='';
+    if(!file)return;
+    try{
+      if(!/\.itermcolors$/i.test(file.name)||file.size>128*1024)throw Error();
+      const colors=projectTerminalColors.parse(await file.text());
+      if(!dialog.open)return;
+      applyPalette(colors);save('palette',JSON.stringify(colors));
+    }catch{
+      themeError.textContent='未更改配色。请选择 128 KB 以内的 XML 格式 .itermcolors 文件，确保文字与背景有足够对比度。';
+      themeError.hidden=false;
+    }
+  };
+  resetTheme.onclick=()=>{applyPalette(null);save('palette','');get('[data-theme-import]').focus();};
   function stopWaiting(){
     clearInterval(countdown);clearTimeout(timer);
     approval.hidden=true;
@@ -228,18 +344,9 @@ function openProjectTerminal(id,trigger){
       try{await loadTerminalLibraries();}catch{return show('终端组件未加载，请重试。','status','重试');}
       if(!dialog.open)return;
       section.hidden=true;screen.hidden=false;go.hidden=true;copy.hidden=true;
-      term=new Terminal({cursorBlink:true,fontSize:14,scrollback:3000,scrollOnEraseInDisplay:executor==='codex',
-        fontFamily:'"MesloLGS NF", Menlo, Consolas, monospace',lineHeight:1.25,minimumContrastRatio:7,
-        theme:{
-          background:'#000000',foreground:'#f3f5f7',cursor:'#ffffff',cursorAccent:'#000000',
-          // Selection replaces the cell background, including inverse headings.
-          selectionForeground:'#ffffff',selectionBackground:'#174679',selectionInactiveBackground:'#263b54',
-          black:'#000000',red:'#ff8585',green:'#73d99a',yellow:'#ffd166',
-          blue:'#79baff',magenta:'#e5a0ff',cyan:'#66d9e8',white:'#dce1e7',
-          brightBlack:'#b9c2cf',brightRed:'#ffa3a3',brightGreen:'#9bf1b8',brightYellow:'#ffe599',
-          brightBlue:'#a3d1ff',brightMagenta:'#f0c2ff',brightCyan:'#9bedf5',brightWhite:'#ffffff',
-          scrollbarSliderBackground:'#8299bd99',scrollbarSliderHoverBackground:'#a4b8d9cc'
-        },allowProposedApi:false});
+      term=new Terminal({cursorBlink:false,fontSize:13,scrollback:3000,scrollOnEraseInDisplay:executor==='codex',
+        fontFamily:'"MesloLGS NF", Menlo, Consolas, monospace',lineHeight:1,minimumContrastRatio:7,
+        drawBoldTextInBrightColors:true,theme:palette,allowProposedApi:false});
       fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(host);fit.fit();
       // Measure the initial grid, but only reveal a terminal after attachment.
       screen.hidden=true;

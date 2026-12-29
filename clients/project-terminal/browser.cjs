@@ -229,8 +229,8 @@ module.exports=async function(browser,get,fallback){
     const latest=panel.locator('[data-bottom]'),grid=panel.locator('.xterm-rows');
     const sent=keys;
     // Exercise xterm's DOM renderer, including SGR 2 as used by Codex.
-    macConsole.send(Buffer.from('\r\n\x1b[0m正文示例\r\n\x1b[2m回退办法\r\n\x1b[0;90m/data/runtime\r\n'+
-      '\x1b[0;33m警告\r\n\x1b[0;31m错误\r\n\x1b[0;7m反色标题\x1b[0m\r\n'));
+    macConsole.send(Buffer.from('\r\n\x1b[0m正文示例\r\n\x1b[2m灰色文字\r\n\x1b[0;90m/data/runtime\r\n'+
+      '\x1b[0;33m警告\r\n\x1b[0;31m错误\r\n\x1b[0;1;2;7m### 回退办法\x1b[0m\r\n\x1b[0;7m反色标题\x1b[0m\r\n'));
     await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('反色标题'));
     const readColors=()=>grid.evaluate(el=>{
       const style=text=>{
@@ -239,13 +239,40 @@ module.exports=async function(browser,get,fallback){
       };
       return {
         background:getComputedStyle(el.closest('.pt-screen')).backgroundColor,
-        text:style('正文示例').color,dim:style('回退办法').color,path:style('/data/runtime').color,
+        text:style('正文示例').color,dim:style('灰色文字').color,path:style('/data/runtime').color,
+        heading:[style('### 回退办法').color,style('### 回退办法').backgroundColor],
         warning:style('警告').color,error:style('错误').color,
         inverse:[style('反色标题').color,style('反色标题').backgroundColor]
       };
     });
     const colors=await readColors();
     assert.equal(colors.background,'rgb(0, 0, 0)');
+    assert.equal(colors.text,'rgb(187, 187, 187)');
+    assert.deepEqual(colors.heading,[colors.background,colors.text]);
+    assert.deepEqual(colors.inverse,colors.heading);
+    // Check actual pixels inside the heading, not just the first span's CSS.
+    async function checkHeading(){
+      const row=grid.locator(':scope > div').filter({hasText:'### 回退办法'});
+      const image=await row.screenshot();
+      const counts=await page.evaluate(async png=>{
+        const img=new Image();
+        img.src='data:image/png;base64,'+png;
+        await img.decode();
+        const canvas=document.createElement('canvas');
+        canvas.width=img.width;canvas.height=img.height;
+        const ctx=canvas.getContext('2d');
+        ctx.drawImage(img,0,0);
+        const data=ctx.getImageData(5,1,80,canvas.height-2).data;
+        let dark=0,light=0;
+        for(let i=0;i<data.length;i+=4){
+          if(data[i]<75)dark++;
+          if(data[i]>160)light++;
+        }
+        return [dark,light];
+      },image.toString('base64'));
+      assert.ok(counts.every(n=>n>30),'heading needs ink and background: '+counts);
+    }
+    await checkHeading();
     const luminance=color=>{
       assert.match(color,/^rgb\(/,'terminal text must be opaque');
       const [r,g,b]=color.match(/\d+/g).map(c=>c/255).map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);
@@ -271,13 +298,39 @@ module.exports=async function(browser,get,fallback){
       const background=await selection.evaluate(el=>getComputedStyle(el).backgroundColor);
       const selected=await readColors();
       assert.equal(selected.inverse[1],background);
-      for(const color of [selected.text,selected.dim,selected.path,selected.warning,selected.error,selected.inverse[0]]){
-        assert.ok((luminance(color)+0.05)/(luminance(background)+0.05)>=7,[color,background].join(' on '));
+      for(const color of [selected.text,selected.dim,selected.path,selected.warning,selected.error,selected.inverse[0],selected.heading[0]]){
+        const a=luminance(color),b=luminance(background);
+        assert.ok((Math.max(a,b)+0.05)/(Math.min(a,b)+0.05)>=7,[color,background].join(' on '));
       }
     }
     await page.mouse.click(first.x+1,first.y+first.height/2);
     await selection.waitFor({state:'detached'});
     assert.deepEqual(await readColors(),colors);
+    await checkHeading();
+    await click('[data-settings]');
+    const upload=xml=>panel.locator('[data-theme-file]').setInputFiles({
+      name:'light.itermcolors',mimeType:'application/xml',buffer:Buffer.from(xml)
+    });
+    const rgb=(key,n)=>'<key>'+key+' Color</key><dict>'+['Red','Green','Blue'].map(c=>
+      '<key>'+c+' Component</key><real>'+n+'</real>').join('')+'</dict>';
+    const theme='<plist version="1.0"><dict>'+rgb('Foreground',0)+rgb('Background',1)+rgb('Ansi 1',0.2)+'</dict></plist>';
+    await upload(theme);
+    await panel.getByText('自定义配色',{exact:true}).waitFor();
+    await click('[data-settings]');
+    await checkFit();
+    const light=await readColors();
+    assert.equal(light.background,'rgb(255, 255, 255)');
+    assert.deepEqual(light.heading,[light.background,'rgb(0, 0, 0)']);
+    assert.equal(light.error,'rgb(51, 51, 51)');
+    await checkHeading();
+    await click('[data-settings]');
+    await upload(theme.replace('>1</real>','>2</real>'));
+    await panel.locator('[data-theme-error]').waitFor();
+    assert.equal(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+    assert.equal(await panel.evaluate(()=>JSON.parse(localStorage.getItem('xdocker.terminal.palette')).background),'#ffffff');
+    await click('[data-theme-reset]');await click('[data-settings]');await checkFit();
+    assert.deepEqual(await readColors(),colors);
+    await panel.locator('.xterm-helper-textarea').focus();
     await checkFit();
     macConsole.send(Buffer.from('\x1b[?1000h\x1b[?1006h\r\n'+
       Array.from({length:180},(_,i)=>'历史记录-'+i+'\r\n').join('')+'LAST-ROW'));
