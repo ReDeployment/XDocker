@@ -308,7 +308,7 @@ function openProjectTerminal(id,trigger){
   bottom.onclick=toBottom;
   options([executor]);go.disabled=true;
   const approval=get('.pt-approval'),clock=approval.querySelector('[role=timer]');
-  let socket,term,fit,observer,next='locations',timer,countdown;
+  let socket,term,fit,observer,next='locations',timer,countdown,settle,deadline;
   const themeFile=get('[data-theme-file]'),resetTheme=get('[data-theme-reset]'),themeError=get('[data-theme-error]');
   let palette,supportsTmux=false;
   function applyPalette(colors){
@@ -363,6 +363,7 @@ function openProjectTerminal(id,trigger){
     },(seconds+10)*1000);
   }
   function release(){
+    clearTimeout(settle);clearTimeout(deadline);
     selection.hidden=true;
     oldSession.hidden=true;
     connected=false;stopWaiting();edit.hidden=paste.hidden=true;edit.textContent='整改提示词';
@@ -416,11 +417,41 @@ function openProjectTerminal(id,trigger){
     if(!dialog.open)return;
     const ws=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/terminal/socket');ws.binaryType='arraybuffer';
     timer=setTimeout(()=>ws.close(),15000);
-    ws.onopen=()=>send(JSON.stringify({id,source,csrf,action:action==='resume-screen'?'resume':action,executor,station,cols:Math.min(term?.cols||80,400),
-      rows:Math.min(term?.rows||24,150)}));
+    // macOS Screen hardcopies lose Unicode. Ask for a taller first repaint,
+    // then let xterm move the extra rows into its ordinary scrollback.
+    let expanded=executor==='codex'&&station!=='local'&&
+      (action==='resume-screen'||(!supportsTmux&&action==='resume'));
+    const rows=Math.min((term?.rows||24)+(expanded?100:0),150);
+    function finishRepaint(){
+      if(socket!==ws||!connected||!expanded)return;
+      clearTimeout(settle);clearTimeout(deadline);
+      expanded=false;
+      size();
+      const buffer=term.buffer.active;
+      let empty=0;
+      while(empty<buffer.baseY&&!buffer.getLine(empty).translateToString(true))empty++;
+      if(empty){
+        const limit=term.options.scrollback;
+        term.options.scrollback=buffer.baseY-empty;
+        term.options.scrollback=limit;
+      }
+      updateBottom();
+      observer.observe(host);
+    }
+    ws.onopen=()=>send(JSON.stringify({id,source,csrf,action:action==='resume-screen'?'resume':action,executor,station,cols:Math.min(term?.cols||80,400),rows}));
     let answered=false,history='';
     ws.onmessage=e=>{
-      if(typeof e.data!=='string'){if(connected)term?.write(new Uint8Array(e.data));return;}
+      if(typeof e.data!=='string'){
+        if(connected){
+          if(expanded)clearTimeout(settle);
+          term.write(new Uint8Array(e.data),()=>{
+            if(expanded&&socket===ws){
+              clearTimeout(settle);settle=setTimeout(finishRepaint,100);
+            }
+          });
+        }
+        return;
+      }
       const msg=JSON.parse(e.data),{state,executors}=msg;
       if(state==='history'&&!connected&&executor==='codex'&&action.startsWith('resume')){
         if(typeof msg.text==='string'&&history.length<1024*1024)history+=msg.text;
@@ -461,7 +492,12 @@ function openProjectTerminal(id,trigger){
           term.write(safe.replaceAll('\n','\r\n')+'\r\n'.repeat(term.rows)+'\x1b[H');
           history='';
         }
-        observer=new ResizeObserver(size);observer.observe(host);term.focus();
+        observer=new ResizeObserver(size);
+        if(expanded){
+          term.resize(term.cols,rows);
+          deadline=setTimeout(finishRepaint,2000);
+        }else observer.observe(host);
+        term.focus();
         return;
       }
       release();

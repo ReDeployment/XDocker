@@ -7,7 +7,7 @@ module.exports=async function(browser,get,fallback){
     page.setDefaultTimeout(5500);
     page.on('pageerror',e=>{console.warn(e);errors.push(e.message)});
     let failOnce=width===320,groupsPending=true,earlySessions=0;
-    let macConsole,macResume=false,hold=false,legacyScreen=false;
+    let macConsole,macResume=false,hold=false,legacyScreen=false,resumeRows=0;
     let state='interactive',macOnline=false,starts=0,keys='',rechecks=0,denied=true;
     await page.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url()),path=u.pathname;
@@ -44,6 +44,7 @@ module.exports=async function(browser,get,fallback){
           assert.equal(data.session,legacyScreen&&!macResume?'screen':'tmux');
           ws.send(JSON.stringify({state:'approval',seconds:45}));macConsole=ws;
           if(!hold){
+            ws.send(JSON.stringify({state:'history',text:'彩色会话首行\n\x1b[6n\n历史末行'}));
             ws.send(JSON.stringify({state:'connected'}));
             ws.send(Buffer.from('\x1b[?1049h› old prompt\r\n› 1. Sign in\r\x1b[2C'));
           }
@@ -61,6 +62,7 @@ module.exports=async function(browser,get,fallback){
             ws.send(JSON.stringify({state:macResume?'start':'interactive',legacyScreen,executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
           }
           if(data.action==='resume'){
+            resumeRows=data.rows;
             assert.ok(legacyScreen||macResume);
             ws.send(JSON.stringify({state:'select-session'}));return;
           }
@@ -191,13 +193,16 @@ module.exports=async function(browser,get,fallback){
     await panel.getByText('恢复旧会话',{exact:true}).click();
     await panel.getByText(/确认恢复旧会话/).waitFor();
     const beforeResume=keys;
-    macConsole.send(JSON.stringify({state:'history',text:'恢复历史第一行\n\x1b[6n\n'+
-      Array.from({length:80},(_,i)=>'恢复历史-'+i).join('\n')}));
+    assert.ok(resumeRows>100&&resumeRows<=150);
     macConsole.send(JSON.stringify({state:'connected'}));
     macConsole.send(Buffer.from('\x1b[?1049h\x1b[3J\x1b[H\x1b[?1000;1006h\x1b[?1002h\x1b[?1003h'));
+    macConsole.send(Buffer.from('\x1b[19B恢复历史第一行\r\n'+
+      Array.from({length:80},(_,i)=>'恢复历史-'+i+'\r\n').join('')));
     macConsole.send(Buffer.from('\x1b[1;7m### 回退办法\x1b[0m\r\n\x1b[1m特别说明\x1b[0m\r\n\x1b[2m/data/backups/a.md\x1b[0m\r\n'));
-    await panel.locator('.xterm-rows .pt-path').waitFor();
-    const ink=await panel.locator('.xterm-rows').evaluate(el=>[...el.children].slice(0,3).map(row=>
+    macConsole.send(Buffer.from('\x1b['+resumeRows+';1H› '));
+    await panel.locator('.pt-history .xterm-rows .pt-path').waitFor();
+    await checkFit();
+    const ink=await panel.locator('.xterm-rows').evaluate(el=>[...el.children].filter(row=>/回退办法|特别说明|backups/.test(row.textContent)).map(row=>
       [...new Set([...row.querySelectorAll('span')].filter(s=>s.textContent.trim()).map(s=>getComputedStyle(s).color))]));
     assert.deepEqual(ink,[['rgb(255, 222, 151)'],['rgb(255, 117, 151)'],['rgb(136, 239, 139)']]);
     const resumedRows=panel.locator('.xterm-rows'),resumedSlider=panel.locator('.scrollbar.vertical .slider');
@@ -257,6 +262,11 @@ module.exports=async function(browser,get,fallback){
     assert.equal(keys,priorKeys);
     hold=false;
     await retry.click();
+    await panel.locator('.pt-history .xterm-screen').hover();
+    await page.mouse.wheel(0,-480);
+    await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('彩色会话首行'));
+    await panel.locator('[data-bottom]').click();
+    assert.equal(keys,priorKeys);
     await click('[data-edit]');
     const fill=panel.getByRole('button',{name:'填入 Codex',exact:true});
     await fill.waitFor();
