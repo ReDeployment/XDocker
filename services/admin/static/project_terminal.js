@@ -73,6 +73,19 @@ function enableCodexScrollback(term){
     return false;
   });
 }
+// Screen can discard RGB while retaining bold and inverse attributes.
+// Annotate visible rows only. Never rewrite the PTY stream or copied text.
+function highlightScreenRows(term){
+  const rows=term.element.querySelector('.xterm-rows')?.children;
+  if(!rows)return;
+  term.onRender(({start,end})=>{
+    for(let i=start;i<=end&&i<rows.length;i++){
+      const row=rows[i],text=row.textContent.trim();
+      row.classList.toggle('pt-heading',/^#{1,6}\s/u.test(text));
+      row.classList.toggle('pt-path',/^(?:~|\.{1,2})?\/[^\s/]+\/\S*$/u.test(text));
+    }
+  });
+}
 // Snapshot of the iTerm2 default profile. Only color channels are imported,
 // never the rest of a profile (commands, paths, or credentials).
 const projectTerminalColors=(()=>{
@@ -266,9 +279,10 @@ function openProjectTerminal(id,trigger){
   const approval=get('.pt-approval'),clock=approval.querySelector('[role=timer]');
   let socket,term,fit,observer,next='locations',timer,countdown;
   const themeFile=get('[data-theme-file]'),resetTheme=get('[data-theme-reset]'),themeError=get('[data-theme-error]');
-  let palette;
+  let palette,supportsTmux=false;
   function applyPalette(colors){
     palette=projectTerminalColors.theme(colors);
+    screen.classList.toggle('pt-default',!colors);
     screen.style.setProperty('--pt-bg',palette.background);
     screen.style.setProperty('--pt-fg',palette.foreground);
     screen.style.setProperty('--pt-dim',projectTerminalColors.muted(palette));
@@ -388,11 +402,15 @@ function openProjectTerminal(id,trigger){
         return;
       }
       if(station!=='local'&&action==='status'){
+        supportsTmux=Object.hasOwn(msg,'legacyScreen');
         directory=msg.directory||'';entry=msg.entry||'';updateDirectory();
       }
       if(Array.isArray(executors))options(executors);
       if(state==='connected'){
         answered=false;
+        const legacy=station!=='local'&&executor==='codex'&&(!supportsTmux||action==='resume-screen');
+        host.classList.toggle('pt-legacy',legacy);
+        if(legacy)highlightScreenRows(term);
         connected=true;screen.hidden=false;edit.hidden=executor==='shell';
         enableLocations();setPanel(false);
         status.textContent='';

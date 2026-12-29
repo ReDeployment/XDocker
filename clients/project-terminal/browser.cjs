@@ -190,7 +190,13 @@ module.exports=async function(browser,get,fallback){
     await panel.getByText('新建彩色会话',{exact:true}).waitFor();
     await panel.getByText('恢复旧会话',{exact:true}).click();
     await panel.getByText(/确认恢复旧会话/).waitFor();
-    await click('[data-cancel]');
+    macConsole.send(JSON.stringify({state:'connected'}));
+    macConsole.send(Buffer.from('\x1b[1;7m### 回退办法\x1b[0m\r\n\x1b[1m特别说明\x1b[0m\r\n\x1b[2m/data/backups/a.md\x1b[0m\r\n'));
+    await panel.locator('.xterm-rows .pt-path').waitFor();
+    const ink=await panel.locator('.xterm-rows').evaluate(el=>[...el.children].slice(0,3).map(row=>
+      [...new Set([...row.querySelectorAll('span')].filter(s=>s.textContent.trim()).map(s=>getComputedStyle(s).color))]));
+    assert.deepEqual(ink,[['rgb(255, 222, 151)'],['rgb(255, 117, 151)'],['rgb(136, 239, 139)']]);
+    await click('[data-settings]');
     await place.selectOption('local');
     await panel.getByText('恢复会话',{exact:true}).waitFor();
     macResume=true;
