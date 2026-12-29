@@ -11,8 +11,14 @@
 #project-terminal section{flex:1;min-height:0;padding:18px 22px}
 #project-terminal section:not([hidden]){display:flex;flex-direction:column;gap:10px}
 #project-terminal #pt-draft{flex:1;min-height:0;width:100%;resize:none;padding:14px;font:14px/1.75 system-ui;border:1px solid #bfcde2;border-radius:8px;color:inherit;box-sizing:border-box}
-#project-terminal .pt-screen{background:#101b30;padding:12px;flex:1;min-height:0;overflow:hidden}
-#project-terminal .xterm{height:100%}
+#project-terminal .pt-screen{background:#101b30;padding:12px;flex:1;min-height:0;min-width:0;overflow:hidden;overscroll-behavior:contain}
+/* FitAddon measures the parent's border box. Keep padding outside the host. */
+#project-terminal .pt-host,#project-terminal .xterm{height:100%;min-width:0}
+#project-terminal .pt-host{width:100%}
+#project-terminal .pt-history .xterm .scrollbar.vertical{opacity:1;pointer-events:auto;z-index:11}
+#project-terminal [data-bottom]{color:#174ec7;border-color:#c1d3ff}
+#project-terminal [data-settings]{font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:46%}
+#project-terminal #pt-options{min-width:0}
 #project-terminal [hidden]{display:none!important}
 #project-terminal .xterm textarea{padding:0;border:none;min-height:0}
 #project-terminal [data-close]{font-size:22px;line-height:1;padding:6px 12px}
@@ -35,10 +41,15 @@
 #project-terminal .pt-locations .pt-choice{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0;gap:6px}
 #project-terminal .pt-locations select{width:100%}
 #project-terminal [data-default]{height:40px;padding:0 12px}
-#project-terminal .pt-directory{padding:0 22px 12px}
-#project-terminal header{padding-block:12px}
+#project-terminal .pt-directory{display:block;padding:0 22px 12px}
+#project-terminal header,#project-terminal footer{padding-block:8px;flex:none}
 #project-terminal [data-paste]{background:#215ae8;color:white}
 @media(max-width:650px){
+  #project-terminal .pt-screen{padding:6px}
+  #project-terminal header:has([data-settings]:not([hidden])) small{display:none}
+  #project-terminal h2{font-size:15px;margin:0}
+  #project-terminal [data-settings]{padding-inline:6px;font-size:12px}
+  #project-terminal footer [data-bottom]{font-size:12px}
   #project-terminal .pt-locations{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:8px 12px;gap:8px}
   #project-terminal .pt-locations .pt-choice{order:0}
   #project-terminal .pt-directory{padding:0 12px 8px}
