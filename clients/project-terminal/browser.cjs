@@ -240,7 +240,7 @@ module.exports=async function(browser,get,fallback){
     repaint();
     await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('实时回答'));
     assert.equal(await panel.locator('.pt-history').count(),0);
-    await resumedRows.hover();
+    await panel.locator('.xterm-screen').hover();
     await page.mouse.wheel(0,-400);
     await page.waitForTimeout(250);
     assert.equal(keys.slice(beforeResume.length),'\x1b[5~');
@@ -265,7 +265,7 @@ module.exports=async function(browser,get,fallback){
     await click('[data-insert]');
     await message.waitFor({state:'hidden'});
     await panel.locator('[data-settings]').focus();
-    await resumedRows.click();
+    await panel.locator('.xterm-screen').click();
     assert.ok(await panel.locator('.xterm-helper-textarea').evaluate(el=>el===document.activeElement));
     await page.keyboard.type('abc');
     await page.keyboard.insertText('你好');
