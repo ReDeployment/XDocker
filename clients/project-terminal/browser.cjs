@@ -7,7 +7,7 @@ module.exports=async function(browser,get,fallback){
     page.setDefaultTimeout(5500);
     page.on('pageerror',e=>{console.warn(e);errors.push(e.message)});
     let failOnce=width===320,groupsPending=true,earlySessions=0;
-    let macConsole,macResume=false,hold=false;
+    let macConsole,macResume=false,hold=false,legacyScreen=false;
     let state='interactive',macOnline=false,starts=0,keys='',rechecks=0,denied=true;
     await page.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url()),path=u.pathname;
@@ -40,6 +40,15 @@ module.exports=async function(browser,get,fallback){
       ws.onMessage(raw=>{
         if(typeof raw!=='string'){keys+=raw.toString();return}
         const data=JSON.parse(raw);
+        if(data.session){
+          assert.equal(data.session,legacyScreen&&!macResume?'screen':'tmux');
+          ws.send(JSON.stringify({state:'approval',seconds:45}));macConsole=ws;
+          if(!hold){
+            ws.send(JSON.stringify({state:'connected'}));
+            ws.send(Buffer.from('\x1b[?1049h› old prompt\r\n› 1. Sign in\r\x1b[2C'));
+          }
+          return;
+        }
         if(!data.action)return;
         assert.equal(data.csrf,'test');assert.equal(data.source,src);assert.equal(data.id,'court');
         assert.equal(data.prompt,undefined);assert.equal(data.directory,undefined);
@@ -49,7 +58,11 @@ module.exports=async function(browser,get,fallback){
         if(data.station==='mac'){
           if(!macOnline){ws.send(JSON.stringify({state:'offline'}));return;}
           if(data.action==='status'){
-            ws.send(JSON.stringify({state:macResume?'start':'interactive',executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
+            ws.send(JSON.stringify({state:macResume?'start':'interactive',legacyScreen,executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
+          }
+          if(data.action==='resume'){
+            assert.ok(legacyScreen||macResume);
+            ws.send(JSON.stringify({state:'select-session'}));return;
           }
           assert.equal(data.action,macResume?'resume':'open');
           ws.send(JSON.stringify({state:'approval',seconds:45}));
@@ -172,8 +185,30 @@ module.exports=async function(browser,get,fallback){
     assert.equal(await place.inputValue(),'local');
     await place.selectOption('');
     await panel.getByText('打开 Shell',{exact:true}).waitFor();
-    macResume=true;hold=true;
+    legacyScreen=true;hold=true;
     await choice.selectOption('codex');
+    await panel.getByText('新建彩色会话',{exact:true}).waitFor();
+    await panel.getByText('恢复旧会话',{exact:true}).click();
+    await panel.getByText(/确认恢复旧会话/).waitFor();
+    macConsole.send(JSON.stringify({state:'connected'}));
+    macConsole.send(Buffer.from('\x1b[1;7m### 回退办法\x1b[0m\r\n\x1b[1m特别说明\x1b[0m\r\n\x1b[2m/data/backups/a.md\x1b[0m\r\n'));
+    await panel.locator('.xterm-rows .pt-path').waitFor();
+    const ink=await panel.locator('.xterm-rows').evaluate(el=>[...el.children].slice(0,3).map(row=>
+      [...new Set([...row.querySelectorAll('span')].filter(s=>s.textContent.trim()).map(s=>getComputedStyle(s).color))]));
+    assert.deepEqual(ink,[['rgb(255, 222, 151)'],['rgb(255, 117, 151)'],['rgb(136, 239, 139)']]);
+    await click('[data-settings]');
+    await place.selectOption('local');
+    await panel.getByText('恢复会话',{exact:true}).waitFor();
+    macResume=true;
+    await place.selectOption('');
+    await panel.getByText('恢复旧会话',{exact:true}).waitFor();
+    await panel.getByText('恢复彩色会话',{exact:true}).click();
+    await panel.getByText(/确认恢复会话/).waitFor();
+    await click('[data-cancel]');
+    legacyScreen=false;
+    await place.selectOption('local');
+    await panel.getByText('恢复会话',{exact:true}).waitFor();
+    await place.selectOption('');
     await panel.getByText('恢复会话',{exact:true}).waitFor();
     assert.equal(await draft.inputValue(),'mac draft');
     const boxes=await panel.locator('.pt-locations select').evaluateAll(nodes=>nodes.map(n=>[n.offsetTop,n.offsetHeight]));
@@ -284,6 +319,11 @@ module.exports=async function(browser,get,fallback){
     assert.ok(luminance(colors.text)>luminance(colors.dim));
     assert.equal(new Set([colors.warning,colors.error,colors.text,colors.dim]).size,4);
     assert.ok((luminance(colors.inverse[1])+0.05)/(luminance(colors.inverse[0])+0.05)>=7);
+    macConsole.send(Buffer.from('\x1b[38;2;255;222;151m标题\x1b[0m \x1b[38;2;255;117;151m重点\x1b[0m \x1b[38;2;136;239;139m路径\x1b[0m\r\n'));
+    await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('标题 重点 路径'));
+    const rgbText=await grid.locator(':scope > div').filter({hasText:'标题 重点 路径'}).evaluate(row=>
+      [...row.querySelectorAll('span')].filter(el=>el.textContent.trim()).map(el=>getComputedStyle(el).color));
+    assert.deepEqual([...new Set(rgbText)],['rgb(255, 222, 151)','rgb(255, 117, 151)','rgb(136, 239, 139)']);
     // Drag over dim text, ANSI colors and an inverse heading together.
     const rowBox=text=>grid.locator(':scope > div').filter({hasText:text}).boundingBox();
     const first=await rowBox('正文示例'),last=await rowBox('反色标题');

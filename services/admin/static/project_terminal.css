@@ -31,6 +31,18 @@
   background-color:var(--pt-fg);
   color:var(--pt-bg)!important;
 }
+/* Only the legacy Mac Codex stream needs fallback colors. Preserve explicit
+   foregrounds, selection, custom palettes, and the terminal cursor. */
+#project-terminal .pt-default .pt-legacy .xterm-rows .xterm-bold:not(.xterm-decoration-top,.xterm-cursor,[class*="xterm-fg-"],[class*="xterm-bg-"],[style*="color:"]){
+  color:#ff7597;
+}
+#project-terminal .pt-default .pt-legacy .xterm-rows .pt-heading .xterm-bg-257:not(.xterm-decoration-top,.xterm-cursor){
+  background-color:var(--pt-bg);
+  color:#ffde97!important;
+}
+#project-terminal .pt-default .pt-legacy .xterm-rows .pt-path span:not(.xterm-decoration-top,.xterm-cursor,[class*="xterm-fg-"],[class*="xterm-bg-"],[style*="color:"]){
+  color:#88ef8b;
+}
 /* FitAddon measures the parent's border box. Keep padding outside the host. */
 #project-terminal .pt-host,#project-terminal .xterm{height:100%;min-width:0}
 #project-terminal .pt-host{width:100%}
@@ -52,6 +64,7 @@
   #project-terminal [data-full],#project-terminal footer span{display:none}
   #project-terminal footer{justify-content:space-between}
   #project-terminal footer:has([data-paste]:not([hidden])){display:grid;grid-template-columns:1fr 1fr}
+  #project-terminal footer:has([data-old]:not([hidden])){display:grid;grid-template-columns:1fr 1fr}
   #project-terminal footer [data-paste]{grid-column:2;grid-row:2}
   #project-terminal footer [data-edit]{grid-column:1;grid-row:2}
 }
