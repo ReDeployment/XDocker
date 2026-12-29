@@ -39,6 +39,40 @@ function loadTerminalLibraries(){
   }
   return terminalLibraries;
 }
+function enableCodexScrollback(term){
+  // The PTY is already inside screen/tmux. Its outer alternate screen would
+  // disable xterm scrollback for the whole connection. Keep the browser on
+  // its normal buffer without changing modes on the workstation.
+  for(const final of ['h','l']){
+    term.parser.registerCsiHandler({prefix:'?',final},params=>
+      params.length===1&&[47,1047,1049].includes(params[0]));
+  }
+  // Some clients request mouse reporting. Never send a wheel as cursor keys
+  // or mouse packets to the composer. Keep fractional trackpad motion.
+  let remainder=0;
+  const element=term.element;
+  element.addEventListener('wheel',event=>{
+    if(event.ctrlKey||!event.deltaY)return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rowHeight=element.clientHeight/term.rows;
+    if(!rowHeight)return;
+    const scale=event.deltaMode===1?1:event.deltaMode===2?term.rows:1/rowHeight;
+    remainder+=event.deltaY*scale;
+    const rows=Math.trunc(remainder);
+    remainder-=rows;
+    if(rows)term.scrollLines(rows);
+  },{capture:true,passive:false});
+  term.attachCustomKeyEventHandler(event=>{
+    if(!event.shiftKey||!['PageUp','PageDown','End'].includes(event.key))return true;
+    event.preventDefault();
+    if(event.type==='keydown'){
+      if(event.key==='End')term.scrollToBottom();
+      else term.scrollPages(event.key==='PageUp'?-1:1);
+    }
+    return false;
+  });
+}
 function openProjectTerminal(id,trigger){
   if(!loggedIn||$('project-terminal'))return;
   const data=serviceHubUI.data,m=projectModels(data).find(row=>row.id===id);
@@ -61,17 +95,19 @@ function openProjectTerminal(id,trigger){
   dialog.id='project-terminal';dialog.setAttribute('aria-labelledby','pt-title');
   dialog.innerHTML=`<header><div><h2 id="pt-title">${esc(m.p.name)} · AI 执行器</h2>
     <small>${esc(m.workspace)}</small></div>
+    <button data-settings hidden aria-expanded="false" aria-controls="pt-options"></button>
     <button data-full aria-label="最大化">最大化</button><button data-close aria-label="关闭终端">×</button></header>
+    <div id="pt-options">
     <div class="pt-locations">
       <label class="pt-choice">运行位置<select aria-label="运行位置" data-station disabled></select></label>
       <label class="pt-choice">执行器<select aria-label="执行器" data-engine disabled></select></label>
       <button data-default disabled>设为默认位置</button>
     </div>
-    <small class="pt-directory"></small>
+    <small class="pt-directory"></small></div>
     <p role="status"></p><section hidden><label for="pt-draft">整改提示词</label>
     <textarea id="pt-draft" spellcheck="false"></textarea></section>
-    <div class="pt-screen" hidden></div>
-    <footer><button data-recheck>重新体检</button><span></span><button data-paste hidden>填入对话</button><button data-edit hidden>整改提示词</button><button data-copy hidden>复制提示词</button>
+    <div class="pt-screen" hidden><div class="pt-host"></div></div>
+    <footer><button data-recheck>重新体检</button><span></span><button data-bottom hidden>↓ 回到底部</button><button data-paste hidden>填入对话</button><button data-edit hidden>整改提示词</button><button data-copy hidden>复制提示词</button>
     <button class="primary" data-go>连接中</button></footer>`;
   document.body.append(dialog);
   const get=s=>dialog.querySelector(s), draft=get('textarea'),screen=get('.pt-screen'),go=get('[data-go]'),
@@ -112,12 +148,32 @@ function openProjectTerminal(id,trigger){
     }));
   }
   const edit=get('[data-edit]');
+  const host=get('.pt-host'),bottom=get('[data-bottom]'),settings=get('[data-settings]'),panel=get('#pt-options');
+  function setPanel(expanded){
+    panel.hidden=!expanded;
+    settings.hidden=!connected;
+    settings.setAttribute('aria-expanded',String(expanded));
+    settings.textContent=expanded?'收起设置':nodes[station]+' · '+engines[executor]+' ▾';
+    settings.title=expanded?'收起设置':'切换运行位置或执行器';
+  }
+  settings.onclick=()=>setPanel(panel.hidden);
+  function updateBottom(){
+    const buffer=term?.buffer.active;
+    host.classList.toggle('pt-history',!!buffer?.baseY);
+    bottom.hidden=!connected||screen.hidden||!buffer||buffer.viewportY>=buffer.baseY;
+  }
+  function toBottom(){
+    term.scrollToBottom();
+    term.focus();
+  }
+  bottom.onclick=toBottom;
   options([executor]);go.disabled=true;
   let socket,term,fit,observer,next='locations',timer;
   function release(){
     connected=false;clearTimeout(timer);edit.hidden=paste.hidden=true;edit.textContent='整改提示词';
     if(socket){socket.onopen=socket.onclose=socket.onmessage=null;socket.close();socket=null;}
-    observer?.disconnect();term?.dispose();term=null;screen.replaceChildren();
+    observer?.disconnect();term?.dispose();term=null;host.replaceChildren();
+    bottom.hidden=true;host.classList.remove('pt-history');setPanel(true);
   }
   function show(message,action,label){
     enableLocations();paste.hidden=true;
@@ -128,7 +184,8 @@ function openProjectTerminal(id,trigger){
   function send(value){if(socket?.readyState===1)socket.send(value);}
   function size(){
     if(!connected||!term||screen.hidden)return;
-    fit.fit();
+    if(!host.clientHeight||!host.clientWidth)return;
+    fit.fit();updateBottom();
     send(JSON.stringify({cols:Math.min(term.cols,400),rows:Math.min(term.rows,150)}));
   }
   async function connect(action){
@@ -142,9 +199,12 @@ function openProjectTerminal(id,trigger){
       try{await loadTerminalLibraries();}catch{return show('终端组件未加载，请重试。','status','重试');}
       if(!dialog.open)return;
       section.hidden=true;screen.hidden=false;go.hidden=true;copy.hidden=true;
-      term=new Terminal({cursorBlink:true,fontSize:14,scrollback:3000,theme:{background:'#101b30',foreground:'#e4edff'},
+      term=new Terminal({cursorBlink:true,fontSize:14,scrollback:3000,scrollOnEraseInDisplay:executor==='codex',
+        theme:{background:'#101b30',foreground:'#e4edff',scrollbarSliderBackground:'#8299bd99',scrollbarSliderHoverBackground:'#a4b8d9cc'},
         fontFamily:'Menlo, Consolas, monospace',allowProposedApi:false});
-      fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(screen);fit.fit();
+      fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(host);fit.fit();
+      if(executor==='codex')enableCodexScrollback(term);
+      term.onScroll(updateBottom);
       const encoder=new TextEncoder();
       term.onData(data=>{
         if(!connected)return;
@@ -178,9 +238,9 @@ function openProjectTerminal(id,trigger){
       if(state==='connected'){
         answered=false;
         connected=true;edit.hidden=executor==='shell';
-        enableLocations();
+        enableLocations();setPanel(false);
         status.textContent='';
-        observer=new ResizeObserver(size);observer.observe(screen);term.focus();
+        observer=new ResizeObserver(size);observer.observe(host);term.focus();
         return;
       }
       release();
@@ -241,6 +301,7 @@ function openProjectTerminal(id,trigger){
   function toggleDraft(){
     const editing=section.hidden;
     section.hidden=copy.hidden=paste.hidden=!editing;screen.hidden=editing;
+    updateBottom();
     edit.textContent=editing?'返回对话':'整改提示词';
     if(editing){
       paste.textContent='填入 '+engines[executor];
@@ -277,7 +338,7 @@ function openProjectTerminal(id,trigger){
     // One binary message (< 32 KiB), with no Enter keystroke or raw paste fallback.
     // Preserve LF inside the paste, never turn newlines into carriage returns.
     socket.send(new TextEncoder().encode('\x1b[200~'+draft.value+'\x1b[201~'));
-    toggleDraft();
+    toggleDraft();toBottom();
     status.textContent='请在 '+engines[executor]+' 中核对提示词，按回车发送。';
   };
   go.onclick=()=>connect(next);

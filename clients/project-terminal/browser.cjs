@@ -56,7 +56,7 @@ module.exports=async function(browser,get,fallback){
           if(denied){denied=false;ws.send(JSON.stringify({state:'declined'}));return}
           macConsole=ws;
           ws.send(JSON.stringify({state:'connected'}));
-          ws.send(Buffer.from('› old prompt\r\n› 1. Sign in\r\x1b[2C'));return;
+          ws.send(Buffer.from('\x1b[?1049h› old prompt\r\n› 1. Sign in\r\x1b[2C'));return;
         }
         assert.equal(data.station,'local');
         const executors=['codex','claude','shell'];
@@ -92,6 +92,14 @@ module.exports=async function(browser,get,fallback){
     const draft=panel.locator('#pt-draft');
     const place=panel.getByRole('combobox',{name:'运行位置'});
     const choice=panel.getByRole('combobox',{name:'执行器'});
+    async function checkFit(){
+      await page.waitForFunction(()=>{
+        const rect=s=>document.querySelector('#project-terminal '+s).getBoundingClientRect();
+        const host=rect('.pt-host'),grid=rect('.xterm-screen'),last=rect('.xterm-rows > :last-child');
+        return grid.height>0&&grid.right<=host.right+1&&last.height>0&&last.bottom<=host.bottom+1&&
+          grid.bottom<=host.bottom+1&&host.bottom<=rect('footer').top&&rect('footer').bottom<=innerHeight+1;
+      });
+    }
     await panel.getByText('打开 Codex',{exact:true}).click();
     await panel.locator('.xterm').waitFor();await panel.locator('[data-edit]').waitFor();
     assert.equal(starts,1);assert.equal(await draft.isVisible(),false);
@@ -99,6 +107,8 @@ module.exports=async function(browser,get,fallback){
     const dims=await panel.evaluate(el=>[el.clientWidth,el.scrollWidth,el.querySelector('.pt-screen').getBoundingClientRect().top-el.querySelector('header').getBoundingClientRect().bottom,el.querySelector('footer').getBoundingClientRect().bottom]);
     console.log(width,'drawer width, scroll width, notice height, footer bottom',dims);
     assert.equal(dims[0],dims[1]);assert.ok(dims[3]<=801);
+    assert.ok(dims[2]<2);
+    await checkFit();
     await page.keyboard.type('abc');await page.waitForTimeout(150);
     assert.ok(keys.includes('abc'));assert.ok(!keys.includes(src));
     await click('[data-edit]');assert.ok((await draft.inputValue()).includes(src));
@@ -130,6 +140,7 @@ module.exports=async function(browser,get,fallback){
     await click('[data-close]');await click('[data-pc-terminal]');
     await panel.getByText('恢复会话',{exact:true}).click();await panel.locator('[data-edit]').waitFor();
     assert.equal(starts,2);
+    await click('[data-settings]');
     await place.selectOption('mac');
     await panel.getByText(/未连接/).waitFor();
     assert.equal(starts,2);assert.equal(await draft.isVisible(),false);
@@ -194,6 +205,41 @@ module.exports=async function(browser,get,fallback){
     assert.ok(await panel.locator('.xterm-helper-textarea').evaluate(el=>el===document.activeElement));
     await page.waitForTimeout(150);
     assert.equal(keys.slice(before.length),'\x1b[200~'+prompt+'\x1b[201~');
+    await checkFit();
+    const latest=panel.locator('[data-bottom]'),grid=panel.locator('.xterm-rows');
+    const sent=keys;
+    macConsole.send(Buffer.from('\x1b[?1000h\x1b[?1006h\r\n'+
+      Array.from({length:180},(_,i)=>'历史记录-'+i+'\r\n').join('')+'LAST-ROW'));
+    await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('LAST-ROW'));
+    await checkFit();
+    assert.equal(await latest.isVisible(),false);
+    await panel.locator('.xterm-screen').hover();
+    await page.mouse.wheel(0,-480);
+    await latest.waitFor();
+    await page.waitForFunction(()=>!document.querySelector('.xterm-rows').textContent.includes('LAST-ROW'));
+    const slider=panel.locator('.scrollbar.vertical .slider');
+    const handle=await slider.boundingBox();
+    assert.ok(handle&&handle.width>0&&handle.height>0);
+    await page.mouse.move(handle.x+handle.width/2,handle.y+handle.height/2);
+    const track=await panel.locator('.scrollbar.vertical').boundingBox();
+    await page.mouse.down();await page.mouse.move(handle.x+3,track.y+1,{steps:8});await page.mouse.up();
+    await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('历史记录-0'));
+    macConsole.send(Buffer.from('\r\nNEW-ROW'));
+    await page.waitForTimeout(100);
+    assert.ok((await grid.textContent()).includes('历史记录-0'));
+    await latest.click();
+    await page.waitForFunction(()=>document.querySelector('.xterm-rows').textContent.includes('NEW-ROW'));
+    await latest.waitFor({state:'hidden'});
+    await page.keyboard.press('Shift+PageUp');
+    await latest.waitFor();
+    await page.keyboard.press('Shift+End');
+    await latest.waitFor({state:'hidden'});
+    await click('[data-settings]');await checkFit();
+    await click('[data-settings]');await checkFit();
+    if(width>650){await click('[data-full]');await checkFit();await click('[data-full]');}
+    await page.setViewportSize({width,height:560});await checkFit();
+    await page.setViewportSize({width,height:800});await checkFit();
+    assert.equal(keys,sent,'scrolling must not send input to the program');
     await click('[data-edit]');
     assert.equal(await draft.inputValue(),prompt);
     await click('[data-edit]');
