@@ -568,7 +568,7 @@ function openProjectTerminal(id,trigger){
     if(!['locations','probe'].includes(action)&&!Object.hasOwn(nodes,station)){
       show('已保存的位置不在工作站列表中，请重新选择。','locations','刷新位置');return;
     }
-    let lastGrid='',lastEnter=-Infinity;
+    let lastGrid='',lastEnter=-Infinity,initialized=false;
     const mainCodex=shared&&executor==='codex';
     // Read only the live footer, never scrollback or the user's selection.
     function updatePhase(){
@@ -579,6 +579,7 @@ function openProjectTerminal(id,trigger){
         if(row)lines.unshift(row);
       }
       const footer=lines.join('\n');
+      if(/for agents|% (?:left|context)|tokens left|^(?:GPT-|o\d)[^\n]*·/im.test(footer))initialized=true;
       if(/enter (?:to )?(?:submit|confirm|select)|^›\s*\d+[.)]\s/im.test(footer)){
         lastEnter=-Infinity;
         setPhase('等待选择');
@@ -586,10 +587,11 @@ function openProjectTerminal(id,trigger){
         setPhase('正在启动');
       }else if(/^[•·]\s*.+esc to interrupt/im.test(footer)){
         setPhase('正在处理');
-      }else if(!footer||(/OpenAI Codex|for shortcuts|正在重试一次/i.test(footer)&&
-        !/ · [/~]|for agents|% (?:left|context)|tokens left/i.test(footer)&&starting)){
-        // The welcome animation already has a prompt before initialization.
+      }else if(!footer){
         return;
+      }else if(!initialized&&/OpenAI Codex|正在重试一次|[\u2801-\u28ff]{3}|for shortcuts/i.test(footer)){
+        // The welcome animation already has a prompt before initialization.
+        setPhase('正在启动');
       }else if(/^›(?:\s|$)/m.test(footer)||/for shortcuts/i.test(footer)){
         setPhase('可以输入');
       }else if(!/OpenAI Codex|正在重试一次/i.test(footer)){
@@ -604,12 +606,15 @@ function openProjectTerminal(id,trigger){
         if(data==='\r'||data==='\n')return true;
         const text=data.replace(/^\x1b\[200~([\s\S]*)\x1b\[201~$/,'$1');
         if(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text))return false;
-        if(composer.hidden)get('[data-compose]').click();
+        if(composer.hidden){
+          get('[data-compose]').click();
+          message.setSelectionRange(message.value.length,message.value.length);
+        }
         message.setRangeText(text.replace(/\r\n?/g,'\n'),message.selectionStart,message.selectionEnd,'end');
         message.oninput();
         return true;
       }
-      if(data==='\r'&&phase.textContent==='可以输入'){
+      if(data==='\r'&&['可以输入','正在处理'].includes(phase.textContent)){
         const now=performance.now();
         if(now-lastEnter<800)return true;
         lastEnter=now;

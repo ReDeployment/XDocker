@@ -49,7 +49,7 @@ module.exports=async function(browser,get,fallback){
           assert.equal(data.action,requested!=='codex'||masterState==='interactive'?'open':'resume');
           ws.send(JSON.stringify({state:'approval',seconds:45}));
           ws.send(JSON.stringify({state:'connected'}));
-          ws.send(Buffer.from('\x1b[?2004h› '));
+          ws.send(Buffer.from('\x1b[?2004h'+(requestedTools==='full'?'OpenAI Codex\r\n› Ask Codex to do anything\r\n? for shortcuts':'› ')));
           masterState='start';return;
         }
         if(data.session){
@@ -524,7 +524,8 @@ module.exports=async function(browser,get,fallback){
     const fullTools=panel.locator('[data-full-tools]'),phase=panel.locator('[data-phase]');
     assert.ok(await fullTools.isVisible()&&!await fullTools.isChecked());
     await fullTools.check();
-    await click('[data-go]');await panel.getByText('可以输入',{exact:true}).waitFor();
+    await click('[data-go]');await panel.getByText('正在启动',{exact:true}).waitFor();
+    await panel.locator('.xterm-rows').filter({hasText:'OpenAI Codex'}).waitFor();
     assert.equal(requestedTools,'full');
     const initialKeys=keys;
     const paint=async(text,label)=>{
@@ -550,7 +551,7 @@ module.exports=async function(browser,get,fallback){
     await paint('› ','可以输入');
     console.log(width,'Codex startup, draft, Enter and interactive choices OK');
     const oldKeys=keys;
-    await click('[data-go]');await panel.locator('[data-edit]').waitFor();await checkFit();
+    await panel.locator('[data-edit]').waitFor();await checkFit();
     await click('[data-edit]');
     assert.match(await draft.inputValue(),/委派项目子代理/);
     await click('[data-edit]');
