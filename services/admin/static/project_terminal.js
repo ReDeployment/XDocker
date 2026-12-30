@@ -226,21 +226,41 @@ function openProjectTerminal(id,trigger){
   }
   let nodes={},base='',station='',executor='codex',directory='',entry='',connected=false;
   const override='project.'+id;
-  // A virtual location keeps the user's independent Mac and Home terminals
-  // accessible. The relay still validates the selected project on every call.
-  const shared='@master',isMaster=()=>station===shared;
-  const locationKey=()=>Object.hasOwn(nodes,shared)?'location.v2.'+id:override;
-  const toolKey=()=>JSON.stringify([station,id]);
+  // Stations are the registered hosts. A shared conversation is a capability
+  // of a host, never another item in the host list.
+  const masters=new Set(),remoteStatus=new Map();
+  let shared=false,probeQueue=[],projectHost='',sharedHost='';
+  const hasShared=()=>masters.size>0||!!saved('master.enabled');
+  const locationKey=()=>hasShared()?'location.v2.'+id:override;
+  const defaultKey=()=>hasShared()?'default.v2':'default';
+  const sessionKey=()=>shared?'@master:'+station:station;
+  const toolKey=()=>JSON.stringify([sessionKey(),id]);
+  const hostName=()=>Object.hasOwn(nodes,station)?nodes[station]:'已移除的工作站';
+  const primaryHost=()=>saved('master.host')||[...masters][0]||'';
+  function preferred(){
+    const key=saved(defaultKey());
+    if(key)return key==='@master'?'@master:'+primaryHost():key;
+    if(!hasShared())return base;
+    return '@master:'+primaryHost();
+  }
   dialog.id='project-terminal';dialog.setAttribute('aria-labelledby','pt-title');
   dialog.innerHTML=`<header><div><h2 id="pt-title">${esc(m.p.name)} · AI 执行器</h2>
     <small>${esc(m.workspace)}</small></div>
     <button data-settings hidden aria-expanded="false" aria-controls="pt-options"></button>
     <button data-full aria-label="最大化">最大化</button><button data-close aria-label="关闭终端">×</button></header>
     <div id="pt-options">
+    <div class="pt-scope" role="group" aria-label="会话类型" hidden>
+      <button data-shared aria-pressed="false">XDocker 主会话</button>
+      <button data-project-only aria-pressed="false">项目独立会话</button>
+    </div>
     <div class="pt-locations">
       <label class="pt-choice">运行位置<select aria-label="运行位置" data-station disabled></select></label>
       <label class="pt-choice">执行器<select aria-label="执行器" data-engine disabled></select></label>
-      <button data-default disabled>设为默认位置</button>
+      <small data-host hidden></small>
+      <div class="pt-defaults" hidden>
+        <button data-default disabled>设为默认</button>
+        <button data-follow disabled>恢复默认</button>
+      </div>
     </div>
     <small class="pt-directory"></small>
     <div class="pt-theme">
@@ -278,36 +298,49 @@ function openProjectTerminal(id,trigger){
   const place=get('[data-station]'),setDefault=get('[data-default]'),pathLine=get('.pt-directory');
   const systemDraft=terminalPrompt(data,m);
   draft.oninput=()=>drafts.set(toolKey(),draft.value);
+  const scope=get('.pt-scope'),sharedButton=get('[data-shared]'),projectButton=get('[data-project-only]');
+  const hostInfo=get('[data-host]'),follow=get('[data-follow]'),defaults=get('.pt-defaults');
   function syncPlace(){
-    const fallback=Object.hasOwn(nodes,shared)?(saved('default.v2')||shared):saved('default')||base;
-    const selected=saved(locationKey());
-    station=selected||fallback;
-    const label=key=>Object.hasOwn(nodes,key)?nodes[key]:'位置已移除';
-    place.replaceChildren(new Option('跟随默认 · '+label(fallback),''),
-      ...Object.entries(nodes).map(([key,name])=>new Option(name,key)));
-    if(selected&&!Object.hasOwn(nodes,selected))place.add(new Option('位置已移除',selected));
-    place.value=selected;
-    executor=saved(toolKey())||'codex';
-    if(isMaster())executor='codex';
+    const selected=saved(locationKey())||preferred();
+    shared=selected==='@master'||selected.startsWith('@master:');
+    station=selected==='@master'?primaryHost():
+      shared?selected.slice('@master:'.length):selected;
+    if(shared)sharedHost=station;else projectHost=station;
+    scope.hidden=!hasShared();
+    sharedButton.setAttribute('aria-pressed',String(shared));
+    projectButton.setAttribute('aria-pressed',String(!shared));
+    const hosts=shared?[...masters]:Object.keys(nodes);
+    place.replaceChildren(...hosts.map(key=>new Option(nodes[key],key)));
+    if(!hosts.includes(station))place.add(new Option(station?hostName()+'（不可用）':'暂无可用工作站',station));
+    place.value=station;
+    place.parentElement.hidden=shared&&place.options.length<=1;
+    choice.parentElement.hidden=shared;
+    hostInfo.hidden=!shared;
+    hostInfo.textContent=place.parentElement.hidden?(station?hostName()+' · ':'')+engines.codex:engines.codex;
+    executor=shared?'codex':saved(toolKey())||'codex';
     if(!Object.hasOwn(engines,executor))executor='codex';
     directory=station==='local'?source:'';entry='';
     options([executor]);updateDirectory();
   }
   function updateDirectory(){
-    if(isMaster()){
-      pathLine.textContent='当前项目　'+id+'　·　'+source;
+    if(shared){
+      pathLine.textContent='各项目共用这段对话。本次处理 '+m.p.name+'。';
+      pathLine.title=source;
       draft.value=drafts.get(toolKey())??terminalPrompt(data,m,true);
       return;
     }
+    pathLine.title='';
     pathLine.textContent=directory?'工作目录　'+directory+(entry?'　·　通过 ./remote.sh 访问远端源码':''):'工作目录待确认';
     const note=entry?'此处是本地会话入口，源码在远端。先读入口说明，通过 ./remote.sh 核对目标，禁止在入口目录创建源码副本或构建。\n':'';
     draft.value=drafts.get(toolKey())??(note+systemDraft);
   }
   function enableLocations(){
     place.disabled=!base;
-    const fallback=nodes[shared]?saved('default.v2')||shared:saved('default')||base;
-    setDefault.disabled=!directory||!Object.hasOwn(nodes,station)||station===fallback;
-    choice.disabled=!directory||isMaster();
+    sharedButton.disabled=projectButton.disabled=!base;
+    defaults.hidden=sessionKey()===preferred();
+    setDefault.disabled=!directory||!Object.hasOwn(nodes,station)||defaults.hidden;
+    follow.disabled=defaults.hidden||!base;
+    choice.disabled=!directory||shared;
   }
   function options(installed){
     choice.replaceChildren(...Object.entries(engines).map(([key,name])=>{
@@ -341,7 +374,7 @@ function openProjectTerminal(id,trigger){
   oldSession.onclick=()=>connect('resume-screen');
   const host=get('.pt-host'),bottom=get('[data-bottom]'),settings=get('[data-settings]'),panel=get('#pt-options');
   const tools=get('.pt-tools'),readable=get('[data-readable]'),composer=get('.pt-compose'),message=composer.querySelector('textarea');
-  const messageKey=()=>JSON.stringify([station,id,'message']);
+  const messageKey=()=>JSON.stringify([sessionKey(),id,'message']);
   message.oninput=()=>drafts.set(messageKey(),message.value);
   function pageCodex(direction,explicit=false){
     if(!connected||screen.hidden||executor!=='codex'||socket?.readyState!==WebSocket.OPEN)return false;
@@ -409,8 +442,8 @@ function openProjectTerminal(id,trigger){
     panel.hidden=!expanded;
     settings.hidden=!connected;
     settings.setAttribute('aria-expanded',String(expanded));
-    settings.textContent=expanded?'收起设置':nodes[station]+' · '+engines[executor]+' ▾';
-    settings.title=expanded?'收起设置':'更改运行位置、执行器或终端配色';
+    settings.textContent=expanded?'收起设置':(shared?'XDocker 主会话':hostName())+' · '+engines[executor]+' ▾';
+    settings.title=expanded?'收起设置':'切换会话、工作站或终端配色';
   }
   settings.onclick=()=>setPanel(panel.hidden);
   function updateBottom(){
@@ -464,7 +497,7 @@ function openProjectTerminal(id,trigger){
   function waitForConfirmation(seconds,action){
     screen.hidden=true;get('[data-recheck]').hidden=true;
     status.textContent='';approval.hidden=false;
-    approval.querySelector('strong').textContent='请在「'+nodes[station]+'」确认'+
+    approval.querySelector('strong').textContent='请在「'+hostName()+'」确认'+
       (action==='resume-screen'?'恢复旧会话':action==='resume'?'恢复会话':'连接');
     const end=Date.now()+seconds*1000;
     const tick=()=>{
@@ -490,10 +523,10 @@ function openProjectTerminal(id,trigger){
     bottom.hidden=true;host.classList.remove('pt-history');setPanel(true);
   }
   function show(message,action,label){
-    dialog.classList.toggle('pt-start-master',isMaster());
+    dialog.classList.toggle('pt-start-master',shared);
     enableLocations();paste.hidden=true;
     status.textContent=message;next=action;go.disabled=!action;go.textContent=label;
-    section.hidden=copy.hidden=isMaster()||executor==='shell'||!directory;screen.hidden=true;go.hidden=false;
+    section.hidden=copy.hidden=shared||executor==='shell'||!directory;screen.hidden=true;go.hidden=false;
     if(!base)next='locations';
   }
   function send(value){if(socket?.readyState===1)socket.send(value);}
@@ -503,11 +536,20 @@ function openProjectTerminal(id,trigger){
     fit.fit();updateBottom();
     send(JSON.stringify({cols:Math.min(term.cols,400),rows:Math.min(term.rows,150)}));
   }
+  function nextStation(){
+    if(probeQueue.length){connect('probe');return;}
+    if(masters.size&&!saved('master.host'))save('master.host',masters.has(base)?base:[...masters][0]);
+    syncPlace();connect('status');
+  }
   async function connect(action){
     dialog.classList.remove('pt-start-master');
     release();place.disabled=setDefault.disabled=choice.disabled=go.disabled=true;
+    sharedButton.disabled=projectButton.disabled=follow.disabled=true;
     screen.hidden=section.hidden=copy.hidden=true;
     status.textContent='正在核对项目和会话…';
+    if(!['locations','probe'].includes(action)&&shared&&!masters.has(station)){
+      show('主会话暂不可用。请重新连接工作站，或切换到项目独立会话。','locations','重新连接');return;
+    }
     if(!['locations','probe'].includes(action)&&!Object.hasOwn(nodes,station)){
       show('已保存的位置不在工作站列表中，请重新选择。','locations','刷新位置');return;
     }
@@ -559,9 +601,9 @@ function openProjectTerminal(id,trigger){
       observer.observe(host);
     }
     const probe=action==='probe';
-    const wireAction=probe?'status':action==='resume-screen'||(isMaster()&&action==='open')?'resume':action;
+    const wireAction=probe?'status':action==='resume-screen'||(shared&&action==='open')?'resume':action;
     ws.onopen=()=>send(JSON.stringify({id,source,csrf,action:wireAction,executor:probe?'codex':executor,
-      station:probe||isMaster()?'mac':station,cols:Math.min(term?.cols||80,400),rows}));
+      station:probe?probeQueue[0]:station,cols:Math.min(term?.cols||80,400),rows}));
     let answered=false,history='';
     ws.onmessage=e=>{
       if(typeof e.data!=='string'){
@@ -580,7 +622,7 @@ function openProjectTerminal(id,trigger){
         if(typeof msg.text==='string'&&history.length<1024*1024)history+=msg.text;
         return;
       }
-      if(state==='select-session'&&!connected&&!answered&&isMaster()&&['open','resume'].includes(action)){
+      if(state==='select-session'&&!connected&&!answered&&shared&&['open','resume'].includes(action)){
         send(JSON.stringify({session:'master',action}));return;
       }
       if(state==='select-session'&&!connected&&!answered&&station!=='local'&&['resume','resume-screen'].includes(action)){
@@ -590,25 +632,25 @@ function openProjectTerminal(id,trigger){
       answered=true;
       if(state==='locations'){
         nodes=msg.stations;base=msg.defaultStation;
-        if(nodes.mac){connect('probe');return;}
-        if(saved('master.enabled'))nodes[shared]='XDocker 主会话 · Mac';
-        syncPlace();connect('status');return;
+        masters.clear();remoteStatus.clear();
+        probeQueue=Object.keys(nodes).filter(key=>key!=='local');
+        nextStation();return;
       }
       if(probe){
-        if(msg.master)save('master.enabled','1');
-        if(msg.master||saved('master.enabled'))nodes[shared]='XDocker 主会话 · Mac';
-        syncPlace();
-        if(!isMaster()){connect('status');return;}
+        const key=probeQueue.shift();
+        remoteStatus.set(key,msg);
+        if(msg.master){masters.add(key);if(!saved('master.enabled'))save('master.enabled','1');}
+        nextStation();return;
       }
-      if(isMaster()&&(probe||action==='status')){
+      if(shared&&action==='status'){
         const info=msg.master;
         directory=info?.directory||'';entry='';supportsTmux=true;
         updateDirectory();options(['codex']);
-        if(!info)return show('主会话不可用，请检查 Mac 连接或切换运行位置。','locations','重新连接');
+        if(!info)return show('主会话暂不可用，请检查工作站连接或切换到项目独立会话。','locations','重新连接');
         if(info.state==='busy')return show('主会话正在其他窗口使用。关闭那个窗口后可在这里继续。','status','重新检查');
-        if(!['interactive','start'].includes(info.state))return show('Mac 上的主会话暂不可用，请检查 Codex 和 tmux。','status','重新检查');
+        if(!['interactive','start'].includes(info.state))return show('主会话暂不可用，请检查工作站上的 Codex 和 tmux。','status','重新检查');
         const resume=info.state==='start';
-        show('工作目录　'+directory+'。各项目共用同一段对话。打开后直接输入要求。',resume?'resume':'open',resume?'继续主会话':'打开主会话');
+        show('',resume?'resume':'open',resume?'继续主会话':'打开主会话');
         return;
       }
       if(state==='approval'){
@@ -650,7 +692,7 @@ function openProjectTerminal(id,trigger){
       if(station!=='local'&&msg.legacyScreen&&['interactive','start','unavailable'].includes(state)){
         oldSession.hidden=false;
         if(state==='unavailable'){
-          show('彩色终端暂不可用。可以恢复旧会话，或在 Mac 安装 tmux 后重试。','status','重新检查');
+          show('彩色终端暂不可用。可以恢复旧会话，或在工作站安装 tmux 后重试。','status','重新检查');
         }else if(state==='start'){
           show('彩色会话和旧会话分别保留。恢复时不会重复发送提示词。','resume','恢复彩色会话');
         }else{
@@ -664,20 +706,20 @@ function openProjectTerminal(id,trigger){
         case 'interactive':
           show(executor==='shell'?'将在所选工作目录打开命令行。':'打开后可以直接对话，提示词由你确认发送。','open','打开 '+engines[executor]);break;
         case 'offline':
-          show(nodes[station]+' 未连接，请检查工作站代理或选择其他位置。','locations','重新连接');break;
+          show(hostName()+' 未连接，请检查工作站代理或选择其他位置。','locations','重新连接');break;
         case 'unmapped':
           show('此工作站未确认项目目录，请核对本机项目登记。','status','重新检查');break;
         case 'declined':
           show('工作站未确认本次连接，草稿已保留。',action,'重新请求确认');break;
         case 'expired':
-          show('确认已超时。请重新请求确认，并在 Mac 弹窗中允许连接。',action,'重新请求确认');break;
+          show('确认已超时。请重新请求确认，并在工作站弹窗中允许连接。',action,'重新请求确认');break;
         case 'approval-error':
-          show('Mac 无法显示确认窗口，请检查本机桌面登录状态后重试。',action,'重新请求确认');break;
+          show('工作站无法显示确认窗口，请检查本机桌面登录状态后重试。',action,'重新请求确认');break;
         case 'legacy-login':case 'legacy-session':
           show('此项目仍有旧版终端会话，请先在工作站确认并退出旧会话。','status','重新检查');break;
         case 'unavailable':
           if(msg.needsTmux){
-            show('Mac 上找不到可用的 tmux。请安装后重试。','status','重新检查');break;
+            show('工作站上找不到可用的 tmux。请安装后重试。','status','重新检查');break;
           }
           show(engines[executor]+(executors?.length?' 尚未接入这台工作站。请选择其他执行器。':' 不可用，请在工作站确认已安装并可运行。'),'status','重新检查');break;
         case 'occupied':
@@ -694,6 +736,9 @@ function openProjectTerminal(id,trigger){
     };
     ws.onclose=e=>{
       clearTimeout(timer);
+      if(probe&&!answered&&e.code!==1008){
+        probeQueue.shift();nextStation();return;
+      }
       if(!answered){
         const pending=!approval.hidden;
         release();
@@ -714,13 +759,21 @@ function openProjectTerminal(id,trigger){
   get('[data-recheck]').onclick=()=>{dialog.close();recheckProjects(id);};
   copy.onclick=async()=>{try{await navigator.clipboard.writeText(draft.value);status.textContent='已复制提示词。';}
     catch{draft.focus();draft.select();status.textContent='请复制选中的提示词。';}};
-  place.onchange=()=>{
-    save(locationKey(),place.value);syncPlace();connect('status');
+  function selectSession(key){
+    save(locationKey(),key===preferred()?'':key);
+    syncPlace();connect('status');
+  }
+  sharedButton.onclick=()=>{
+    if(!shared)selectSession('@master:'+(sharedHost||primaryHost()));
   };
+  projectButton.onclick=()=>{
+    if(shared)selectSession(projectHost||(remoteStatus.get(station)?.directory?station:base));
+  };
+  place.onchange=()=>selectSession((shared?'@master:':'')+place.value);
+  follow.onclick=()=>selectSession('');
   setDefault.onclick=()=>{
-    save(nodes[shared]?'default.v2':'default',station);save(locationKey(),'');
-    place.options[0].textContent='跟随默认 · '+nodes[station];place.value='';enableLocations();
-    status.textContent='已将 '+nodes[station]+' 设为本浏览器的默认位置。已指定位置的其他项目不变。';
+    save(defaultKey(),sessionKey());save(locationKey(),'');enableLocations();
+    status.textContent='已将'+(shared?'主会话':'项目独立会话')+'（'+hostName()+'）设为此浏览器的默认选择。';
   };
   choice.onchange=()=>{
     executor=choice.value;save(toolKey(),executor);connect('status');
@@ -752,7 +805,7 @@ function openProjectTerminal(id,trigger){
   }
   function fillCodex(value){
     if(!term||!connected||executor==='shell')return;
-    if(isMaster()&&value.trim())value='[XDocker 项目 '+id+'] '+value;
+    if(shared&&value.trim())value='[XDocker 项目 '+id+'] '+value;
     if(!value.trim()||new TextEncoder().encode(value).length>24576){
       status.textContent='请填写提示词并控制在 24 KiB 以内。';return;
     }
