@@ -7,7 +7,7 @@ module.exports=async function(browser,get,fallback){
     page.setDefaultTimeout(5500);
     page.on('pageerror',e=>{console.warn(e);errors.push(e.message)});
     let failOnce=width===320,groupsPending=true,earlySessions=0;
-    let masterState="",macConsole,macResume=false,hold=false,legacyScreen=false,resumeRows=0;
+    let stationLabel='Mac 本机',stationKey='mac',masterState='',macConsole,macResume=false,hold=false,legacyScreen=false,resumeRows=0;
     let state='interactive',macOnline=false,starts=0,keys='',rechecks=0,denied=true;
     await page.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url()),path=u.pathname;
@@ -61,9 +61,9 @@ module.exports=async function(browser,get,fallback){
         assert.equal(data.csrf,'test');assert.equal(data.source,src);assert.equal(data.id,'court');
         assert.equal(data.prompt,undefined);assert.equal(data.directory,undefined);
         if(data.action==='locations'){
-          ws.send(JSON.stringify({state:'locations',stations:{local:'工作站',mac:'Mac 本机'},defaultStation:'local'}));return;
+          ws.send(JSON.stringify({state:'locations',stations:{local:'工作站',[stationKey]:stationLabel},defaultStation:'local'}));return;
         }
-        if(data.station==='mac'){
+        if(data.station===stationKey){
           if(!macOnline){ws.send(JSON.stringify({state:'offline'}));return;}
           if(data.action==='status'){
             ws.send(JSON.stringify({state:macResume?'start':'interactive',legacyScreen,master:masterState?{state:masterState,directory:'/Users/test/XDocker'}:undefined,executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
@@ -173,7 +173,7 @@ module.exports=async function(browser,get,fallback){
     assert.ok((await draft.inputValue()).includes('./remote.sh'));
     await draft.fill('mac draft');
     await click('[data-default]');
-    assert.equal(await place.inputValue(),'');
+    assert.equal(await place.inputValue(),'mac');
     assert.equal(await choice.isEnabled(),true);
     assert.match(await panel.locator('.pt-directory').textContent(),/Users\/test\/Court/);
     await click('[data-go]');await panel.getByText(/未确认本次连接/).waitFor();
@@ -185,14 +185,14 @@ module.exports=async function(browser,get,fallback){
     assert.equal(await panel.locator('[data-edit]').isVisible(),false);
     await click('[data-close]');await click('[data-pc-terminal]');
     await panel.getByText('打开 Shell',{exact:true}).waitFor();
-    assert.equal(await place.inputValue(),'');
+    assert.equal(await place.inputValue(),'mac');
     await place.selectOption('local');
     await panel.getByText('恢复会话',{exact:true}).waitFor();
     assert.equal(await draft.inputValue(),'edited');
     await click('[data-close]');await click('[data-pc-terminal]');
     await panel.getByText('恢复会话',{exact:true}).waitFor();
     assert.equal(await place.inputValue(),'local');
-    await place.selectOption('');
+    await click('[data-follow]');
     await panel.getByText('打开 Shell',{exact:true}).waitFor();
     legacyScreen=true;hold=true;
     await choice.selectOption('codex');
@@ -285,7 +285,7 @@ module.exports=async function(browser,get,fallback){
     await place.selectOption('local');
     await panel.getByText('恢复会话',{exact:true}).waitFor();
     macResume=true;
-    await place.selectOption('');
+    await click('[data-follow]');
     await panel.getByText('恢复旧会话',{exact:true}).waitFor();
     await panel.getByText('恢复彩色会话',{exact:true}).click();
     await panel.getByText(/确认恢复会话/).waitFor();
@@ -293,7 +293,7 @@ module.exports=async function(browser,get,fallback){
     legacyScreen=false;
     await place.selectOption('local');
     await panel.getByText('恢复会话',{exact:true}).waitFor();
-    await place.selectOption('');
+    await click('[data-follow]');
     await panel.getByText('恢复会话',{exact:true}).waitFor();
     assert.equal(await draft.inputValue(),'mac draft');
     const boxes=await panel.locator('.pt-locations select').evaluateAll(nodes=>nodes.map(n=>[n.offsetTop,n.offsetHeight]));
@@ -505,7 +505,14 @@ module.exports=async function(browser,get,fallback){
     await click('[data-pc-terminal]');
     await panel.getByText('打开主会话',{exact:true}).waitFor();
     assert.equal(await draft.isVisible(),false);
-    assert.match(await panel.innerText(),/当前项目\s+court/);
+    assert.match(await panel.innerText(),/各项目共用这段对话/);
+    assert.equal(await place.isVisible(),false);
+    assert.equal(await choice.isVisible(),false);
+    assert.equal(await panel.locator('[data-host]').textContent(),'Mac 本机 · Codex');
+    assert.equal(await panel.locator('[data-shared]').getAttribute('aria-pressed'),'true');
+    assert.equal(await panel.locator('.pt-defaults').isVisible(),false);
+    assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    assert.ok(await panel.locator('.pt-scope').evaluate(el=>el.getBoundingClientRect().top-el.closest('dialog').querySelector('header').getBoundingClientRect().bottom<=16));
     const oldKeys=keys;
     await click('[data-go]');await panel.locator('[data-edit]').waitFor();await checkFit();
     await click('[data-edit]');
@@ -517,8 +524,38 @@ module.exports=async function(browser,get,fallback){
     assert.equal(keys.slice(oldKeys.length),'\x1b[200~[XDocker 项目 court] 核对登记\x1b[201~');
     await click('[data-close]');await click('[data-pc-terminal]');
     await panel.getByText('继续主会话',{exact:true}).waitFor();
-    await place.selectOption('mac');
+    await click('[data-project-only]');
     await draft.waitFor();assert.equal(await draft.inputValue(),prompt);
+    assert.deepEqual(await place.locator('option').allTextContents(),['工作站','Mac 本机']);
+    assert.equal(await place.inputValue(),'mac');
+    await click('[data-follow]');
+    await panel.getByText('继续主会话',{exact:true}).waitFor();
+    await click('[data-close]');
+    macOnline=false;
+    await click('[data-pc-terminal]');
+    await panel.getByText(/主会话暂不可用/).waitFor();
+    assert.equal(await place.isVisible(),false);
+    assert.equal(await panel.locator('[data-shared]').getAttribute('aria-pressed'),'true');
+    macOnline=true;stationLabel='设计工作站';
+    await click('[data-go]');
+    await panel.getByText('继续主会话',{exact:true}).waitFor();
+    assert.equal(await panel.locator('[data-host]').textContent(),'设计工作站 · Codex');
+    await click('[data-close]');
+    stationKey='office-west';
+    await page.evaluate(()=>localStorage.clear());await page.reload();
+    await click('[data-pc-terminal]');
+    await panel.getByText('继续主会话',{exact:true}).waitFor();
+    assert.equal(await panel.locator('[data-host]').textContent(),'设计工作站 · Codex');
+    await click('[data-go]');await panel.locator('[data-edit]').waitFor();await checkFit();
+    await click('[data-settings]');await click('[data-project-only]');
+    await draft.waitFor();
+    assert.deepEqual(await place.locator('option').allTextContents(),['工作站','设计工作站']);
+    assert.equal(await place.inputValue(),'office-west');
+    await click('[data-default]');
+    await click('[data-close]');await click('[data-pc-terminal]');
+    await draft.waitFor();assert.equal(await place.inputValue(),'office-west');
+    await click('[data-shared]');await panel.getByText('继续主会话',{exact:true}).waitFor();
+    console.log(width,'session modes, registered stations, defaults and offline recovery OK');
     await page.close();
   }
   assert.deepEqual(errors,[]);

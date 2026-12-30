@@ -83,7 +83,17 @@
 #project-terminal .pt-locations{display:flex;align-items:flex-end;gap:14px;padding:14px 22px 10px}
 #project-terminal .pt-locations .pt-choice{display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:0;gap:6px}
 #project-terminal .pt-locations select{width:100%}
-#project-terminal [data-default]{height:40px;padding:0 12px}
+#project-terminal .pt-scope{display:flex;gap:4px;background:#f0f3f9;border-radius:10px;padding:4px;margin:14px 22px 0;align-self:flex-start;width:fit-content}
+#project-terminal .pt-scope button{flex:1 0 auto;background:transparent;border:1px solid transparent;border-radius:7px;min-height:36px;color:#475976;padding:6px 16px;font-size:14px}
+#project-terminal .pt-scope [aria-pressed=true]{background:white;border-color:#dce4f2;color:#174ec7;font-weight:600;box-shadow:0 1px 2px #15233b12}
+#project-terminal [data-host]{flex:1;align-self:center;color:#15233b;font-weight:600}
+#project-terminal .pt-defaults{display:flex;gap:6px}
+#project-terminal .pt-defaults button{height:40px;padding:0 10px;font-size:13px}
+#project-terminal #pt-options:has(.pt-scope:not([hidden])){max-height:52dvh}
+#project-terminal header h2,#project-terminal header small{line-height:1.45}
+#project-terminal header{padding-block:14px}
+#project-terminal header div{margin:0;padding:0}
+#project-terminal .pt-locations:has([data-host]:not([hidden])){align-items:center}
 #project-terminal .pt-directory{display:block;padding:0 22px 12px}
 #project-terminal header,#project-terminal footer{padding-block:8px;flex:none}
 #project-terminal [data-paste]{background:#215ae8;color:white}
@@ -101,8 +111,12 @@
   #project-terminal .pt-locations{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:8px 12px;gap:8px}
   #project-terminal .pt-locations .pt-choice{order:0}
   #project-terminal .pt-directory{padding:0 12px 8px}
-  #project-terminal [data-default]{grid-column:1/-1;justify-self:start;height:30px;font-size:12px}
-  #project-terminal [data-default]:disabled{display:none}
+  #project-terminal .pt-scope{margin:10px 12px 0;width:auto}
+  #project-terminal .pt-scope button{flex:1;min-width:0;padding-inline:2px;font-size:13px}
+  #project-terminal .pt-defaults{grid-column:1/-1}
+  #project-terminal .pt-defaults button{height:32px;font-size:12px}
+  #project-terminal .pt-locations:has([data-station]):has(.pt-choice[hidden]:first-child) [data-host]{grid-column:1/-1}
+  #project-terminal header{padding-block:8px}
   #project-terminal footer button{padding-inline:6px}
 }
 
