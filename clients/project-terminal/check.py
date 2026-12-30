@@ -176,12 +176,16 @@ async def check_master(tmp, path):
                 return reply, []
             args = start.await_args.args
             assert args[1] == root and args[2] == data
+            if engine in ('gemini', 'opencode'):
+                assert args[4]['XDOCKER_MASTER_TARGET'] == str(agent.target_file(engine))
+                if engine == 'opencode':
+                    assert json.loads(args[4]['OPENCODE_CONFIG_CONTENT'])['instructions'] == [str(root/'GEMINI.md')]
             return reply, args[3]
 
     with patch.object(agent, 'ROOT', tmp), patch.object(agent, 'CONFIG', config), \
             patch.object(agent.shutil, 'which', return_value='/usr/bin/false'):
         reply, _ = await call('status')
-        assert reply['master'] == dict(directory=str(root), state='interactive')
+        assert reply['master'] == dict(directory=str(root), state='interactive', executors=['codex'])
         assert not (await call('open', consent='denied'))[1]
         assert not (await call('open', engine='shell'))[1]
         assert not (await call('open', src=source + '/other'))[1]
@@ -200,6 +204,28 @@ async def check_master(tmp, path):
         _, second = await call('resume', 'start', **other)
         assert 'attach-session' in second and first[first.index('-S')+1] == second[second.index('-S')+1]
         assert json.loads(target.read_text()) == dict(project='other', source=other['src'])
+        assert not (await call('open', engine='claude', **other))[1]
+        registration.write_text(json.dumps(dict(station='mac', scope='home-registered',
+                                                directory=str(root), executors=list(agent.MASTER_TOOLS))))
+        assert not (await call('open', engine='claude'))[1]  # mapped project still disallows it
+        assert (await call('status', **other))[0]['master']['executors'] == ['codex', 'claude']
+        (root/'GEMINI.md').touch()
+        sockets = {first[first.index('-S')+1]}
+        previous = target.read_bytes()
+        for tool in ('claude', 'gemini', 'opencode'):
+            reply, _ = await call('status', engine=tool, **other)
+            assert reply['master']['executors'] == list(agent.MASTER_TOOLS)
+            _, args = await call('open', engine=tool, **other)
+            assert args[args.index('-s')+1] == tool
+            if tool == 'claude':
+                assert 'active-project-claude.json' in args[args.index('--append-system-prompt')+1]
+            sockets.add(args[args.index('-S')+1])
+            assert agent.target_file(tool).stat().st_mode & 0o777 == 0o600
+            assert target.read_bytes() == previous
+            _, resumed = await call('resume', 'start', engine=tool, **other)
+            assert resumed[resumed.index('-S')+1] == args[args.index('-S')+1]
+        assert len(sockets) == 4
+        assert not (await call('open',engine='shell', **other))[1]
         registration.chmod(0o644)
         assert 'master' not in (await call('status'))[0]
 
