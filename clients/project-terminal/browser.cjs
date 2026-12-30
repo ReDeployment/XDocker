@@ -8,6 +8,7 @@ module.exports=async function(browser,get,fallback){
     page.on('pageerror',e=>{console.warn(e);errors.push(e.message)});
     let failOnce=width===320,groupsPending=true,earlySessions=0;
     let stationLabel='Mac 本机',stationKey='mac',masterState='',macConsole,macResume=false,hold=false,legacyScreen=false,resumeRows=0;
+    let masterExecutors=['codex','claude','gemini'],requested='',opened='';
     let state='interactive',macOnline=false,starts=0,keys='',rechecks=0,denied=true;
     await page.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url()),path=u.pathname;
@@ -41,7 +42,9 @@ module.exports=async function(browser,get,fallback){
         if(typeof raw!=='string'){keys+=raw.toString();return}
         const data=JSON.parse(raw);
         if(data.session==='master'){
-          assert.equal(data.action,masterState==='interactive'?'open':'resume');
+          assert.ok(masterExecutors.includes(requested));
+          opened=requested;
+          assert.equal(data.action,requested!=='codex'||masterState==='interactive'?'open':'resume');
           ws.send(JSON.stringify({state:'approval',seconds:45}));
           ws.send(JSON.stringify({state:'connected'}));
           ws.send(Buffer.from('\x1b[?2004h› '));
@@ -66,10 +69,10 @@ module.exports=async function(browser,get,fallback){
         if(data.station===stationKey){
           if(!macOnline){ws.send(JSON.stringify({state:'offline'}));return;}
           if(data.action==='status'){
-            ws.send(JSON.stringify({state:macResume?'start':'interactive',legacyScreen,master:masterState?{state:masterState,directory:'/Users/test/XDocker'}:undefined,executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
+            ws.send(JSON.stringify({state:macResume?'start':'interactive',legacyScreen,master:masterState?{executors:masterExecutors,state:data.executor==='codex'?masterState:'interactive',directory:'/Users/test/XDocker'}:undefined,executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
           }
           if(data.action==='resume'){
-            resumeRows=data.rows;
+            requested=data.executor;resumeRows=data.rows;
             assert.ok(legacyScreen||macResume);
             ws.send(JSON.stringify({state:'select-session'}));return;
           }
@@ -149,7 +152,7 @@ module.exports=async function(browser,get,fallback){
     await click('[data-pc-terminal]');await panel.getByText('重新连接',{exact:true}).waitFor();
     state='interactive';await click('[data-go]');await panel.getByText('打开 Codex',{exact:true}).waitFor();
     assert.deepEqual(await choice.evaluate(select=>Array.from(select.options,o=>[o.value,o.disabled])),
-      [['codex',false],['claude',false],['gemini',true],['opencode',true],['shell',false]]);
+      [['codex',false],['claude',false],['shell',false]]);
     await choice.selectOption('claude');
     await panel.getByText('打开 Claude Code',{exact:true}).click();
     await panel.locator('[data-edit]').waitFor();
@@ -505,10 +508,13 @@ module.exports=async function(browser,get,fallback){
     await click('[data-pc-terminal]');
     await panel.getByText('打开主会话',{exact:true}).waitFor();
     assert.equal(await draft.isVisible(),false);
-    assert.match(await panel.innerText(),/各项目共用这段对话/);
+    assert.match(await panel.innerText(),/跨项目共用对话/);
     assert.equal(await place.isVisible(),false);
-    assert.equal(await choice.isVisible(),false);
-    assert.equal(await panel.locator('[data-host]').textContent(),'Mac 本机 · Codex');
+    assert.equal(await choice.isVisible(),true);
+    assert.deepEqual(await choice.locator('option').allTextContents(),['Codex','Claude Code','Gemini CLI']);
+    assert.equal(await choice.inputValue(),'codex');
+    assert.equal((await choice.boundingBox()).height,(await panel.locator('[data-host]').boundingBox()).height);
+    assert.equal(await panel.locator('[data-host]').textContent(),'Mac 本机');
     assert.equal(await panel.locator('[data-shared]').getAttribute('aria-pressed'),'true');
     assert.equal(await panel.locator('.pt-defaults').isVisible(),false);
     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
@@ -539,13 +545,13 @@ module.exports=async function(browser,get,fallback){
     macOnline=true;stationLabel='设计工作站';
     await click('[data-go]');
     await panel.getByText('继续主会话',{exact:true}).waitFor();
-    assert.equal(await panel.locator('[data-host]').textContent(),'设计工作站 · Codex');
+    assert.equal(await panel.locator('[data-host]').textContent(),'设计工作站');
     await click('[data-close]');
     stationKey='office-west';
     await page.evaluate(()=>localStorage.clear());await page.reload();
     await click('[data-pc-terminal]');
     await panel.getByText('继续主会话',{exact:true}).waitFor();
-    assert.equal(await panel.locator('[data-host]').textContent(),'设计工作站 · Codex');
+    assert.equal(await panel.locator('[data-host]').textContent(),'设计工作站');
     await click('[data-go]');await panel.locator('[data-edit]').waitFor();await checkFit();
     await click('[data-settings]');await click('[data-project-only]');
     await draft.waitFor();
@@ -555,6 +561,27 @@ module.exports=async function(browser,get,fallback){
     await click('[data-close]');await click('[data-pc-terminal]');
     await draft.waitFor();assert.equal(await place.inputValue(),'office-west');
     await click('[data-shared]');await panel.getByText('继续主会话',{exact:true}).waitFor();
+    await choice.selectOption('claude');
+    await panel.getByText('打开主会话',{exact:true}).click();
+    await panel.locator('[data-edit]').waitFor();await checkFit();
+    assert.equal(opened,'claude');
+    assert.equal(await panel.locator('[data-previous]').isVisible(),false);
+    await click('[data-edit]');await draft.fill('Claude draft');await click('[data-edit]');
+    await click('[data-close]');await click('[data-pc-terminal]');
+    await panel.getByText('打开主会话',{exact:true}).waitFor();
+    assert.equal(await choice.inputValue(),'claude');
+    await choice.selectOption('gemini');
+    await panel.getByText('打开主会话',{exact:true}).click();
+    await panel.locator('[data-edit]').waitFor();await checkFit();
+    assert.equal(opened,'gemini');
+    await click('[data-edit]');assert.notEqual(await draft.inputValue(),'Claude draft');
+    await click('[data-close]');masterExecutors=['codex'];
+    await click('[data-pc-terminal]');
+    await panel.getByText(/Gemini CLI 在此工作站不可用/).waitFor();
+    assert.equal(await choice.inputValue(),'gemini');
+    await choice.selectOption('codex');await panel.getByText('继续主会话',{exact:true}).waitFor();
+    assert.equal(opened,'gemini');
+    console.log(width,'master executor discovery, selection, drafts and missing executor OK');
     console.log(width,'session modes, registered stations, defaults and offline recovery OK');
     await page.close();
   }

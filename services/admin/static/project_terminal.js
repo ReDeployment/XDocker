@@ -234,7 +234,10 @@ function openProjectTerminal(id,trigger){
   const locationKey=()=>hasShared()?'location.v2.'+id:override;
   const defaultKey=()=>hasShared()?'default.v2':'default';
   const sessionKey=()=>shared?'@master:'+station:station;
-  const toolKey=()=>JSON.stringify([sessionKey(),id]);
+  const toolKey=()=>JSON.stringify([sessionKey(),shared?'*':id]);
+  const draftKey=()=>JSON.stringify([sessionKey(),id,executor,'prompt']);
+  const masterTools=info=>(info?.executors??(info?['codex']:[]))
+    .filter(key=>Object.hasOwn(engines,key)&&key!=='shell');
   const hostName=()=>Object.hasOwn(nodes,station)?nodes[station]:'已移除的工作站';
   const primaryHost=()=>saved('master.host')||[...masters][0]||'';
   function preferred(){
@@ -254,9 +257,8 @@ function openProjectTerminal(id,trigger){
       <button data-project-only aria-pressed="false">项目独立会话</button>
     </div>
     <div class="pt-locations">
-      <label class="pt-choice">运行位置<select aria-label="运行位置" data-station disabled></select></label>
+      <label class="pt-choice">运行位置<select aria-label="运行位置" data-station disabled></select><span data-host hidden></span></label>
       <label class="pt-choice">执行器<select aria-label="执行器" data-engine disabled></select></label>
-      <small data-host hidden></small>
       <div class="pt-defaults" hidden>
         <button data-default disabled>设为默认</button>
         <button data-follow disabled>恢复默认</button>
@@ -281,7 +283,7 @@ function openProjectTerminal(id,trigger){
       <textarea data-readable readonly hidden aria-label="终端文字" spellcheck="false"></textarea>
     </div>
     <div class="pt-compose" hidden>
-      <textarea rows="2" aria-label="输入消息" placeholder="输入消息，填入后在 Codex 中按回车发送"></textarea>
+      <textarea rows="2" aria-label="输入消息" placeholder="输入消息，填入后在对话中按回车发送"></textarea>
       <button data-insert>填入对话</button><button data-collapse>收起</button>
     </div>
     <footer><button data-recheck>重新体检</button><span></span>
@@ -297,7 +299,7 @@ function openProjectTerminal(id,trigger){
   const drafts=projectUI.terminalDrafts??=new Map();
   const place=get('[data-station]'),setDefault=get('[data-default]'),pathLine=get('.pt-directory');
   const systemDraft=terminalPrompt(data,m);
-  draft.oninput=()=>drafts.set(toolKey(),draft.value);
+  draft.oninput=()=>drafts.set(draftKey(),draft.value);
   const scope=get('.pt-scope'),sharedButton=get('[data-shared]'),projectButton=get('[data-project-only]');
   const hostInfo=get('[data-host]'),follow=get('[data-follow]'),defaults=get('.pt-defaults');
   function syncPlace(){
@@ -313,26 +315,26 @@ function openProjectTerminal(id,trigger){
     place.replaceChildren(...hosts.map(key=>new Option(nodes[key],key)));
     if(!hosts.includes(station))place.add(new Option(station?hostName()+'（不可用）':'暂无可用工作站',station));
     place.value=station;
-    place.parentElement.hidden=shared&&place.options.length<=1;
-    choice.parentElement.hidden=shared;
-    hostInfo.hidden=!shared;
-    hostInfo.textContent=place.parentElement.hidden?(station?hostName()+' · ':'')+engines.codex:engines.codex;
-    executor=shared?'codex':saved(toolKey())||'codex';
-    if(!Object.hasOwn(engines,executor))executor='codex';
+    place.hidden=shared&&place.options.length<=1;
+    hostInfo.hidden=!place.hidden;
+    hostInfo.textContent=station?hostName():'暂无可用工作站';
+    const installed=shared?masterTools(remoteStatus.get(station)?.master):[];
+    executor=saved(toolKey())||installed[0]||'codex';
+    if(!Object.hasOwn(engines,executor)||(shared&&executor==='shell'))executor='codex';
     directory=station==='local'?source:'';entry='';
-    options([executor]);updateDirectory();
+    options(shared?installed:[executor]);updateDirectory();
   }
   function updateDirectory(){
     if(shared){
-      pathLine.textContent='各项目共用这段对话。本次处理 '+m.p.name+'。';
+      pathLine.textContent='本次处理 '+m.p.name+'。同一执行器跨项目共用对话，切换执行器会保留原对话。';
       pathLine.title=source;
-      draft.value=drafts.get(toolKey())??terminalPrompt(data,m,true);
+      draft.value=drafts.get(draftKey())??terminalPrompt(data,m,true);
       return;
     }
     pathLine.title='';
     pathLine.textContent=directory?'工作目录　'+directory+(entry?'　·　通过 ./remote.sh 访问远端源码':''):'工作目录待确认';
     const note=entry?'此处是本地会话入口，源码在远端。先读入口说明，通过 ./remote.sh 核对目标，禁止在入口目录创建源码副本或构建。\n':'';
-    draft.value=drafts.get(toolKey())??(note+systemDraft);
+    draft.value=drafts.get(draftKey())??(note+systemDraft);
   }
   function enableLocations(){
     place.disabled=!base;
@@ -340,15 +342,15 @@ function openProjectTerminal(id,trigger){
     defaults.hidden=sessionKey()===preferred();
     setDefault.disabled=!directory||!Object.hasOwn(nodes,station)||defaults.hidden;
     follow.disabled=defaults.hidden||!base;
-    choice.disabled=!directory||shared;
+    choice.disabled=!directory||!choice.querySelector('option:enabled');
   }
   function options(installed){
-    choice.replaceChildren(...Object.entries(engines).map(([key,name])=>{
-      const enabled=installed.includes(key);
-      const option=new Option(name+(enabled?'':'（未接入）'),key,false,key===executor);
-      option.disabled=!enabled;
-      return option;
-    }));
+    const available=[...new Set(installed)].filter(key=>Object.hasOwn(engines,key));
+    choice.replaceChildren(...available.map(key=>new Option(engines[key],key,false,key===executor)));
+    if(!available.includes(executor)){
+      const missing=new Option(engines[executor]+'（不可用）',executor,false,true);
+      missing.disabled=true;choice.add(missing);choice.value=executor;
+    }
   }
   const edit=get('[data-edit]');
   const selection=get('[data-selection]');
@@ -374,7 +376,7 @@ function openProjectTerminal(id,trigger){
   oldSession.onclick=()=>connect('resume-screen');
   const host=get('.pt-host'),bottom=get('[data-bottom]'),settings=get('[data-settings]'),panel=get('#pt-options');
   const tools=get('.pt-tools'),readable=get('[data-readable]'),composer=get('.pt-compose'),message=composer.querySelector('textarea');
-  const messageKey=()=>JSON.stringify([sessionKey(),id,'message']);
+  const messageKey=()=>JSON.stringify([sessionKey(),id,executor,'message']);
   message.oninput=()=>drafts.set(messageKey(),message.value);
   function pageCodex(direction,explicit=false){
     if(!connected||screen.hidden||executor!=='codex'||socket?.readyState!==WebSocket.OPEN)return false;
@@ -434,7 +436,7 @@ function openProjectTerminal(id,trigger){
     composer.hidden=true;tools.hidden=false;size();term.focus();
   };
   get('[data-insert]').onclick=()=>{
-    if(fillCodex(message.value)){
+    if(fillPrompt(message.value)){
       drafts.delete(messageKey());message.value='';get('[data-collapse]').click();toBottom();
     }
   };
@@ -645,10 +647,11 @@ function openProjectTerminal(id,trigger){
       if(shared&&action==='status'){
         const info=msg.master;
         directory=info?.directory||'';entry='';supportsTmux=true;
-        updateDirectory();options(['codex']);
+        updateDirectory();options(masterTools(info));
         if(!info)return show('主会话暂不可用，请检查工作站连接或切换到项目独立会话。','locations','重新连接');
+        if(!masterTools(info).includes(executor))return show(engines[executor]+' 在此工作站不可用。请另选执行器或重新检查。','status','重新检查');
         if(info.state==='busy')return show('主会话正在其他窗口使用。关闭那个窗口后可在这里继续。','status','重新检查');
-        if(!['interactive','start'].includes(info.state))return show('主会话暂不可用，请检查工作站上的 Codex 和 tmux。','status','重新检查');
+        if(!['interactive','start'].includes(info.state))return show('主会话暂不可用，请检查工作站上的 '+engines[executor]+' 和 tmux。','status','重新检查');
         const resume=info.state==='start';
         show('',resume?'resume':'open',resume?'继续主会话':'打开主会话');
         return;
@@ -669,7 +672,8 @@ function openProjectTerminal(id,trigger){
         host.classList.toggle('pt-legacy',legacy);
         if(legacy)highlightScreenRows(term);
         connected=true;screen.hidden=false;edit.hidden=executor==='shell';
-        tools.hidden=executor!=='codex';
+        tools.hidden=executor==='shell';
+        get('[data-previous]').hidden=get('[data-next]').hidden=executor!=='codex';
         enableLocations();setPanel(false);
         status.textContent='';
         if(history){
@@ -776,11 +780,11 @@ function openProjectTerminal(id,trigger){
     status.textContent='已将'+(shared?'主会话':'项目独立会话')+'（'+hostName()+'）设为此浏览器的默认选择。';
   };
   choice.onchange=()=>{
-    executor=choice.value;save(toolKey(),executor);connect('status');
+    executor=choice.value;save(toolKey(),executor);updateDirectory();connect('status');
   };
   function toggleDraft(){
     const editing=section.hidden;
-    closeTools();tools.hidden=editing||executor!=='codex';
+    closeTools();tools.hidden=editing||executor==='shell';
     section.hidden=copy.hidden=paste.hidden=!editing;screen.hidden=editing;
     updateSelection();
     updateBottom();
@@ -803,7 +807,7 @@ function openProjectTerminal(id,trigger){
     const line=buffer.getLine(buffer.baseY+buffer.cursorY)?.translateToString(true)||'';
     return buffer.cursorX>=2 && /^\s*›(?:\s|$)/u.test(line) && !/^\s*›\s*\d+[.)]\s/u.test(line);
   }
-  function fillCodex(value){
+  function fillPrompt(value){
     if(!term||!connected||executor==='shell')return;
     if(shared&&value.trim())value='[XDocker 项目 '+id+'] '+value;
     if(!value.trim()||new TextEncoder().encode(value).length>24576){
@@ -824,7 +828,7 @@ function openProjectTerminal(id,trigger){
     return true;
   }
   paste.onclick=()=>{
-    if(section.hidden||!fillCodex(draft.value))return;
+    if(section.hidden||!fillPrompt(draft.value))return;
     toggleDraft();toBottom();
     status.textContent='请在 '+engines[executor]+' 中核对提示词，按回车发送。';
   };
