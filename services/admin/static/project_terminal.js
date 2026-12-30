@@ -248,7 +248,7 @@ function openProjectTerminal(id,trigger){
   }
   dialog.id='project-terminal';dialog.setAttribute('aria-labelledby','pt-title');
   dialog.innerHTML=`<header><div><h2 id="pt-title">${esc(m.p.name)} · AI 执行器</h2>
-    <small>${esc(m.workspace)}</small></div>
+    <small>${esc(m.workspace)}</small><span role="status" data-phase hidden></span></div>
     <button data-settings hidden aria-expanded="false" aria-controls="pt-options"></button>
     <button data-full aria-label="最大化">最大化</button><button data-close aria-label="关闭终端">×</button></header>
     <div id="pt-options">
@@ -265,6 +265,7 @@ function openProjectTerminal(id,trigger){
       </div>
     </div>
     <small class="pt-directory"></small>
+    <label class="pt-extra" hidden><input type="checkbox" data-full-tools>同时加载浏览器和设计工具（启动较慢）</label>
     <div class="pt-theme">
       <span data-theme-name></span>
       <input type="file" accept=".itermcolors" hidden data-theme-file>
@@ -376,6 +377,16 @@ function openProjectTerminal(id,trigger){
   oldSession.onclick=()=>connect('resume-screen');
   const host=get('.pt-host'),bottom=get('[data-bottom]'),settings=get('[data-settings]'),panel=get('#pt-options');
   const tools=get('.pt-tools'),readable=get('[data-readable]'),composer=get('.pt-compose'),message=composer.querySelector('textarea');
+  const fullTools=get('[data-full-tools]'),phase=get('[data-phase]');
+  let starting=false;
+  function setPhase(label){
+    if(phase.textContent===label)return;
+    phase.textContent=label;
+    phase.hidden=!label;
+    starting=label==='正在启动';
+    get('[data-insert]').disabled=paste.disabled=starting;
+    get('[data-insert]').textContent=starting?'等待启动':'填入对话';
+  }
   const messageKey=()=>JSON.stringify([sessionKey(),id,executor,'message']);
   message.oninput=()=>drafts.set(messageKey(),message.value);
   function pageCodex(direction,explicit=false){
@@ -515,7 +526,7 @@ function openProjectTerminal(id,trigger){
     },(seconds+10)*1000);
   }
   function release(){
-    closeTools();message.value='';
+    closeTools();message.value='';setPhase('');fullTools.parentElement.hidden=true;
     clearTimeout(settle);clearTimeout(deadline);
     selection.hidden=true;
     oldSession.hidden=true;
@@ -545,6 +556,8 @@ function openProjectTerminal(id,trigger){
   }
   async function connect(action,review=null){
     dialog.classList.remove('pt-start-master');
+    const includeTools=shared&&executor==='codex'&&action==='open'&&
+      !fullTools.parentElement.hidden&&fullTools.checked;
     release();place.disabled=setDefault.disabled=choice.disabled=go.disabled=true;
     sharedButton.disabled=projectButton.disabled=follow.disabled=true;
     screen.hidden=section.hidden=copy.hidden=true;
@@ -555,7 +568,54 @@ function openProjectTerminal(id,trigger){
     if(!['locations','probe'].includes(action)&&!Object.hasOwn(nodes,station)){
       show('已保存的位置不在工作站列表中，请重新选择。','locations','刷新位置');return;
     }
-    let lastGrid='';
+    let lastGrid='',lastEnter=-Infinity;
+    const mainCodex=shared&&executor==='codex';
+    // Read only the live footer, never scrollback or the user's selection.
+    function updatePhase(){
+      if(!mainCodex||socket!==ws||!connected)return;
+      const b=term.buffer.active,lines=[];
+      for(let y=b.baseY+term.rows-1;y>=b.baseY&&lines.length<10;y--){
+        const row=b.getLine(y)?.translateToString(true).trim();
+        if(row)lines.unshift(row);
+      }
+      const footer=lines.join('\n');
+      if(/enter (?:to )?(?:submit|confirm|select)|^›\s*\d+[.)]\s/im.test(footer)){
+        lastEnter=-Infinity;
+        setPhase('等待选择');
+      }else if(/^(?:[•·]\s*)?(?:Waiting for startup|Starting MCP servers)\b/im.test(footer)){
+        setPhase('正在启动');
+      }else if(/^[•·]\s*.+esc to interrupt/im.test(footer)){
+        setPhase('正在处理');
+      }else if(!footer||(/OpenAI Codex|for shortcuts|正在重试一次/i.test(footer)&&
+        !/ · [/~]|for agents|% (?:left|context)|tokens left/i.test(footer)&&starting)){
+        // The welcome animation already has a prompt before initialization.
+        return;
+      }else if(/^›(?:\s|$)/m.test(footer)||/for shortcuts/i.test(footer)){
+        setPhase('可以输入');
+      }else if(!/OpenAI Codex|正在重试一次/i.test(footer)){
+        setPhase(''); // Unknown screen, e.g. login. Leave native input alone.
+      }
+    }
+    function holdInput(data){
+      if(!mainCodex)return false;
+      if(starting){
+        // Preserve typed text locally. Device replies, navigation and
+        // cancellation must still get through to the PTY.
+        if(data==='\r'||data==='\n')return true;
+        const text=data.replace(/^\x1b\[200~([\s\S]*)\x1b\[201~$/,'$1');
+        if(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text))return false;
+        if(composer.hidden)get('[data-compose]').click();
+        message.setRangeText(text.replace(/\r\n?/g,'\n'),message.selectionStart,message.selectionEnd,'end');
+        message.oninput();
+        return true;
+      }
+      if(data==='\r'&&phase.textContent==='可以输入'){
+        const now=performance.now();
+        if(now-lastEnter<800)return true;
+        lastEnter=now;
+      }else if(!data.startsWith('\x1b['))lastEnter=-Infinity;
+      return false;
+    }
     function visibleText(){
       const b=term.buffer.active, lines=[];
       for(let i=b.baseY;i<b.length;i++)lines.push(b.getLine(i).translateToString(true));
@@ -584,7 +644,7 @@ function openProjectTerminal(id,trigger){
       term.onScroll(updateBottom);
       const encoder=new TextEncoder();
       term.onData(data=>{
-        if(!connected)return;
+        if(!connected||holdInput(data))return;
         const bytes=encoder.encode(data);
         for(let pos=0;pos<bytes.length;pos+=8192)send(bytes.slice(pos,pos+8192));
       });
@@ -645,6 +705,7 @@ function openProjectTerminal(id,trigger){
         if(connected){
           if(expanded)clearTimeout(settle);
           term.write(new Uint8Array(e.data),()=>{
+            updatePhase();
             if(expanded&&socket===ws){
               clearTimeout(settle);settle=setTimeout(finishRepaint,100);
             }
@@ -658,7 +719,7 @@ function openProjectTerminal(id,trigger){
         return;
       }
       if(state==='select-session'&&!connected&&!answered&&shared&&['open','resume'].includes(action)){
-        send(JSON.stringify({session:'master',action}));return;
+        send(JSON.stringify({session:'master',action,...(includeTools?{tools:'full'}:{})}));return;
       }
       if(state==='select-session'&&!connected&&!answered&&station!=='local'&&['resume','resume-screen'].includes(action)){
         send(JSON.stringify({session:action==='resume-screen'?'screen':'tmux'}));return;
@@ -688,6 +749,8 @@ function openProjectTerminal(id,trigger){
         if(info.state==='busy')return result('主会话正在其他窗口使用。关闭那个窗口后可在这里继续。','status','重新检查');
         if(!['interactive','start'].includes(info.state))return result('主会话暂不可用，请检查工作站上的 '+engines[executor]+' 和 tmux。','status','重新检查');
         const resume=info.state==='start';
+        fullTools.parentElement.hidden=resume||executor!=='codex'||info.toolChoice!==true;
+        fullTools.checked=false;
         const reason=resume?'连接已断开，主会话仍在运行。':
           engines[executor]+' 已退出。重新打开会开始新对话，草稿仍保留。';
         result(review?reason:'',resume?'resume':'open',resume?'继续主会话':review?'重新打开主会话':'打开主会话');
@@ -708,7 +771,9 @@ function openProjectTerminal(id,trigger){
         const legacy=station!=='local'&&executor==='codex'&&(!supportsTmux||action==='resume-screen');
         host.classList.toggle('pt-legacy',legacy);
         if(legacy)highlightScreenRows(term);
-        connected=true;screen.hidden=false;edit.hidden=executor==='shell';
+        connected=true;screen.hidden=false;
+        if(mainCodex)setPhase(action==='open'?'正在启动':'正在恢复');
+        edit.hidden=executor==='shell';
         tools.hidden=executor==='shell';
         get('[data-previous]').hidden=get('[data-next]').hidden=executor!=='codex';
         enableLocations();setPanel(false);
@@ -847,7 +912,7 @@ function openProjectTerminal(id,trigger){
     return buffer.cursorX>=2 && /^\s*›(?:\s|$)/u.test(line) && !/^\s*›\s*\d+[.)]\s/u.test(line);
   }
   function fillPrompt(value){
-    if(!term||!connected||executor==='shell')return;
+    if(!term||!connected||starting||executor==='shell')return;
     if(shared&&value.trim())value='[XDocker 项目 '+id+'] '+value;
     if(!value.trim()||new TextEncoder().encode(value).length>24576){
       status.textContent='请填写提示词并控制在 24 KiB 以内。';return;

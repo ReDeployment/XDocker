@@ -265,7 +265,25 @@ def session_state(prefix, engine):
     return 'start', screen_id, binary
 
 
-def client_command(prefix, engine, program, action, screen_id, binary, master=False):
+def project_only_flags(config):
+    """Only override configured tools. An incomplete new MCP table breaks Codex."""
+    try:
+        with config.open(encoding='utf-8') as stream:
+            headers = {line.partition('#')[0].strip() for line in stream if line.lstrip().startswith('[')}
+    except (OSError, UnicodeError):
+        return []
+    flags = []
+    for name in ('chrome-devtools', 'openpencil-home', 'computer-use', 'node_repl'):
+        if any(f'[mcp_servers.{q}{name}{q}]' in headers for q in ('', '"', "'")):
+            flags.extend(['-c', f'mcp_servers.{name}.enabled=false'])
+    for name in ('browser', 'unified-computer-use'):
+        key = f'plugins."{name}@openai-bundled"'
+        if f'[{key}]' in headers:
+            flags.extend(['-c', f'{key}.enabled=false'])
+    return flags
+
+
+def client_command(prefix, engine, program, action, screen_id, binary, master=False, full_tools=False):
     if action == 'resume-screen':
         return [SCREEN, '-r', screen_id]
     cmd = tmux_command(binary, prefix)
@@ -285,6 +303,8 @@ def client_command(prefix, engine, program, action, screen_id, binary, master=Fa
         if engine == 'codex':
             instructions += '需要项目协作时按授权使用 xdocker_project 子代理。'
             flags = ['-c', 'developer_instructions=' + json.dumps(instructions, ensure_ascii=False)]
+            if not full_tools:
+                flags.extend(project_only_flags(Path.home() / '.codex/config.toml'))
         elif engine == 'claude':
             instructions += '仅按授权使用本工具支持的项目协作能力，不能假定有 Codex 专属子代理。'
             flags = ['--append-system-prompt', instructions]
@@ -387,7 +407,7 @@ async def terminal(request):
         if engine not in EXECUTABLES or action not in ('status', 'open', 'resume'):
             raise ValueError
         config = private_config(CONFIG)
-        master = False
+        master = full_tools = False
         # Advertise the opt-in shared session alongside the original status.
         # Project terminals still require their own exact station mapping.
         extra = {}
@@ -398,7 +418,7 @@ async def terminal(request):
                 status = 'unavailable'
                 if engine in installed:
                     status, _, _ = await asyncio.to_thread(session_state, shared, engine)
-                extra['master'] = dict(directory=str(root), executors=list(installed),
+                extra['master'] = dict(directory=str(root), executors=list(installed), toolChoice=True,
                                        state='busy' if shared in request.app['active'] else status)
             except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
                 pass
@@ -410,6 +430,9 @@ async def terminal(request):
         if action == 'resume':
             await ws.send_json({'state': 'select-session'})
             selection = await ws.receive_json(timeout=6)
+            if engine == 'codex' and selection == {'session':'master', 'action':'open', 'tools':'full'}:
+                full_tools = True
+                selection = {'session':'master', 'action':'open'}
             if selection in ({'session':'master', 'action':'open'}, {'session':'master', 'action':'resume'}):
                 master = True
                 action = selection['action']
@@ -460,7 +483,7 @@ async def terminal(request):
             # Stay below the relay's 32 KiB JSON frame limit even for emoji.
             for offset in range(0, len(history), 2048):
                 await ws.send_json({'state': 'history', 'text': history[offset:offset+2048]})
-            args = client_command(prefix, engine, programs[engine], action, screen_id, binary, master)
+            args = client_command(prefix, engine, programs[engine], action, screen_id, binary, master, full_tools)
             env = dict(HOME=str(Path.home()), USER=os.environ['USER'], SHELL='/bin/zsh',
                        PATH=SEARCH, TERM='xterm-256color', LANG='en_US.UTF-8', COLORTERM='truecolor')
             if engine == 'codex' and action == 'open':

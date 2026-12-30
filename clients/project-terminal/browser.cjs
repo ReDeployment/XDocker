@@ -8,6 +8,7 @@ module.exports=async function(browser,get,fallback){
     page.on('pageerror',e=>{console.warn(e);errors.push(e.message)});
     let failOnce=width===320,groupsPending=true,earlySessions=0;
     let stationLabel='Mac 本机',stationKey='mac',masterState='',macConsole,macResume=false,hold=false,legacyScreen=false,resumeRows=0;
+    let requestedTools;
     let masterExecutors=['codex','claude','gemini'],requested='',opened='';
     let state='interactive',macOnline=false,starts=0,keys='',rechecks=0,denied=true;
     await page.route('**/*',async route=>{
@@ -43,6 +44,7 @@ module.exports=async function(browser,get,fallback){
         const data=JSON.parse(raw);
         if(data.session==='master'){
           assert.ok(masterExecutors.includes(requested));
+          requestedTools=data.tools;
           opened=requested;macConsole=ws;
           assert.equal(data.action,requested!=='codex'||masterState==='interactive'?'open':'resume');
           ws.send(JSON.stringify({state:'approval',seconds:45}));
@@ -69,7 +71,7 @@ module.exports=async function(browser,get,fallback){
         if(data.station===stationKey){
           if(!macOnline){ws.send(JSON.stringify({state:'offline'}));return;}
           if(data.action==='status'){
-            ws.send(JSON.stringify({state:macResume?'start':'interactive',legacyScreen,master:masterState?{executors:masterExecutors,state:data.executor==='codex'?masterState:'interactive',directory:'/Users/test/XDocker'}:undefined,executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
+            ws.send(JSON.stringify({state:macResume?'start':'interactive',legacyScreen,master:masterState?{toolChoice:true,executors:masterExecutors,state:data.executor==='codex'?masterState:'interactive',directory:'/Users/test/XDocker'}:undefined,executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
           }
           if(data.action==='resume'){
             requested=data.executor;resumeRows=data.rows;
@@ -519,6 +521,34 @@ module.exports=async function(browser,get,fallback){
     assert.equal(await panel.locator('.pt-defaults').isVisible(),false);
     assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
     assert.ok(await panel.locator('.pt-scope').evaluate(el=>el.getBoundingClientRect().top-el.closest('dialog').querySelector('header').getBoundingClientRect().bottom<=16));
+    const fullTools=panel.locator('[data-full-tools]'),phase=panel.locator('[data-phase]');
+    assert.ok(await fullTools.isVisible()&&!await fullTools.isChecked());
+    await fullTools.check();
+    await click('[data-go]');await panel.getByText('可以输入',{exact:true}).waitFor();
+    assert.equal(requestedTools,'full');
+    const initialKeys=keys;
+    const paint=async(text,label)=>{
+      macConsole.send(Buffer.from('\x1b[2J\x1b[H'+text));
+      await phase.filter({hasText:label}).waitFor();
+    };
+    await paint('› Ask Codex to do anything\r\nWaiting for startup · esc cancel','正在启动');
+    await page.keyboard.press('Enter');await page.keyboard.press('Enter');
+    await page.keyboard.type('a');await message.waitFor();
+    assert.equal(await message.inputValue(),'a');
+    await message.fill('先核对现场');
+    assert.ok(await panel.locator('[data-insert]').isDisabled());
+    await paint('› Ask Codex to do anything\r\nGPT-6 · /tmp\r\n? for shortcuts','可以输入');
+    assert.equal(keys,initialKeys);
+    assert.equal(await message.inputValue(),'先核对现场');
+    await click('[data-collapse]');
+    await page.keyboard.press('Enter');await page.keyboard.press('Enter');
+    await paint('• Working (2s · esc to interrupt)\r\n› ','正在处理');
+    await page.waitForTimeout(100);assert.equal(keys,initialKeys+'\r');
+    await paint('› 1. Continue\r\nenter submit','等待选择');
+    await page.keyboard.press('Enter');await page.waitForTimeout(100);
+    assert.equal(keys,initialKeys+'\r\r');
+    await paint('› ','可以输入');
+    console.log(width,'Codex startup, draft, Enter and interactive choices OK');
     const oldKeys=keys;
     await click('[data-go]');await panel.locator('[data-edit]').waitFor();await checkFit();
     await click('[data-edit]');
@@ -539,6 +569,7 @@ module.exports=async function(browser,get,fallback){
     assert.equal(await panel.locator('#pt-options').isVisible(),false);
     assert.equal(keys,beforeExit);
     await click('[data-go]');await panel.locator('[data-edit]').waitFor();
+    assert.equal(requestedTools,undefined);
     await click('[data-compose]');assert.equal(await message.inputValue(),'未发送的核对要求');
     await click('[data-collapse]');
     macConsole.send(Buffer.from('保留中的输出'));
@@ -548,6 +579,7 @@ module.exports=async function(browser,get,fallback){
     assert.equal(keys,beforeExit);
     await click('[data-go]');await panel.locator('[data-edit]').waitFor();
     assert.equal(keys,beforeExit);
+    assert.equal(await fullTools.isVisible(),false);
     console.log(width,'master exit and disconnect, output, draft and manual resume OK');
     await click('[data-close]');await click('[data-pc-terminal]');
     await panel.getByText('继续主会话',{exact:true}).waitFor();

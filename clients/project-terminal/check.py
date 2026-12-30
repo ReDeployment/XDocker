@@ -188,11 +188,11 @@ async def check_master(tmp, path):
         await asyncio.Future()
 
     async def call(op, state='interactive', project='court', consent='allowed', src=source,
-                   engine='codex', drift=False):
+                   engine='codex', drift=False, **selection):
         data = dict(id=project, station='mac', source=src, executor=engine, cols=90, rows=24,
                     action='status' if op == 'status' else 'resume')
         socket = SimpleNamespace(prepare=AsyncMock(), receive=AsyncMock(side_effect=wait),
-            receive_json=AsyncMock(side_effect=[data, dict(session='master', action=op)]),
+            receive_json=AsyncMock(side_effect=[data, dict(session='master', action=op, **selection)]),
             send_json=AsyncMock(), close=AsyncMock(), closed=False)
         snapshot = (state, None, '/usr/bin/tmux')
         app = {'active': set()}
@@ -218,13 +218,26 @@ async def check_master(tmp, path):
     with patch.object(agent, 'ROOT', tmp), patch.object(agent, 'CONFIG', config), \
             patch.object(agent.shutil, 'which', return_value='/usr/bin/false'):
         reply, _ = await call('status')
-        assert reply['master'] == dict(directory=str(root), state='interactive', executors=['codex'])
+        assert reply['master'] == dict(directory=str(root), state='interactive', executors=['codex'], toolChoice=True)
         assert not (await call('open', consent='denied'))[1]
         assert not (await call('open', engine='shell'))[1]
         assert not (await call('open', src=source + '/other'))[1]
         assert not (await call('open', project='other', src=source + '/../other'))[1]
         assert not target.exists()
-        _, first = await call('open')
+        tools = tmp / 'test.toml'
+        tools.write_text('[mcp_servers.chrome-devtools]\n[mcp_servers."openpencil-home"]\n'
+                         '[plugins."browser@openai-bundled"]\n[mcp_servers.keep]\n')
+        flags = agent.project_only_flags(tools)
+        assert flags == ['-c', 'mcp_servers.chrome-devtools.enabled=false',
+                         '-c', 'mcp_servers.openpencil-home.enabled=false',
+                         '-c', 'plugins."browser@openai-bundled".enabled=false']
+        with patch.object(agent, 'project_only_flags', return_value=flags):
+            _, first = await call('open')
+            assert flags[1] in first and flags[-1] in first
+            assert flags[1] not in (await call('open', tools='full'))[1]
+            assert not (await call('open', tools='unknown'))[1]
+            assert not (await call('resume', 'start', tools='full'))[1]
+            assert flags[1] not in agent.client_command('other', 'codex', 'codex', 'open', None, 'tmux')
         assert '--master-codex' in first
         assert 'new-session' in first and 'xdocker_project' in first[first.index('-c') + 1]
         assert target.stat().st_mode & 0o777 == 0o600
