@@ -508,7 +508,12 @@ module.exports=async function(browser,get,fallback){
     assert.equal(await draft.inputValue(),prompt);
     await click('[data-edit]');
     assert.equal(keys.slice(before.length),'\x1b[200~'+prompt+'\x1b[201~');
-    await click('[data-recheck]');await panel.waitFor({state:'detached'});await page.waitForTimeout(200);
+    const consoleBeforeCheck=macConsole;
+    await click('[data-recheck]');
+    await panel.locator('[data-check-result]').filter({hasText:/已检查 1 个入口/}).waitFor();
+    assert.equal(macConsole,consoleBeforeCheck);
+    await panel.locator('.xterm').waitFor();
+    await click('[data-close]');await panel.waitFor({state:'detached'});
     assert.equal(rechecks,1);assert.equal(page.url(),address);
     masterState='interactive';macOnline=macResume=true;hold=false;
     await click('[data-pc-terminal]');
@@ -599,7 +604,7 @@ module.exports=async function(browser,get,fallback){
     assert.ok(await panel.isVisible());
     macConsole.send(JSON.stringify({state:'expired'}));
     await panel.getByText(/确认已超时/).waitFor();
-    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');await page.keyboard.press('Escape');
     assert.ok(await panel.isVisible());
     assert.equal(await panel.locator('#pt-options').isVisible(),false);
     assert.match(await frame.inputValue(),/保留中的输出/);

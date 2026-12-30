@@ -246,6 +246,7 @@ function openProjectTerminal(id,trigger){
     if(!hasShared())return base;
     return '@master:'+primaryHost();
   }
+  dialog.setAttribute('closedby','none');
   dialog.id='project-terminal';dialog.setAttribute('aria-labelledby','pt-title');
   dialog.innerHTML=`<header><div><h2 id="pt-title">${esc(m.p.name)} · AI 执行器</h2>
     <small>${esc(m.workspace)}</small><span role="status" data-phase hidden></span></div>
@@ -287,6 +288,7 @@ function openProjectTerminal(id,trigger){
       <textarea rows="2" aria-label="输入消息" placeholder="输入消息，填入后在对话中按回车发送"></textarea>
       <button data-insert>填入对话</button><button data-collapse>收起</button>
     </div>
+    <p role="status" data-check-result></p>
     <footer><button data-recheck>重新体检</button><span></span>
     <div class="pt-tools" hidden>
       <button data-previous title="Page Up">↑ 上页</button><button data-next title="Page Down">↓ 下页</button>
@@ -585,7 +587,7 @@ function openProjectTerminal(id,trigger){
     recovery=review;
     dialog.classList.remove('pt-start-master');
     const includeTools=shared&&executor==='codex'&&action==='open'&&
-      !fullTools.parentElement.hidden&&fullTools.checked;
+      (review?.includeTools||(!fullTools.parentElement.hidden&&fullTools.checked));
     release();place.disabled=setDefault.disabled=choice.disabled=go.disabled=true;
     sharedButton.disabled=projectButton.disabled=follow.disabled=true;
     screen.hidden=section.hidden=copy.hidden=true;
@@ -863,7 +865,7 @@ function openProjectTerminal(id,trigger){
         case 'declined':
           show('工作站未确认本次连接，草稿已保留。',action,'重新请求确认');break;
         case 'expired':
-          if(shared&&!recovery)recovery={text:'',auto:false};
+          if(shared&&!recovery)recovery={text:'',auto:false,includeTools};
           show('确认已超时。请重新请求确认，并在工作站弹窗中允许连接。',action,'重新请求确认');break;
         case 'approval-error':
           show('工作站无法显示确认窗口，请检查本机桌面登录状态后重试。',action,'重新请求确认');break;
@@ -907,13 +909,29 @@ function openProjectTerminal(id,trigger){
   // Esc belongs to the terminal (or a focused control), including while
   // the socket is being replaced and there is no xterm instance.
   dialog.oncancel=e=>e.preventDefault();
-  dialog.onclose=()=>{release();dialog.remove();trigger.focus();};
+  dialog.onclose=()=>{clearTimeout(resultTimer);release();dialog.remove();trigger.focus();};
   get('[data-close]').onclick=()=>dialog.close();
   get('[data-full]').onclick=e=>{
     const text=dialog.classList.toggle('pt-full')?'还原':'最大化';
     e.currentTarget.textContent=text;e.currentTarget.setAttribute('aria-label',text);
   };
-  get('[data-recheck]').onclick=()=>{dialog.close();recheckProjects(id);};
+  const recheck=get('[data-recheck]'),checkResult=get('[data-check-result]');
+  let resultTimer;
+  recheck.onclick=async()=>{
+    clearTimeout(resultTimer);
+    recheck.disabled=true;
+    recheck.textContent='体检中…';
+    checkResult.textContent='';
+    try{
+      if(projectUI.checking)checkResult.textContent='项目正在体检，请稍后再试。';
+      else await recheckProjects(id,text=>{checkResult.textContent=text;});
+    }catch{
+      checkResult.textContent='体检结果读取失败，请重试。';
+    }finally{
+      recheck.disabled=false;recheck.textContent='重新体检';
+      if(dialog.open)resultTimer=setTimeout(()=>{checkResult.textContent='';},6000);
+    }
+  };
   copy.onclick=async()=>{try{await navigator.clipboard.writeText(draft.value);status.textContent='已复制提示词。';}
     catch{draft.focus();draft.select();status.textContent='请复制选中的提示词。';}};
   function selectSession(key){
@@ -985,6 +1003,6 @@ function openProjectTerminal(id,trigger){
     toggleDraft();toBottom();
     status.textContent='请在 '+engines[executor]+' 中核对提示词，按回车发送。';
   };
-  go.onclick=()=>connect(next,next==='locations'||next==='open'?null:recovery);
+  go.onclick=()=>connect(next,next==='locations'?null:recovery);
   dialog.showModal();connect('locations');
 }
