@@ -6,14 +6,51 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import termios
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 SCREEN = '/usr/bin/screen'
+
+
+def launch_master_codex(tmux, args):
+    """Stay in this new pane for one retry of Codex's pre-session discovery."""
+    for attempt in range(2):
+        started = time.monotonic()
+        # Keep Codex on the real tty. Ctrl+C belongs to the foreground CLI.
+        proc = subprocess.Popen(args)
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            code = proc.wait()
+        finally:
+            signal.signal(signal.SIGINT, previous)
+        if code != 1 or time.monotonic() - started > 35:
+            return code
+        # Only inspect this failed launch's screen, never detached history.
+        try:
+            pane = subprocess.run([tmux, 'capture-pane', '-p', '-J', '-t', os.environ['TMUX_PANE']],
+                                  capture_output=True, check=True, timeout=2)
+        except (KeyError, OSError, subprocess.SubprocessError):
+            return code
+        if not any(b'account/read failed' in line and b'workspace routing discovery timed out' in line
+                   for line in pane.stdout.rstrip().splitlines()[-2:]):
+            return code
+        if attempt:
+            print('\nCodex 连接工作区超时。请检查 Mac 的网络和代理后重新打开主会话。', flush=True)
+            time.sleep(1)  # Let tmux render the diagnostic before tearing down the grid.
+            return code
+        print('\nCodex 连接工作区超时，正在重试一次…', flush=True)
+        time.sleep(2)
+        termios.tcflush(0, termios.TCIFLUSH)
+
+
+if __name__ == '__main__' and sys.argv[1:2] == ['--master-codex']:
+    sys.exit(launch_master_codex(sys.argv[2], sys.argv[3:]))
 
 # Both multiplexers require a controlling terminal. Only the adapter builds argv.
 if __name__ == '__main__' and sys.argv[1:2] == ['--pty']:
@@ -23,6 +60,7 @@ if __name__ == '__main__' and sys.argv[1:2] == ['--pty']:
 
 sys.path.insert(0, str(HERE))
 from aiohttp import web
+from runner import local_proxy
 from server import CORE, EXECUTABLES, ID, profile_name, run_pty
 from stations import NAME, private_config
 
@@ -34,6 +72,26 @@ PROGRAMS = {'shell': '/bin/zsh', 'codex': 'codex', 'claude': 'claude', 'gemini':
 
 
 MASTER_TOOLS = ('codex', 'claude', 'gemini', 'opencode')
+
+
+def codex_network():
+    """launchd doesn't run the user's interactive shell. Only trust loopback."""
+    explicit = local_proxy()
+    if explicit or sys.platform != 'darwin':
+        return explicit
+    try:
+        settings = subprocess.run(['/usr/sbin/scutil', '--proxy'], capture_output=True,
+                                  text=True, timeout=2, check=True).stdout
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return {}
+    values = dict(re.findall(r'^\s*(HTTPSEnable|HTTPSProxy|HTTPSPort) : (\S+)$', settings, re.M))
+    if values.get('HTTPSEnable') != '1' or values.get('HTTPSProxy') != '127.0.0.1':
+        return {}
+    port = values.get('HTTPSPort', '')
+    if not re.fullmatch('[1-9][0-9]{0,4}', port) or int(port) > 65535:
+        return {}
+    proxy = f'http://127.0.0.1:{port}'
+    return dict(HTTPS_PROXY=proxy, https_proxy=proxy, NO_PROXY='127.0.0.1,localhost,::1')
 
 
 def available_programs(config, names):
@@ -230,8 +288,10 @@ def client_command(prefix, engine, program, action, screen_id, binary, master=Fa
         elif engine == 'claude':
             instructions += '仅按授权使用本工具支持的项目协作能力，不能假定有 Codex 专属子代理。'
             flags = ['--append-system-prompt', instructions]
+    launcher = ([sys.executable, '-IB', str(HERE / 'station_agent.py'), '--master-codex', binary]
+                if master and engine == 'codex' else [])
     return [*cmd, 'new-session', '-s', engine, '/usr/bin/env', 'COLORTERM=truecolor',
-            program, *flags,
+            *launcher, program, *flags,
             *([';', 'set-option', '-w', '-t', '=codex:', 'alternate-screen', 'off']
               if engine == 'codex' else [])]
 
@@ -403,6 +463,8 @@ async def terminal(request):
             args = client_command(prefix, engine, programs[engine], action, screen_id, binary, master)
             env = dict(HOME=str(Path.home()), USER=os.environ['USER'], SHELL='/bin/zsh',
                        PATH=SEARCH, TERM='xterm-256color', LANG='en_US.UTF-8', COLORTERM='truecolor')
+            if engine == 'codex' and action == 'open':
+                env.update(await asyncio.to_thread(codex_network))
             if master:
                 if engine in ('gemini', 'opencode'):
                     env['XDOCKER_MASTER_TARGET'] = str(target_file(engine))

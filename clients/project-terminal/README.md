@@ -74,6 +74,9 @@ Codex 自己管理历史时，在实时对话中用滚轮、触控板或「↑ �
 
 - Codex 独立安装。按顺序使用工作站用户的 `~/.local/bin/codex`、`/usr/local/bin/codex` 或 `/usr/bin/codex`，要求原生可执行文件由本人或 root 持有，组和其他用户不可写。用户入口也可指向本人持有的完整原生包 `~/.local/opt/codex-<数字版本>/bin/codex`，保留同包的 `codex-package.json`、`codex-resources`、`codex-path` 和辅助程序。缺少命令时显示未接入，不回退到 XDocker 私有安装。可选的 Claude Code、Gemini CLI 和 OpenCode 分别使用终端安装根下的 `executors/claude/bin/claude`、`executors/gemini/bin/gemini` 和 `executors/opencode/bin/opencode`。仅管理员部署、审核过的可执行文件可用，路径不能经过软链接。依赖放在各自工具目录或系统 /usr 中。发现入口只表示文件可执行，上线前还需逐项验收登录、交互和恢复。
 - 其他执行器从项目目录以交互模式启动。在终端完成各自的登录，进入支持括号粘贴的对话输入框，再点对应的「填入」按钮。该操作不追加回车。提示词草稿在本页同一项目内保留。其他执行器配置按项目和工具分开，切换不会接管其他工具的会话。同一项目一次只运行一个执行器。
+- Mac 通过 launchd 新开 Codex 时，优先使用工作站显式设置的本机 HTTPS 代理。未设置时仅识别系统已启用、地址为 `127.0.0.1` 的 HTTPS 代理。不会加载 shell 配置、接受网页传来的代理地址或修改正在运行的会话。
+- 新开的 Codex 主会话若在启动阶段因账号工作区路由发现超时退出，会在同一终端重试一次。正常退出、手动中断、其他错误及恢复已有会话不会触发重启。
+- 主会话断开时，网页只查询一次原工作站和执行器的状态，保留最后一屏可见文字供复制。点「继续主会话」连接还在运行的会话。进程已结束时点「重新打开主会话」开始新对话。草稿不会自动发送。
 - 若工作站依赖本机 HTTPS 代理，可在 `~/.local/share/xdocker-terminal/network.env` 中仅配置 `XDOCKER_TERMINAL_HTTPS_PROXY=http://127.0.0.1:<端口>`，仅本人可读写。禁用带凭据的地址。修改后先确认无活动会话再重启用户终端服务。无需代理时省略此文件。Ubuntu 的 DNS 配置链接只额外开放对应的 systemd-resolved 配置文件读取权限。
 
 ## 运行与回退

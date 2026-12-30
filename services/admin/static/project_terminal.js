@@ -543,7 +543,7 @@ function openProjectTerminal(id,trigger){
     if(masters.size&&!saved('master.host'))save('master.host',masters.has(base)?base:[...masters][0]);
     syncPlace();connect('status');
   }
-  async function connect(action){
+  async function connect(action,review=null){
     dialog.classList.remove('pt-start-master');
     release();place.disabled=setDefault.disabled=choice.disabled=go.disabled=true;
     sharedButton.disabled=projectButton.disabled=follow.disabled=true;
@@ -555,6 +555,12 @@ function openProjectTerminal(id,trigger){
     if(!['locations','probe'].includes(action)&&!Object.hasOwn(nodes,station)){
       show('已保存的位置不在工作站列表中，请重新选择。','locations','刷新位置');return;
     }
+    let lastGrid='';
+    function visibleText(){
+      const b=term.buffer.active, lines=[];
+      for(let i=b.baseY;i<b.length;i++)lines.push(b.getLine(i).translateToString(true));
+      return lines.join('\n').trimEnd();
+    }
     if(action==='open'||action==='resume'||action==='resume-screen'){
       try{await loadTerminalLibraries();}catch{return show('终端组件未加载，请重试。','status','重试');}
       if(!dialog.open)return;
@@ -563,6 +569,12 @@ function openProjectTerminal(id,trigger){
         fontFamily:'"MesloLGS NF", Menlo, Consolas, monospace',lineHeight:1,minimumContrastRatio:7,
         drawBoldTextInBrightColors:true,theme:palette,allowProposedApi:false});
       fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(host);fit.fit();
+      // tmux restores the underlying blank screen before closing its PTY.
+      // Preserve visible text only, without replaying control sequences.
+      if(shared)term.parser.registerCsiHandler({prefix:'?',final:'l'},params=>{
+        if(socket===ws&&params.some(n=>[47,1047,1049].includes(n)))lastGrid=visibleText()||lastGrid;
+        return false;
+      });
       // Measure the initial grid, but only reveal a terminal after attachment.
       screen.hidden=true;
       if(executor==='codex'){
@@ -607,6 +619,27 @@ function openProjectTerminal(id,trigger){
     ws.onopen=()=>send(JSON.stringify({id,source,csrf,action:wireAction,executor:probe?'codex':executor,
       station:probe?probeQueue[0]:station,cols:Math.min(term?.cols||80,400),rows}));
     let answered=false,history='';
+    function reviewMaster(){
+      if(!connected||!shared||socket!==ws)return false;
+      connected=false;
+      ws.onmessage=ws.onclose=null;
+      observer?.disconnect();
+      // Flush pending xterm writes before reading the last frame. Check
+      // availability once. Never start a replacement or resend any input.
+      term.write('',()=>{
+        if(socket!==ws||!dialog.open)return;
+        connect('status',{text:lastGrid||visibleText()});
+      });
+      return true;
+    }
+    function restoreOutput(){
+      if(!review?.text)return;
+      dialog.classList.remove('pt-start-master');
+      setPanel(false);settings.hidden=false;
+      host.hidden=true;screen.hidden=readable.hidden=false;
+      readable.value=review.text;
+      readable.scrollTop=readable.scrollHeight;
+    }
     ws.onmessage=e=>{
       if(typeof e.data!=='string'){
         if(connected){
@@ -632,6 +665,7 @@ function openProjectTerminal(id,trigger){
       }
       stopWaiting();
       answered=true;
+      if((state==='ended'||state==='offline')&&reviewMaster())return;
       if(state==='locations'){
         nodes=msg.stations;base=msg.defaultStation;
         masters.clear();remoteStatus.clear();
@@ -648,12 +682,15 @@ function openProjectTerminal(id,trigger){
         const info=msg.master;
         directory=info?.directory||'';entry='';supportsTmux=true;
         updateDirectory();options(masterTools(info));
-        if(!info)return show('主会话暂不可用，请检查工作站连接或切换到项目独立会话。','locations','重新连接');
-        if(!masterTools(info).includes(executor))return show(engines[executor]+' 在此工作站不可用。请另选执行器或重新检查。','status','重新检查');
-        if(info.state==='busy')return show('主会话正在其他窗口使用。关闭那个窗口后可在这里继续。','status','重新检查');
-        if(!['interactive','start'].includes(info.state))return show('主会话暂不可用，请检查工作站上的 '+engines[executor]+' 和 tmux。','status','重新检查');
+        const result=(...args)=>{show(...args);restoreOutput();};
+        if(!info)return result('主会话暂不可用，请检查工作站连接或切换到项目独立会话。','locations','重新连接');
+        if(!masterTools(info).includes(executor))return result(engines[executor]+' 在此工作站不可用。请另选执行器或重新检查。','status','重新检查');
+        if(info.state==='busy')return result('主会话正在其他窗口使用。关闭那个窗口后可在这里继续。','status','重新检查');
+        if(!['interactive','start'].includes(info.state))return result('主会话暂不可用，请检查工作站上的 '+engines[executor]+' 和 tmux。','status','重新检查');
         const resume=info.state==='start';
-        show('',resume?'resume':'open',resume?'继续主会话':'打开主会话');
+        const reason=resume?'连接已断开，主会话仍在运行。':
+          engines[executor]+' 已退出。重新打开会开始新对话，草稿仍保留。';
+        result(review?reason:'',resume?'resume':'open',resume?'继续主会话':review?'重新打开主会话':'打开主会话');
         return;
       }
       if(state==='approval'){
@@ -740,6 +777,7 @@ function openProjectTerminal(id,trigger){
     };
     ws.onclose=e=>{
       clearTimeout(timer);
+      if(e.code!==1008&&reviewMaster())return;
       if(probe&&!answered&&e.code!==1008){
         probeQueue.shift();nextStation();return;
       }
@@ -750,6 +788,7 @@ function openProjectTerminal(id,trigger){
           show('等待确认时连接中断。请检查工作站连接后重试。',action,'重新请求确认');return;
         }
         show(e.code===1008?'无法核实项目或登录状态，请刷新项目后重试。':'终端连接中断，请重试。恢复会话不会重复发送提示词。','status','重试');
+        if(e.code!==1008)restoreOutput();
       }
     };
   }
