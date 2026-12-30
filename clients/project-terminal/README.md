@@ -10,6 +10,10 @@ Codex 由工作站用户统一配置。在该用户的普通终端确认 `comman
 
     {"station":"mac","scope":"home-registered","directory":"/绝对路径/XDocker","executors":["codex","claude","gemini","opencode"]}
 
+新建 Codex 主会话时，默认跳过本机已配置的 Chrome DevTools、OpenPencil、Computer Use、Node REPL 和浏览器插件，需要时可勾选「同时加载浏览器和设计工具」沿用原配置。仅对这次启动传入参数，不改全局设置。已有会话直接继续，旧代理不显示该选项。
+
+网页根据 Codex 当前终端底部的提示显示启动、输入、处理和选择状态。启动时输入的文字保留在当前页面的消息草稿中，就绪后手动填入、核对并回车。不会自动提交或重发。选择题、取消和终端控制仍交给 Codex。
+
 同一工作站上，每个执行器在 XDocker 仓库中有自己的主会话。通过 Home 源码登记校验的项目在同一个执行器内共用对话，包括没有独立 Mac 映射的项目。每个主会话只允许一个连接，每次连接都要 Mac 确认。关闭抽屉保留会话。切回原执行器可以继续原对话。撤销配置后无法重新接入主会话，已有进程不会自动退出。
 
 省略主会话的 `executors` 时沿用旧版的 Codex 授权。对于已有映射的项目，同时遵守 station.json 中该项目的执行器列表。代理只返回已授权且找到可执行程序的选项，主会话不接受 Shell。如果程序安装在 NVM 等未被代理搜索的目录，可在私有 station.json 顶层登记 `"programPaths":{"claude":"/绝对路径/bin/claude","gemini":"/绝对路径/bin/gemini"}`。网页不能指定命令或安装路径。工具的登录和模型配置由用户在对应工具中维护，发现程序不代表已登录。
