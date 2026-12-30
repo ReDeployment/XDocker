@@ -331,7 +331,7 @@ def retained_lines(prefix, binary):
     return '\n'.join(lines[-3000:]).strip('\n')
 
 
-APPROVAL_SECONDS = 45
+APPROVAL_SECONDS = 120
 APPROVAL_SCRIPT = '''use framework "AppKit"
 use scripting additions
 on run argv

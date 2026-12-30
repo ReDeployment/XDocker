@@ -121,7 +121,7 @@ async def check_stations(tmp, path):
             messages = [call.args[0] for call in sock.send_json.await_args_list]
             if action != 'open':
                 assert messages.pop(0) == {'state':'select-session'}
-            assert messages[0] == {'state':'approval','seconds':45}
+            assert messages[0] == {'state':'approval','seconds':120}
             if allowed:
                 assert start.await_args.args[1] == path
                 cmd = start.await_args.args[3]

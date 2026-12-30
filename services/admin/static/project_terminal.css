@@ -128,3 +128,9 @@
   #project-terminal .pt-extra{margin-inline:12px}
   #project-terminal [data-phase]{display:block;font-size:12px}
 }
+
+#project-terminal .pt-approval:has(+ .pt-screen:not([hidden])){
+  flex:none;flex-direction:row;flex-wrap:wrap;gap:6px 12px;padding:8px 12px;
+  background:#f1f6fe;color:#254271
+}
+#project-terminal .pt-approval:has(+ .pt-screen:not([hidden])) div{display:none}

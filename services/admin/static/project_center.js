@@ -784,7 +784,7 @@ function showProjectPrompt(trigger,assignments){
   };
   dialog.showModal();
 }
-async function recheckProjects(id){
+async function recheckProjects(id,report=notice){
   const ui=projectUI;
   if(ui.checking||!loggedIn)return;
   ui.checking=true;renderServiceHubPage();
@@ -806,7 +806,7 @@ async function recheckProjects(id){
     if(serviceHubUI.loading)await serviceHubUI.pendingRequest;
     if(serviceHubUI.data)serviceHubUI.data.assessmentInvalid=true;
     if(current==='projects')await loadServiceHub();
-    if(ui===projectUI&&loggedIn&&current==='projects')notice(serviceHubUI.error?'体检结果读取失败，请重试。':
+    if(ui===projectUI&&loggedIn&&current==='projects')report(serviceHubUI.error?'体检结果读取失败，请重试。':
       `已检查 ${done-failed} 个入口${failed?'，'+failed+' 个检查失败':''}${done<rows.length?'，其余检查已中止':''}。目录和备份使用最近盘点。`,!!serviceHubUI.error||failed>0);
   }finally{
     ui.checking=false;

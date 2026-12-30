@@ -8,7 +8,7 @@ module.exports=async function(browser,get,fallback){
     page.on('pageerror',e=>{console.warn(e);errors.push(e.message)});
     let failOnce=width===320,groupsPending=true,earlySessions=0;
     let stationLabel='Mac 本机',stationKey='mac',masterState='',macConsole,macResume=false,hold=false,legacyScreen=false,resumeRows=0;
-    let requestedTools;
+    let requestedTools,holdMaster=false,masterRequests=0,offlineChecks=0;
     let masterExecutors=['codex','claude','gemini'],requested='',opened='';
     let state='interactive',macOnline=false,starts=0,keys='',rechecks=0,denied=true;
     await page.route('**/*',async route=>{
@@ -44,10 +44,11 @@ module.exports=async function(browser,get,fallback){
         const data=JSON.parse(raw);
         if(data.session==='master'){
           assert.ok(masterExecutors.includes(requested));
-          requestedTools=data.tools;
+          masterRequests++;requestedTools=data.tools;
           opened=requested;macConsole=ws;
           assert.equal(data.action,requested!=='codex'||masterState==='interactive'?'open':'resume');
-          ws.send(JSON.stringify({state:'approval',seconds:45}));
+          ws.send(JSON.stringify({state:'approval',seconds:120}));
+          if(holdMaster)return;
           ws.send(JSON.stringify({state:'connected'}));
           ws.send(Buffer.from('\x1b[?2004h'+(requestedTools==='full'?'OpenAI Codex\r\n› Ask Codex to do anything\r\n? for shortcuts':'› ')));
           masterState='start';return;
@@ -69,6 +70,9 @@ module.exports=async function(browser,get,fallback){
           ws.send(JSON.stringify({state:'locations',stations:{local:'工作站',[stationKey]:stationLabel},defaultStation:'local'}));return;
         }
         if(data.station===stationKey){
+          if(offlineChecks&&data.action==='status'){
+            offlineChecks--;ws.send(JSON.stringify({state:'offline'}));return;
+          }
           if(!macOnline){ws.send(JSON.stringify({state:'offline'}));return;}
           if(data.action==='status'){
             ws.send(JSON.stringify({state:macResume?'start':'interactive',legacyScreen,master:masterState?{toolChoice:true,executors:masterExecutors,state:data.executor==='codex'?masterState:'interactive',directory:'/Users/test/XDocker'}:undefined,executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
@@ -504,11 +508,18 @@ module.exports=async function(browser,get,fallback){
     assert.equal(await draft.inputValue(),prompt);
     await click('[data-edit]');
     assert.equal(keys.slice(before.length),'\x1b[200~'+prompt+'\x1b[201~');
-    await click('[data-recheck]');await panel.waitFor({state:'detached'});await page.waitForTimeout(200);
+    const consoleBeforeCheck=macConsole;
+    await click('[data-recheck]');
+    await panel.locator('[data-check-result]').filter({hasText:/已检查 1 个入口/}).waitFor();
+    assert.equal(macConsole,consoleBeforeCheck);
+    await panel.locator('.xterm').waitFor();
+    await click('[data-close]');await panel.waitFor({state:'detached'});
     assert.equal(rechecks,1);assert.equal(page.url(),address);
     masterState='interactive';macOnline=macResume=true;hold=false;
     await click('[data-pc-terminal]');
     await panel.getByText('打开主会话',{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    assert.ok(await panel.isVisible());
     assert.equal(await draft.isVisible(),false);
     assert.match(await panel.innerText(),/跨项目共用对话/);
     assert.equal(await place.isVisible(),false);
@@ -550,6 +561,9 @@ module.exports=async function(browser,get,fallback){
     assert.equal(keys,initialKeys+'\r\r');
     await paint('› ','可以输入');
     console.log(width,'Codex startup, draft, Enter and interactive choices OK');
+    await panel.locator('.xterm-helper-textarea').focus();
+    await page.keyboard.press('Escape');await page.waitForTimeout(100);
+    assert.ok(await panel.isVisible());assert.equal(keys,initialKeys+'\r\r\x1b');
     const oldKeys=keys;
     await panel.locator('[data-edit]').waitFor();await checkFit();
     await click('[data-edit]');
@@ -573,15 +587,42 @@ module.exports=async function(browser,get,fallback){
     assert.equal(requestedTools,undefined);
     await click('[data-compose]');assert.equal(await message.inputValue(),'未发送的核对要求');
     await click('[data-collapse]');
+    await click('[data-compose]');await message.fill('断线时的草稿');
     macConsole.send(Buffer.from('保留中的输出'));
+    const attempts=masterRequests;
+    offlineChecks=1;holdMaster=true;
     await macConsole.close();
-    await panel.getByText('继续主会话',{exact:true}).waitFor();
-    assert.match(await panel.locator('[data-readable]').inputValue(),/保留中的输出/);
+    const frame=panel.locator('[data-readable]');
+    await frame.waitFor();
+    assert.match(await frame.inputValue(),/保留中的输出/);
+    await page.keyboard.press('Escape');
+    await panel.getByText(/确认恢复会话/).waitFor();
+    assert.equal(masterRequests,attempts+1);
+    assert.match(await panel.getByRole('timer').innerText(),/剩余 1\d\d 秒/);
+    assert.ok(await frame.isVisible());
+    await page.keyboard.press('Escape');
+    assert.ok(await panel.isVisible());
+    macConsole.send(JSON.stringify({state:'expired'}));
+    await panel.getByText(/确认已超时/).waitFor();
+    await page.keyboard.press('Escape');await page.keyboard.press('Escape');
+    assert.ok(await panel.isVisible());
+    assert.equal(await panel.locator('#pt-options').isVisible(),false);
+    assert.match(await frame.inputValue(),/保留中的输出/);
+    await page.waitForTimeout(800);
+    assert.equal(masterRequests,attempts+1);
     assert.equal(keys,beforeExit);
-    await click('[data-go]');await panel.locator('[data-edit]').waitFor();
+    holdMaster=false;
+    await click('[data-go]');await message.waitFor();
+    assert.equal(await message.inputValue(),'断线时的草稿');
+    await click('[data-collapse]');await checkFit();
+    assert.ok(!await frame.isVisible());
     assert.equal(keys,beforeExit);
     assert.equal(await fullTools.isVisible(),false);
-    console.log(width,'master exit and disconnect, output, draft and manual resume OK');
+    // A second drop immediately after attaching must not open a dialog loop.
+    await macConsole.close();
+    await panel.getByText('继续主会话',{exact:true}).waitFor();
+    assert.equal(masterRequests,attempts+2);
+    console.log(width,'master exit, Esc, offline retry, approval expiry, draft and manual resume OK');
     await click('[data-close]');await click('[data-pc-terminal]');
     await panel.getByText('继续主会话',{exact:true}).waitFor();
     await click('[data-project-only]');
