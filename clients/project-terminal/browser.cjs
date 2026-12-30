@@ -43,7 +43,7 @@ module.exports=async function(browser,get,fallback){
         const data=JSON.parse(raw);
         if(data.session==='master'){
           assert.ok(masterExecutors.includes(requested));
-          opened=requested;
+          opened=requested;macConsole=ws;
           assert.equal(data.action,requested!=='codex'||masterState==='interactive'?'open':'resume');
           ws.send(JSON.stringify({state:'approval',seconds:45}));
           ws.send(JSON.stringify({state:'connected'}));
@@ -528,6 +528,27 @@ module.exports=async function(browser,get,fallback){
     await click('[data-compose]');await message.fill('核对登记');await click('[data-insert]');
     await message.waitFor({state:'hidden'});await page.waitForTimeout(120);
     assert.equal(keys.slice(oldKeys.length),'\x1b[200~[XDocker 项目 court] 核对登记\x1b[201~');
+    const beforeExit=keys;
+    await click('[data-compose]');await message.fill('未发送的核对要求');
+    masterState='interactive';
+    macConsole.send(Buffer.from('\x1b[?1049h启动时连接超时\x1b[?1049l'));
+    macConsole.send(JSON.stringify({state:'ended'}));
+    await panel.getByText('重新打开主会话',{exact:true}).waitFor();
+    assert.match(await panel.locator('[data-readable]').inputValue(),/启动时连接超时/);
+    assert.equal(await panel.locator('[data-readable]').isVisible(),true);
+    assert.equal(await panel.locator('#pt-options').isVisible(),false);
+    assert.equal(keys,beforeExit);
+    await click('[data-go]');await panel.locator('[data-edit]').waitFor();
+    await click('[data-compose]');assert.equal(await message.inputValue(),'未发送的核对要求');
+    await click('[data-collapse]');
+    macConsole.send(Buffer.from('保留中的输出'));
+    await macConsole.close();
+    await panel.getByText('继续主会话',{exact:true}).waitFor();
+    assert.match(await panel.locator('[data-readable]').inputValue(),/保留中的输出/);
+    assert.equal(keys,beforeExit);
+    await click('[data-go]');await panel.locator('[data-edit]').waitFor();
+    assert.equal(keys,beforeExit);
+    console.log(width,'master exit and disconnect, output, draft and manual resume OK');
     await click('[data-close]');await click('[data-pc-terminal]');
     await panel.getByText('继续主会话',{exact:true}).waitFor();
     await click('[data-project-only]');

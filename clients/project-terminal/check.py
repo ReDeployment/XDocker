@@ -136,6 +136,39 @@ async def check_stations(tmp, path):
     print('station selection, project mapping, session and local consent checks OK')
 
 
+def check_master_launch():
+    timeout = b'Error: account/read failed: workspace routing discovery timed out'
+    args = ['/fixture/codex', '-c', 'test']
+    for exits, output, expected in [([0], b'', 0), ([1], b'other error', 1), ([130], timeout, 130),
+                                    ([1, 0], timeout, 0), ([1, 1], timeout, 1)]:
+        with patch.dict(os.environ, TMUX_PANE='%1'), patch.object(agent.subprocess, 'Popen') as start, \
+                patch.object(agent.subprocess, 'run', return_value=SimpleNamespace(stdout=output)), \
+                patch.object(agent.time, 'sleep'), patch.object(agent.termios, 'tcflush') as flush:
+            start.return_value.wait.side_effect = exits
+            assert agent.launch_master_codex('tmux', args) == expected
+            assert start.call_count == len(exits) and flush.call_count == len(exits) - 1
+            assert all(x.args == (args,) for x in start.call_args_list)
+
+
+def check_mac_network():
+    def settings(host='127.0.0.1', port='8111', enabled=1):
+        return SimpleNamespace(stdout=f'  HTTPSEnable : {enabled}\n  HTTPSProxy : {host}\n  HTTPSPort : {port}\n')
+    with patch.dict(os.environ, XDOCKER_TERMINAL_HTTPS_PROXY=''), \
+            patch.object(sys, 'platform', 'darwin'), patch.object(agent.subprocess, 'run') as query:
+        query.return_value = settings()
+        env = agent.codex_network()
+        assert env['HTTPS_PROXY'] == env['https_proxy'] == 'http://127.0.0.1:8111'
+        assert 'localhost' in env['NO_PROXY']
+        for invalid in [settings(enabled=0), settings('example.org'), settings('user@127.0.0.1'),
+                        settings(port='0'), settings(port='65536'), settings(port='34/test')]:
+            query.return_value = invalid
+            assert not agent.codex_network()
+        query.side_effect = subprocess.TimeoutExpired('scutil', 2)
+        assert not agent.codex_network()
+        with patch.dict(os.environ, XDOCKER_TERMINAL_HTTPS_PROXY='http://localhost:9999'):
+            assert agent.codex_network()['HTTPS_PROXY'] == 'http://localhost:9999'
+
+
 async def check_master(tmp, path):
     root = tmp / 'XDocker'
     root.mkdir(mode=0o700)
@@ -192,6 +225,7 @@ async def check_master(tmp, path):
         assert not (await call('open', project='other', src=source + '/../other'))[1]
         assert not target.exists()
         _, first = await call('open')
+        assert '--master-codex' in first
         assert 'new-session' in first and 'xdocker_project' in first[first.index('-c') + 1]
         assert target.stat().st_mode & 0o777 == 0o600
         assert json.loads(target.read_text())['mac'] == str(path)
@@ -236,6 +270,8 @@ async def main(tmp):
     path.mkdir(parents=True)
     (path / '.git').mkdir()
     await check_stations(tmp, path)
+    check_mac_network()
+    check_master_launch()
     await check_master(tmp, path)
     home = tmp / 'profile'
     for child in ('.codex','tmp'):
