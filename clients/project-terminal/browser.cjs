@@ -7,7 +7,7 @@ module.exports=async function(browser,get,fallback){
     page.setDefaultTimeout(5500);
     page.on('pageerror',e=>{console.warn(e);errors.push(e.message)});
     let failOnce=width===320,groupsPending=true,earlySessions=0;
-    let macConsole,macResume=false,hold=false,legacyScreen=false,resumeRows=0;
+    let masterState="",macConsole,macResume=false,hold=false,legacyScreen=false,resumeRows=0;
     let state='interactive',macOnline=false,starts=0,keys='',rechecks=0,denied=true;
     await page.route('**/*',async route=>{
       const req=route.request(),u=new URL(req.url()),path=u.pathname;
@@ -40,6 +40,13 @@ module.exports=async function(browser,get,fallback){
       ws.onMessage(raw=>{
         if(typeof raw!=='string'){keys+=raw.toString();return}
         const data=JSON.parse(raw);
+        if(data.session==='master'){
+          assert.equal(data.action,masterState==='interactive'?'open':'resume');
+          ws.send(JSON.stringify({state:'approval',seconds:45}));
+          ws.send(JSON.stringify({state:'connected'}));
+          ws.send(Buffer.from('\x1b[?2004h› '));
+          masterState='start';return;
+        }
         if(data.session){
           assert.equal(data.session,legacyScreen&&!macResume?'screen':'tmux');
           ws.send(JSON.stringify({state:'approval',seconds:45}));macConsole=ws;
@@ -59,7 +66,7 @@ module.exports=async function(browser,get,fallback){
         if(data.station==='mac'){
           if(!macOnline){ws.send(JSON.stringify({state:'offline'}));return;}
           if(data.action==='status'){
-            ws.send(JSON.stringify({state:macResume?'start':'interactive',legacyScreen,executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
+            ws.send(JSON.stringify({state:macResume?'start':'interactive',legacyScreen,master:masterState?{state:masterState,directory:'/Users/test/XDocker'}:undefined,executors:['codex','shell'],directory:'/Users/test/Court',entry:'remote.sh'}));return;
           }
           if(data.action==='resume'){
             resumeRows=data.rows;
@@ -493,7 +500,26 @@ module.exports=async function(browser,get,fallback){
     await click('[data-edit]');
     assert.equal(keys.slice(before.length),'\x1b[200~'+prompt+'\x1b[201~');
     await click('[data-recheck]');await panel.waitFor({state:'detached'});await page.waitForTimeout(200);
-    assert.equal(rechecks,1);assert.equal(page.url(),address);await page.close();
+    assert.equal(rechecks,1);assert.equal(page.url(),address);
+    masterState='interactive';macOnline=macResume=true;hold=false;
+    await click('[data-pc-terminal]');
+    await panel.getByText('打开主会话',{exact:true}).waitFor();
+    assert.equal(await draft.isVisible(),false);
+    assert.match(await panel.innerText(),/当前项目\s+court/);
+    const oldKeys=keys;
+    await click('[data-go]');await panel.locator('[data-edit]').waitFor();await checkFit();
+    await click('[data-edit]');
+    assert.match(await draft.inputValue(),/委派项目子代理/);
+    await click('[data-edit]');
+    assert.equal(keys,oldKeys);
+    await click('[data-compose]');await message.fill('核对登记');await click('[data-insert]');
+    await message.waitFor({state:'hidden'});await page.waitForTimeout(120);
+    assert.equal(keys.slice(oldKeys.length),'\x1b[200~[XDocker 项目 court] 核对登记\x1b[201~');
+    await click('[data-close]');await click('[data-pc-terminal]');
+    await panel.getByText('继续主会话',{exact:true}).waitFor();
+    await place.selectOption('mac');
+    await draft.waitFor();assert.equal(await draft.inputValue(),prompt);
+    await page.close();
   }
   assert.deepEqual(errors,[]);
 };

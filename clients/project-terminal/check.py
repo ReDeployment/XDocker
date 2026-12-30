@@ -136,12 +136,81 @@ async def check_stations(tmp, path):
     print('station selection, project mapping, session and local consent checks OK')
 
 
+async def check_master(tmp, path):
+    root = tmp / 'XDocker'
+    root.mkdir(mode=0o700)
+    (root / '.git').mkdir()
+    (root / 'AGENT.md').touch()
+    target = tmp / 'active-project.json'
+    config = tmp / 'station-test.json'
+    source = '/data/workspace/X/Court'
+    config.write_text(json.dumps(dict(station='mac', projects={
+        'court': dict(source=source, path=str(path), executors=['codex'])})))
+    config.chmod(0o600)
+    registration = tmp / 'master.json'
+    registration.write_text(json.dumps(dict(station='mac', scope='home-registered', directory=str(root))))
+    registration.chmod(0o600)
+
+    async def wait():
+        await asyncio.Future()
+
+    async def call(op, state='interactive', project='court', consent='allowed', src=source,
+                   engine='codex', drift=False):
+        data = dict(id=project, station='mac', source=src, executor=engine, cols=90, rows=24,
+                    action='status' if op == 'status' else 'resume')
+        socket = SimpleNamespace(prepare=AsyncMock(), receive=AsyncMock(side_effect=wait),
+            receive_json=AsyncMock(side_effect=[data, dict(session='master', action=op)]),
+            send_json=AsyncMock(), close=AsyncMock(), closed=False)
+        snapshot = (state, None, '/usr/bin/tmux')
+        app = {'active': set()}
+        with patch.object(agent.web, 'WebSocketResponse', return_value=socket), \
+                patch.object(agent, 'session_state', side_effect=[
+                    snapshot, ('busy', None, None) if drift else snapshot]), \
+                patch.object(agent, 'consent', AsyncMock(return_value=consent)), \
+                patch.object(agent, 'retained_lines', return_value=''), \
+                patch.object(agent, 'run_pty', AsyncMock()) as start:
+            await agent.terminal(SimpleNamespace(app=app))
+            assert not app['active']
+            reply = socket.send_json.await_args.args[0]
+            if not start.await_count:
+                return reply, []
+            args = start.await_args.args
+            assert args[1] == root and args[2] == data
+            return reply, args[3]
+
+    with patch.object(agent, 'ROOT', tmp), patch.object(agent, 'CONFIG', config), \
+            patch.object(agent.shutil, 'which', return_value='/usr/bin/false'):
+        reply, _ = await call('status')
+        assert reply['master'] == dict(directory=str(root), state='interactive')
+        assert not (await call('open', consent='denied'))[1]
+        assert not (await call('open', engine='shell'))[1]
+        assert not (await call('open', src=source + '/other'))[1]
+        assert not (await call('open', project='other', src=source + '/../other'))[1]
+        assert not target.exists()
+        _, first = await call('open')
+        assert 'new-session' in first and 'xdocker_project' in first[first.index('-c') + 1]
+        assert target.stat().st_mode & 0o777 == 0o600
+        assert json.loads(target.read_text())['mac'] == str(path)
+        other = dict(project='other', src='/data/workspace/X/Other')
+        reply, _ = await call('status', 'start', **other)
+        assert reply['state'] == 'unmapped' and reply['master']['state'] == 'start'
+        for options in (dict(state='busy'), dict(state='start', drift=True), dict(state='interactive')):
+            assert not (await call('resume', **other, **options))[1]
+            assert json.loads(target.read_text())['project'] == 'court'
+        _, second = await call('resume', 'start', **other)
+        assert 'attach-session' in second and first[first.index('-S')+1] == second[second.index('-S')+1]
+        assert json.loads(target.read_text()) == dict(project='other', source=other['src'])
+        registration.chmod(0o644)
+        assert 'master' not in (await call('status'))[0]
+
+
 async def main(tmp):
     await check_rgb.verify(tmp, '/usr/bin/tmux')
     path = tmp / 'workspace' / 'repo'
     path.mkdir(parents=True)
     (path / '.git').mkdir()
     await check_stations(tmp, path)
+    await check_master(tmp, path)
     home = tmp / 'profile'
     for child in ('.codex','tmp'):
         (home / child).mkdir(parents=True)

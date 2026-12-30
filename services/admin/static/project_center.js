@@ -381,7 +381,7 @@ function projectStandards(){
     ['源码与运行目录','长期源码放在 /data/workspace/。独立部署使用 data/standalone/<项目>/，单实例默认 instances/default/，多实例按用途区分。运行根目录为 /data/runtime/<项目>/。路径别名需要核对，修改登记不会移动文件。'],
     ['工作树与构建','主仓保留项目约定的集成分支。PowerX Core 主仓应检出 develop，功能分支使用独立任务树。其他仓库先核对约定。新任务工作树使用 /data/worktrees/<仓库>/<任务>/。临时构建使用 /data/runtime/home-build-<UID>/job.<随机串>/。项目工具登记资源并按约定回收。'],
     ['健康判断','按异常、待整改、待核实的顺序展示最高优先级问题。入口连接沿用 30 秒有效期。源码保护按匹配目录和策略的最近快照判断，盘 1 有效期 75 分钟，盘 2 为 25 小时。'],
-    ['整改与复验','项目执行器负责本项目源码、工作树和工具引用，XDocker 负责登记和受管配置。分开复制整改指令。处理后先更新相关盘点，再重新体检。跟进记录不能替代验收。']
+    ['整改与复验','项目执行器负责本项目源码、工作树和工具引用，XDocker 负责登记和受管配置。可在 XDocker 主会话中协调两方处理。处理后先更新相关盘点，再重新体检。跟进记录不能替代验收。']
   ];
   return panel('项目规范','Workspace 用于分组，项目承接任务和资源，网站入口及服务归属到项目。',
     `<div class="pc-rules">${rules.map(([title,text])=>`<details><summary>${title}</summary><p>${esc(text)}</p></details>`).join('')}
