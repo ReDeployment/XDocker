@@ -502,13 +502,35 @@ function openProjectTerminal(id,trigger){
     }
   };
   resetTheme.onclick=()=>{applyPalette(null);save('palette','');get('[data-theme-import]').focus();};
+  let recovery=null,retryTimer,lastAuto=-Infinity;
+  function restoreOutput(){
+    if(!recovery)return;
+    setPanel(false);
+    if(!recovery.text)return;
+    dialog.classList.remove('pt-start-master');
+    section.hidden=copy.hidden=host.hidden=true;
+    screen.hidden=readable.hidden=false;
+    readable.value=recovery.text;
+    readable.scrollTop=readable.scrollHeight;
+  }
+  function retryStatus(){
+    // Only retry read-only checks. A new Mac confirmation is requested at
+    // most once, after the original station reports a resumable session.
+    if(!recovery?.auto||recovery.attempt>=3)return false;
+    const delay=[600,1500,3500][recovery.attempt++];
+    release();
+    status.textContent='连接中断，正在重新连接原会话…';
+    go.hidden=true;restoreOutput();
+    retryTimer=setTimeout(()=>{if(dialog.open)connect('status',recovery);},delay);
+    return true;
+  }
   function stopWaiting(){
     clearInterval(countdown);clearTimeout(timer);
     approval.hidden=true;
     get('[data-recheck]').hidden=false;
   }
   function waitForConfirmation(seconds,action){
-    screen.hidden=true;get('[data-recheck]').hidden=true;
+    screen.hidden=!recovery?.text;get('[data-recheck]').hidden=true;
     status.textContent='';approval.hidden=false;
     approval.querySelector('strong').textContent='请在「'+hostName()+'」确认'+
       (action==='resume-screen'?'恢复旧会话':action==='resume'?'恢复会话':'连接');
@@ -527,7 +549,7 @@ function openProjectTerminal(id,trigger){
   }
   function release(){
     closeTools();message.value='';setPhase('');fullTools.parentElement.hidden=true;
-    clearTimeout(settle);clearTimeout(deadline);
+    clearTimeout(retryTimer);clearTimeout(settle);clearTimeout(deadline);
     selection.hidden=true;
     oldSession.hidden=true;
     connected=false;stopWaiting();edit.hidden=paste.hidden=true;edit.textContent='整改提示词';
@@ -541,6 +563,11 @@ function openProjectTerminal(id,trigger){
     status.textContent=message;next=action;go.disabled=!action;go.textContent=label;
     section.hidden=copy.hidden=shared||executor==='shell'||!directory;screen.hidden=true;go.hidden=false;
     if(!base)next='locations';
+    if(recovery){
+      recovery.auto=false;
+      restoreOutput();
+      settings.hidden=false;
+    }
   }
   function send(value){if(socket?.readyState===1)socket.send(value);}
   function size(){
@@ -555,6 +582,7 @@ function openProjectTerminal(id,trigger){
     syncPlace();connect('status');
   }
   async function connect(action,review=null){
+    recovery=review;
     dialog.classList.remove('pt-start-master');
     const includeTools=shared&&executor==='codex'&&action==='open'&&
       !fullTools.parentElement.hidden&&fullTools.checked;
@@ -636,7 +664,7 @@ function openProjectTerminal(id,trigger){
       fit=new FitAddon.FitAddon();term.loadAddon(fit);term.open(host);fit.fit();
       // tmux restores the underlying blank screen before closing its PTY.
       // Preserve visible text only, without replaying control sequences.
-      if(shared)term.parser.registerCsiHandler({prefix:'?',final:'l'},params=>{
+      term.parser.registerCsiHandler({prefix:'?',final:'l'},params=>{
         if(socket===ws&&params.some(n=>[47,1047,1049].includes(n)))lastGrid=visibleText()||lastGrid;
         return false;
       });
@@ -656,6 +684,8 @@ function openProjectTerminal(id,trigger){
       term.onKey(e=>{if(e.domEvent.key==='Escape')e.domEvent.preventDefault();});
     }
     if(!dialog.open)return;
+    restoreOutput();
+    if(review)status.textContent=action==='status'?'正在核对原会话…':'正在重新连接原会话…';
     const ws=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/terminal/socket');ws.binaryType='arraybuffer';
     timer=setTimeout(()=>ws.close(),15000);
     // macOS Screen hardcopies lose Unicode. Ask for a taller first repaint,
@@ -684,26 +714,22 @@ function openProjectTerminal(id,trigger){
     ws.onopen=()=>send(JSON.stringify({id,source,csrf,action:wireAction,executor:probe?'codex':executor,
       station:probe?probeQueue[0]:station,cols:Math.min(term?.cols||80,400),rows}));
     let answered=false,history='';
-    function reviewMaster(){
-      if(!connected||!shared||socket!==ws)return false;
+    function reviewSession(interrupted){
+      if(!connected||socket!==ws)return false;
       connected=false;
       ws.onmessage=ws.onclose=null;
       observer?.disconnect();
-      // Flush pending xterm writes before reading the last frame. Check
-      // availability once. Never start a replacement or resend any input.
+      // Keep the last visible frame as inert text. Do not replay input,
+      // create a replacement session or silently switch Screen and tmux.
+      const composing=!composer.hidden;
       term.write('',()=>{
         if(socket!==ws||!dialog.open)return;
-        connect('status',{text:lastGrid||visibleText()});
+        const legacy=action==='resume-screen'||(!shared&&station!=='local'&&!supportsTmux);
+        recovery={text:lastGrid||visibleText(),directory,composing,attempt:0,
+          auto:interrupted&&!legacy&&performance.now()-lastAuto>30000};
+        if(!retryStatus())connect('status',recovery);
       });
       return true;
-    }
-    function restoreOutput(){
-      if(!review?.text)return;
-      dialog.classList.remove('pt-start-master');
-      setPanel(false);settings.hidden=false;
-      host.hidden=true;screen.hidden=readable.hidden=false;
-      readable.value=review.text;
-      readable.scrollTop=readable.scrollHeight;
     }
     ws.onmessage=e=>{
       if(typeof e.data!=='string'){
@@ -731,7 +757,19 @@ function openProjectTerminal(id,trigger){
       }
       stopWaiting();
       answered=true;
-      if((state==='ended'||state==='offline')&&reviewMaster())return;
+      if((state==='ended'||state==='offline')&&reviewSession(state==='offline'))return;
+      if(review?.auto&&action==='status'){
+        const current=shared?msg.master:msg;
+        if((state==='offline'||current?.state==='busy')&&retryStatus())return;
+        const samePath=station==='local'||current?.directory===review.directory;
+        const resumable=current?.state==='start'&&samePath&&
+          (shared?masterTools(current):executors||[]).includes(executor);
+        review.auto=false;
+        if(resumable&&dialog.open&&!document.hidden){
+          lastAuto=performance.now();
+          return connect('resume',review);
+        }
+      }
       if(state==='locations'){
         nodes=msg.stations;base=msg.defaultStation;
         masters.clear();remoteStatus.clear();
@@ -748,17 +786,16 @@ function openProjectTerminal(id,trigger){
         const info=msg.master;
         directory=info?.directory||'';entry='';supportsTmux=true;
         updateDirectory();options(masterTools(info));
-        const result=(...args)=>{show(...args);restoreOutput();};
-        if(!info)return result('主会话暂不可用，请检查工作站连接或切换到项目独立会话。','locations','重新连接');
-        if(!masterTools(info).includes(executor))return result(engines[executor]+' 在此工作站不可用。请另选执行器或重新检查。','status','重新检查');
-        if(info.state==='busy')return result('主会话正在其他窗口使用。关闭那个窗口后可在这里继续。','status','重新检查');
-        if(!['interactive','start'].includes(info.state))return result('主会话暂不可用，请检查工作站上的 '+engines[executor]+' 和 tmux。','status','重新检查');
+        if(!info)return show('主会话暂不可用，请检查工作站连接或切换到项目独立会话。',review?'status':'locations','重新连接');
+        if(!masterTools(info).includes(executor))return show(engines[executor]+' 在此工作站不可用。请另选执行器或重新检查。','status','重新检查');
+        if(info.state==='busy')return show('主会话正在其他窗口使用。关闭那个窗口后可在这里继续。','status','重新检查');
+        if(!['interactive','start'].includes(info.state))return show('主会话暂不可用，请检查工作站上的 '+engines[executor]+' 和 tmux。','status','重新检查');
         const resume=info.state==='start';
         fullTools.parentElement.hidden=resume||executor!=='codex'||info.toolChoice!==true;
         fullTools.checked=false;
         const reason=resume?'连接已断开，主会话仍在运行。':
           engines[executor]+' 已退出。重新打开会开始新对话，草稿仍保留。';
-        result(review?reason:'',resume?'resume':'open',resume?'继续主会话':review?'重新打开主会话':'打开主会话');
+        show(review?reason:'',resume?'resume':'open',resume?'继续主会话':review?'重新打开主会话':'打开主会话');
         return;
       }
       if(state==='approval'){
@@ -776,6 +813,8 @@ function openProjectTerminal(id,trigger){
         const legacy=station!=='local'&&executor==='codex'&&(!supportsTmux||action==='resume-screen');
         host.classList.toggle('pt-legacy',legacy);
         if(legacy)highlightScreenRows(term);
+        recovery=null;
+        readable.hidden=true;readable.value='';host.hidden=false;
         connected=true;screen.hidden=false;
         if(mainCodex)setPhase(action==='open'?'正在启动':'正在恢复');
         edit.hidden=executor==='shell';
@@ -797,6 +836,7 @@ function openProjectTerminal(id,trigger){
           deadline=setTimeout(finishRepaint,2000);
         }else observer.observe(host);
         term.focus();
+        if(review?.composing&&action==='resume')get('[data-compose]').click();
         return;
       }
       release();
@@ -823,6 +863,7 @@ function openProjectTerminal(id,trigger){
         case 'declined':
           show('工作站未确认本次连接，草稿已保留。',action,'重新请求确认');break;
         case 'expired':
+          if(shared&&!recovery)recovery={text:'',auto:false};
           show('确认已超时。请重新请求确认，并在工作站弹窗中允许连接。',action,'重新请求确认');break;
         case 'approval-error':
           show('工作站无法显示确认窗口，请检查本机桌面登录状态后重试。',action,'重新请求确认');break;
@@ -847,7 +888,8 @@ function openProjectTerminal(id,trigger){
     };
     ws.onclose=e=>{
       clearTimeout(timer);
-      if(e.code!==1008&&reviewMaster())return;
+      if(e.code===1008)recovery=null;
+      else if(reviewSession(true)||(action==='status'&&retryStatus()))return;
       if(probe&&!answered&&e.code!==1008){
         probeQueue.shift();nextStation();return;
       }
@@ -858,11 +900,13 @@ function openProjectTerminal(id,trigger){
           show('等待确认时连接中断。请检查工作站连接后重试。',action,'重新请求确认');return;
         }
         show(e.code===1008?'无法核实项目或登录状态，请刷新项目后重试。':'终端连接中断，请重试。恢复会话不会重复发送提示词。','status','重试');
-        if(e.code!==1008)restoreOutput();
+
       }
     };
   }
-  dialog.oncancel=e=>{if(term)e.preventDefault();};
+  // Esc belongs to the terminal (or a focused control), including while
+  // the socket is being replaced and there is no xterm instance.
+  dialog.oncancel=e=>e.preventDefault();
   dialog.onclose=()=>{release();dialog.remove();trigger.focus();};
   get('[data-close]').onclick=()=>dialog.close();
   get('[data-full]').onclick=e=>{
@@ -941,6 +985,6 @@ function openProjectTerminal(id,trigger){
     toggleDraft();toBottom();
     status.textContent='请在 '+engines[executor]+' 中核对提示词，按回车发送。';
   };
-  go.onclick=()=>connect(next);
+  go.onclick=()=>connect(next,next==='locations'||next==='open'?null:recovery);
   dialog.showModal();connect('locations');
 }
