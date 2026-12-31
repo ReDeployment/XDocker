@@ -188,12 +188,15 @@ function pcStatusLink(m,c){
     <span>${c.name}</span><strong class="pc-state pc-state-${c.level}">${c.label}</strong></a>`;
 }
 function pcCheckHeading(m,c,description=''){
-  const terminal=c.key==='directory'&&typeof terminalEntry==='function'&&terminalEntry(m);
   const prompt=m.enabled&&c.problems.length>0;
+  const directory=c.key==='directory';
+  const label=directory?'查看指令':'生成整改指令';
   return `<div class="pc-heading">
     <div class="pc-actions"><strong>${c.name}</strong><span class="pc-state pc-state-${c.level}">${c.label}</span>
       ${description?`<span class="pc-caption">${esc(description)}</span>`:''}</div>
-    ${terminal|| (prompt?`<button data-pc-prompt="${esc(m.id)}" data-dimension="${c.key}" aria-label="生成整改指令 · ${c.name}">生成整改指令</button>`:'')}</div>`;
+    ${prompt?`<div class="pc-actions">
+      <button data-pc-prompt="${esc(m.id)}" data-dimension="${c.key}" aria-label="${label} · ${c.name}">${label}</button>
+      ${directory?`<button class="primary" data-pc-copy="${esc(m.id)}" data-dimension="directory" aria-live="polite">复制整改指令</button>`:''}</div>`:''}</div>`;
 }
 function pcSummary(data,m){
   const identity=m.checks.find(c=>c.key==='identity');
@@ -676,12 +679,39 @@ function pcAssignments(m,check){
     return {owner,problems,tasks,joint,verifyOnly,recipient:pcExecutor(m,owner)};
   }).filter(a=>a.tasks.length);
 }
-function projectPrompt(id,trigger){
+async function projectPrompt(id,trigger){
   const data=serviceHubUI.data,m=projectModels(data).find(m=>m.id===id);
   const check=m?.checks.find(c=>c.key===trigger.dataset.dimension);
   if(!m?.enabled||!check?.problems.length)return;
-  const assignments=pcAssignments(m,check);
-  showProjectPrompt(trigger,assignments.map(a=>({...a,text:projectPromptText(data,m,check,a)})));
+  const assignments=pcAssignments(m,check).map(a=>({...a,text:projectPromptText(data,m,check,a)}));
+  if(!trigger.dataset.pcCopy)return showProjectPrompt(trigger,assignments);
+  const text=assignments.length===1?assignments[0].text:[
+    '请先只读核对当前项目的目录问题。以下指令按责任方分开，请只处理自己负责的部分，列明需要对方配合的事项。',
+    ...assignments.map(a=>a.text)
+  ].join('\n\n');
+  trigger.disabled=true;
+  clearTimeout(trigger.copyTimer);
+  trigger.textContent='复制整改指令';
+  try{
+    if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);
+    else{
+      // HTTP consoles lack the Clipboard API. Copy within the user gesture.
+      const field=document.createElement('textarea');
+      field.value=text;field.readOnly=true;field.style.position='fixed';
+      document.body.append(field);
+      try{
+        field.focus({preventScroll:true});field.select();
+        if(!document.execCommand('copy'))throw Error();
+      }finally{field.remove();}
+    }
+    trigger.textContent='已复制指令';
+    trigger.copyTimer=setTimeout(()=>{trigger.textContent='复制整改指令';},3000);
+  }catch{
+    if(trigger.isConnected&&loggedIn)showProjectPrompt(trigger,assignments,text);
+  }finally{
+    trigger.disabled=false;
+    if(document.activeElement===document.body)trigger.focus({preventScroll:true});
+  }
 }
 function pcMigrationPlan(m,admin,verifyOnly){
   const lines=['','【协作顺序】','XDocker 先行，项目方配合，双方联合验收。本轮只核实并制定方案，不切换、不改登记、不移动或删除资源。'];
@@ -745,13 +775,13 @@ function projectPromptText(data,m,check,assignment=pcAssignments(m,check)[0]){
   lines.push('在项目详情点击「重新体检」。以新证据和实际检查结果为准，执行器回报不会关闭问题。');
   return lines.join('\n');
 }
-function showProjectPrompt(trigger,assignments){
+function showProjectPrompt(trigger,assignments,manualText=''){
   const dialog=document.createElement('dialog');
   dialog.id='project-prompt';dialog.className='hub-dialog';dialog.setAttribute('aria-label','整改指令');
-  const choose=assignments.length>1;
+  const choose=!manualText&&assignments.length>1;
   dialog.innerHTML=`<div class="detail-head"><h2>整改指令</h2><button>关闭</button></div>
     <div class="hub-form-body">
-      ${choose?`<div class="pc-recipients" role="group" aria-label="选择执行器">${assignments.map(a=>
+      ${manualText?'':choose?`<div class="pc-recipients" role="group" aria-label="选择执行器">${assignments.map(a=>
         `<button aria-pressed="false">${esc(a.recipient)}</button>`).join('')}</div>`:`<strong>交给 ${esc(assignments[0].recipient)}</strong>`}
       <p class="pc-scope"></p><textarea rows="11" aria-label="整改指令内容" readonly></textarea>
       <p role="status"></p></div><div class="dialog-actions"><button class="primary">复制整改指令</button></div>`;
@@ -772,17 +802,22 @@ function showProjectPrompt(trigger,assignments){
     copy.textContent=choose?(a.owner==='admin'?'复制 XDocker 指令':'复制项目指令'):'复制整改指令';
   }
   buttons.forEach((b,i)=>b.onclick=()=>select(i));
-  select(0);
+  if(manualText){
+    dialog.querySelector('.pc-scope').textContent='未能自动复制。请按 ⌘C 或 Ctrl+C，手机上请长按复制。';
+    field.value=manualText;
+    copy.textContent='重试复制';
+  }else select(0);
   copy.onclick=async()=>{
     const text=field.value;
     field.select();
     try{
       if(navigator.clipboard)await navigator.clipboard.writeText(text);
       else if(!document.execCommand('copy'))throw Error();
-      if(field.value===text)status.textContent='已复制，请粘贴到所选执行器的会话中。';
+      if(field.value===text)status.textContent='已复制，请粘贴到终端会话中。';
     }catch{if(field.value===text)status.textContent='请按 Ctrl+C 或 ⌘C 复制选中的内容。';}
   };
   dialog.showModal();
+  if(manualText){field.focus();field.select();}
 }
 async function recheckProjects(id,report=notice){
   const ui=projectUI;
@@ -858,7 +893,7 @@ document.addEventListener('click',event=>{
     if(d.pcFilter!=='list')projectUI.issues.type=d.pcFilter;
   }
   if(d.pcCheck)return recheckProjects(d.pcCheck);
-  if(d.pcTerminal)return openProjectTerminal(d.pcTerminal,el);
+  if(d.pcCopy)return projectPrompt(d.pcCopy,el);
   if(d.pcPrompt)return projectPrompt(d.pcPrompt,el);
   if('pcReset' in d)resetProjectFilters(view);
   else if(d.pcPage)projectUI[view].page+=Number(d.pcPage);

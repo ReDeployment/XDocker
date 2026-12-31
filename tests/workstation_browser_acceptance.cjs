@@ -310,7 +310,8 @@ for(const w of [1440,390,320]){
  assert.doesNotMatch(roles.identity,/024-ai-engineering-skills|artifact-backend/);
  assert.match(roles.staleReview,/待更新.*重新体检.*目录盘点.*源码盘点/);
  assert.match(roles.freshReview,/仍有问题/);
- assert.doesNotMatch(roles.empty,/data-pc-prompt/);
+ assert.doesNotMatch(roles.empty,/data-pc-prompt|data-pc-copy/);
+ assert.match(roles.rendered,/复制整改指令/);
  assert.equal(roles.noTasks,'');
  assert.doesNotMatch(roles.other[1],/powerx-home|home-pc-ubuntu|PowerX Home|双方联合验收|powerx_evidence/);
  assert.deepEqual(roles.mismatch[2],['主仓分支不符','集成分支占用']);
@@ -361,6 +362,41 @@ for(const w of [1440,390,320]){
  assert.match(limited,/仅列出前 5 条目录线索/);
  assert.match(limited,/归属待确认.*dir-4/s);
  assert.doesNotMatch(limited,/复核目录|待核对目录中/);
+ assert.equal(await $('[data-pc-terminal],#project-terminal,script[src*="project_terminal"],link[href*="project_terminal"]').count(),0);
+ const direct=$('#pc-directory [data-pc-copy="court"]');
+ assert.equal(await direct.innerText(),'复制整改指令');
+ await p.evaluate(width=>{
+   window.copied=[];
+   Object.defineProperty(navigator,'clipboard',{configurable:true,value:width===390?undefined:{
+     writeText:async text=>window.copied.push(text)
+   }});
+   document.execCommand=cmd=>{
+     if(cmd!=='copy')return false;
+     const field=document.activeElement;
+     window.copied.push(field.value.slice(field.selectionStart,field.selectionEnd));
+     return true;
+   };
+ },w);
+ await direct.click();
+ await p.waitForFunction(()=>window.copied.length===1);
+ const copied=await p.evaluate(()=>window.copied[0]);
+ assert.match(copied,/整改指令 · 目录规范[\s\S]*court/);
+ assert.match(copied,/本指令不授予变更权限/);
+ assert.doesNotMatch(copied,/连接检查已过期|未读取备份记录/);
+ assert.equal(await direct.innerText(),'已复制指令');
+ assert.equal(await $('dialog[open]').count(),0);
+ await layout('copy-instructions');
+ await p.evaluate(()=>{
+   Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('denied')}}});
+   document.execCommand=()=>false;
+ });
+ await direct.click();
+ await wait('#project-prompt[open]');
+ assert.equal(await $('#project-prompt textarea').evaluate(t=>t.value.slice(t.selectionStart,t.selectionEnd)),copied);
+ assert.match(await $('#project-prompt .pc-scope').innerText(),/手动|长按复制/);
+ await p.keyboard.press('Escape');
+ await p.waitForFunction(()=>document.activeElement?.dataset.pcCopy==='court');
+ await p.evaluate(()=>{delete navigator.clipboard;delete document.execCommand});
  await click('[data-pc-prompt][data-dimension="directory"]');
  await wait('#project-prompt[open]');assert.match(await $('#project-prompt textarea').inputValue(),/court/);
  assert.match(await $('#project-prompt textarea').inputValue(),/整改指令 · 目录规范/);
@@ -369,7 +405,9 @@ for(const w of [1440,390,320]){
  const recipients=$('#project-prompt .pc-recipients button');
  if(await recipients.count()){
    const original=await $('#project-prompt textarea').inputValue();
+   assert.ok(copied.includes(original));
    await recipients.last().click();
+   assert.ok(copied.includes(await $('#project-prompt textarea').inputValue()));
    assert.match(await $('#project-prompt textarea').inputValue(),/仅限 XDocker 管理范围/);
    await recipients.first().click();
    assert.equal(await $('#project-prompt textarea').inputValue(),original);
