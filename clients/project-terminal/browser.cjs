@@ -116,7 +116,21 @@ module.exports=async function(browser,get,fallback){
     assert.equal(groupsPending,false);
     assert.doesNotMatch(await page.locator('#notice').textContent(),/is not defined/);
     assert.equal(earlySessions,0);
-    await page.locator('[data-pc-terminal]').first().waitFor({timeout:3500});
+    // The console no longer loads the terminal. Exercise the retained component in isolation.
+    async function mountTerminal(){
+      await page.locator('#pc-directory').waitFor();
+      assert.equal(await page.locator('[data-pc-terminal],script[src*="project_terminal"]').count(),0);
+      await page.addStyleTag({url:'/assets/project_terminal.css'});
+      await page.addScriptTag({url:'/assets/project_terminal.js'});
+      await page.evaluate(()=>{
+        const button=document.createElement('button');
+        button.dataset.pcTerminal='court';
+        button.textContent='Terminal fixture';
+        button.onclick=()=>openProjectTerminal('court',button);
+        document.body.prepend(button);
+      });
+    }
+    await mountTerminal();
     const click=sel=>page.locator(sel).first().click();
     await click('[data-pc-terminal]');
     assert.equal(page.url(),address);
@@ -643,7 +657,7 @@ module.exports=async function(browser,get,fallback){
     assert.equal(await panel.locator('[data-host]').textContent(),'设计工作站');
     await click('[data-close]');
     stationKey='office-west';
-    await page.evaluate(()=>localStorage.clear());await page.reload();
+    await page.evaluate(()=>localStorage.clear());await page.reload();await mountTerminal();
     await click('[data-pc-terminal]');
     await panel.getByText('继续主会话',{exact:true}).waitFor();
     assert.equal(await panel.locator('[data-host]').textContent(),'设计工作站');

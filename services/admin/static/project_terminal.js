@@ -1,13 +1,11 @@
 'use strict';
-function terminalEntry(m){
-  if(!m.enabled||m.group==='_none'||m.location.state!=='valid'||!serviceHubUI.data?.operations_enabled)return '';
-  if(!serviceHubUI.data?.project_terminal)return '';
+function canOpenProjectTerminal(m){
+  if(!m.enabled||m.group==='_none'||m.location.state!=='valid'||!serviceHubUI.data?.operations_enabled)return false;
+  if(!serviceHubUI.data?.project_terminal)return false;
   const source=m.location.source||(m.p.delivery==='source'?m.location.path:'');
-  if(!source?.startsWith('/data/workspace/')||source.endsWith('/XDocker')||m.location.nameConflict)return '';
-  if(m.p.delivery==='source'?source!==m.p.directory:
-     m.p.delivery!=='image'||!m.location.linked||!['powerx','powerx-home'].includes(m.id))return '';
-  const id=esc(m.id);
-  return `<button class="primary" data-pc-terminal="${id}">打开 AI 执行器</button>`;
+  if(!source?.startsWith('/data/workspace/')||source.endsWith('/XDocker')||m.location.nameConflict)return false;
+  return m.p.delivery==='source'?source===m.p.directory:
+    m.p.delivery==='image'&&m.location.linked&&['powerx','powerx-home'].includes(m.id);
 }
 function terminalPrompt(data,m,master=false){
   const check=m.checks.find(c=>c.key==='directory');
@@ -211,7 +209,7 @@ const projectTerminalColors=(()=>{
 function openProjectTerminal(id,trigger){
   if(!loggedIn||$('project-terminal'))return;
   const data=serviceHubUI.data,m=projectModels(data).find(row=>row.id===id);
-  if(!m||!terminalEntry(m))return;
+  if(!m||!canOpenProjectTerminal(m))return;
   const source=m.location.source||m.location.path,dialog=document.createElement('dialog');
   const engines={codex:'Codex',claude:'Claude Code',gemini:'Gemini CLI',opencode:'OpenCode',shell:'Shell'};
   // Store only preferences. Project data, prompts and console output stay in memory.
