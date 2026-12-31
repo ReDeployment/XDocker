@@ -126,6 +126,8 @@ module.exports=async function(browser,get,fallback){
         const button=document.createElement('button');
         button.dataset.pcTerminal='court';
         button.textContent='Terminal fixture';
+        // Keep the fixture outside re-rendered project content and clear of the sidebar.
+        button.style.cssText='position:fixed;right:12px;bottom:12px;z-index:1000';
         button.onclick=()=>openProjectTerminal('court',button);
         document.body.prepend(button);
       });
