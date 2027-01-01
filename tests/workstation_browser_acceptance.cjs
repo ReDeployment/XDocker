@@ -194,13 +194,13 @@ for(const w of [1440,390,320]){
  assert.ok(await dialog.locator('[data-group="0"]').evaluate(b=>b.indeterminate));
  await layout('worktrees');
  assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth));
- await dialog.locator('.primary').click();
+ await dialog.locator('[data-preview]').click();
  const prompt=await dialog.locator('textarea').inputValue();
  for(const part of ['只读评估','batch-00/one','batch-12/last','禁止修改','git worktree list --porcelain'])assert.ok(prompt.includes(part),part);
  assert.doesNotMatch(prompt,/batch-00\/two|batch-01/);
  await dialog.locator('[data-back]').click();
  await click('#pc-tree-dialog [data-group="1"]');
- await dialog.locator('.primary').click();
+ await dialog.locator('[data-preview]').click();
  assert.doesNotMatch(await dialog.locator('textarea').inputValue(),/batch-12/);
  await dialog.locator('.primary').click();
  assert.match(await dialog.locator('[role=status]').innerText(),/已复制|已选中/);
@@ -212,6 +212,24 @@ for(const w of [1440,390,320]){
  await $('#pc-search').fill('batch-01');await click('#pc-filters .primary');
  await click('[data-pc-trees]');assert.match(await dialog.innerText(),/没有已登记/);
  await dialog.locator('[data-close]').click();
+ // Deep links must ignore the list filter and exclude selections in other projects.
+ await p.evaluate(()=>location.hash='projects/detail/batch-12/source');
+ const treeEntry=$('#pc-directory [data-pc-trees]');
+ await treeEntry.waitFor();
+ assert.equal(await treeEntry.innerText(),'工作树盘点与收尾');
+ await treeEntry.click();
+ assert.equal(await dialog.locator('[data-tree]').count(),1);
+ assert.ok(await dialog.locator('[data-copy-trees]').isDisabled());
+ await dialog.locator('[data-group]').check();
+ await dialog.locator('[data-copy-trees]').click();
+ assert.match(await dialog.locator('[role=status]').innerText(),/已复制|已选中/);
+ const scoped=await dialog.locator('textarea').inputValue();
+ assert.match(scoped,/batch-12\/last/);
+ assert.doesNotMatch(scoped,/batch-00|batch-01/);
+ await p.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+ assert.ok(p.url().endsWith('#projects/detail/batch-12/source'));
+ assert.ok(await treeEntry.evaluate(b=>b===document.activeElement));
+ await p.evaluate(()=>location.hash='projects/list');await wait('#pc-search');
  await p.evaluate(data=>{serviceHubUI.data=data;resetProjectFilters('list');renderServiceHubPage();},original);
  await original.dispose();
  await $('#pc-search').fill('court');await click('#pc-filters .primary');
@@ -420,6 +438,8 @@ for(const w of [1440,390,320]){
  assert.doesNotMatch(limited,/复核目录|待核对目录中/);
  assert.equal(await $('[data-pc-terminal],#project-terminal,script[src*="project_terminal"],link[href*="project_terminal"]').count(),0);
  const direct=$('#pc-directory [data-pc-copy="court"]');
+ assert.equal(await direct.isVisible(),false);
+ await click('#pc-directory .pc-tools summary');
  assert.equal(await direct.innerText(),'复制整改指令');
  await p.evaluate(width=>{
    window.copied=[];

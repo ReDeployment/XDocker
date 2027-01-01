@@ -24,7 +24,15 @@
 .pc-pager span{margin-right:auto}
 .pc-pager-top{padding-block:10px;scroll-margin-top:80px}
 .pc-pager-top span{margin-left:auto;margin-right:0}
-#project-catalog [data-pc-trees]{color:#184bb8;background:#f1f6ff;border-color:#c9dcff}
+#project-catalog .pc-pager-top [data-pc-trees]{color:#184bb8;background:#f1f6ff;border-color:#c9dcff}
+.pc-tree-actions .pc-tools summary{min-height:38px;color:#435977}
+.pc-tree-actions .pc-tools[open]{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#pc-directory .pc-heading>.pc-actions:first-child{flex:1 1 330px}
+#pc-directory .pc-caption{flex-basis:100%}
+@container projects (max-width:420px){
+  .pc-tree-actions{gap:6px}
+  #project-catalog .pc-tree-actions :is(button,summary){font-size:12px;padding-inline:8px}
+}
 @container projects (max-width:620px){
   .pc-pager-top{gap:8px}
   .pc-pager-top [data-pc-trees]{margin-right:auto}
