@@ -51,6 +51,13 @@ class Inventory(unittest.TestCase):
             report['fresh'] = True
             self.assertEqual(inv.capacity('unused'), dict(at=15, cpu=4, ram=0, disk=10))
 
+    def test_untagged_database_with_custom_name(self):
+        item = row('business')
+        item['Mounts'] = [dict(Destination='/var/lib/postgresql/data')]
+        self.assertEqual(inv.database(item, 'business', 'business'), '')
+        item['Ports'] = [dict(PrivatePort=5432)]
+        self.assertEqual(inv.database(item, 'business', 'business'), 'PostgreSQL')
+
 
 class InventoryAPI(unittest.TestCase):
     setUp = test_admin.AdminTests.setUp

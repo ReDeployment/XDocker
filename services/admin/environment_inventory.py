@@ -14,7 +14,7 @@ from powerx_evidence import registered_layout, verify_instance, live_snapshot
 from project_health import protected
 from project_identity import identities
 from resource_leases import registry
-from resource_monitor import report_read, MonitorError
+from resource_monitor import report_read
 
 UNAVAILABLE = (OSError, ValueError, RuntimeError, KeyError, AttributeError, TypeError, sqlite3.Error)
 COMPOSE = 'com.docker.compose.'
@@ -46,7 +46,7 @@ def capacity(reports):
         return dict(at=report['at'], cpu=h['cpu_logical'] * max(0, .8 - h['cpu_percent']/100),
                     ram=max(0, h['memory_available']/GIB - 16),
                     disk=max(0, (disk.free - disk.total*.2)/GIB))
-    except UNAVAILABLE + (MonitorError,):
+    except UNAVAILABLE:
         return None
 
 
@@ -103,6 +103,9 @@ def database(row, service, name):
     # Untagged images may only have a digest. Fall back to service, exposed port and name.
     image = row.get('Image', '').split('/')[-1].split(':')[0]
     ports = {p.get('PrivatePort') for p in row.get('Ports') or []}
+    targets = {m.get('Destination') for m in row.get('Mounts') or []}
+    if '/var/lib/postgresql/data' in targets and (5432 in ports or service in ('db', 'database')):
+        return 'PostgreSQL'
     for text in (image, service, name):
         for pattern, kind in (('postgres(?:ql)?|pgvector', 'PostgreSQL'), ('redis|valkey', 'Redis / Valkey'),
                               ('mysql|mariadb', 'MySQL / MariaDB'), ('mongo(?:db)?', 'MongoDB')):
@@ -135,7 +138,7 @@ def observe(rows, index, trees, versions):
                         owners.update(ids)
                         tree = tree or branch
             owner = next(iter(owners)) if len(owners) == 1 else ''
-            groups[key] = dict(name=project or name, project=owner, title=index['names'].get(owner, ''),
+            groups[key] = dict(name=project if project and wd else name, project=owner, title=index['names'].get(owner, ''),
                                tree=tree if owner else '', conflict=len(owners) > 1, items=[])
         group = groups[key]
         mounts = row.get('Mounts') or []

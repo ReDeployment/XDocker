@@ -1,9 +1,10 @@
 'use strict';
 // A single snapshot backs the server and project views. No lifecycle actions.
-const inventoryState={filters:new Map(),plans:new Map(),data:null,request:null};
+const inventoryState={filters:new Map(),plans:new Map(),tasks:new Map(),data:null,request:null};
 function resetInventory(){
   inventoryState.filters.clear();
   inventoryState.plans.clear();
+  inventoryState.tasks.clear();
   inventoryState.data=inventoryState.request=null;
 }
 const envProfiles=[
@@ -57,6 +58,10 @@ class EnvironmentInventory extends HTMLElement{
       }
     };
     this.oninput=e=>{
+      if(e.target.dataset.slot){
+        this.tasks[e.target.dataset.slot]=e.target.value;
+        return;
+      }
       if(e.target.type!=='search')return;
       this.filters.q=e.target.value;
       this.filters.page=1;
@@ -101,7 +106,7 @@ class EnvironmentInventory extends HTMLElement{
       this.querySelector('[data-move="'+d.move+'"]:enabled, [data-move]:enabled')?.focus();
     }
     if('inspect' in d)envDetails(this.page[d.inspect]);
-    if('resetPlan' in d){this.plan.fill(0);this.render();}
+    if('resetPlan' in d){this.plan.fill(0);inventoryState.tasks.delete(this.project);this.render();}
   }
   render(){
     const db=this.view==='databases',cap=this.view==='capacity';
@@ -110,7 +115,7 @@ class EnvironmentInventory extends HTMLElement{
     if(cap){this.capacity(header);return;}
     const groups=this.data.groups.filter(g=>!this.project||g.project===this.project);
     const items=groups.flatMap(g=>g.items).filter(c=>!db||c.db);
-    this.rows=db?groups.flatMap(g=>g.items.filter(c=>c.db).map(c=>({...g,items:[c]}))):groups;
+    this.rows=db?groups.flatMap(g=>g.items.filter(c=>c.db).map(c=>({...g,items:[c],components:g.items}))):groups;
     const running=items.filter(c=>c.state==='running');
     const summary=db?`${running.length} 个运行中 · ${items.length-running.length} 个未运行或待核实 · 按容器统计，不含库内逻辑库`:
       `${groups.length} 组 · ${running.length} / ${items.length} 个容器运行中 · ${running.filter(c=>c.db).length} 个数据库或缓存容器运行中`;
@@ -122,7 +127,7 @@ class EnvironmentInventory extends HTMLElement{
       ${select('filter','筛选实例',{'':'全部状态',running:'有容器运行',off:'无容器运行',...(!this.project?{unknown:'项目待核实'}:{})})}
       ${select('sort','排序方式',{status:'运行优先',memory:'内存从高到低',name:'按名称排序'})}</div>
       <div class="env-results"></div>
-      <details class="env-about"><summary>查看盘点依据</summary>按 Compose 项目与工作目录分组，独立容器单列。项目匹配依据是登记目录或 Git 工作树路径，不能证明独占。工作树线索来自 ${this.data.scanned?date(this.data.scanned*1000):'暂无记录'} 的盘点，不能证明实际加载版本。数据库类型按镜像、服务名、容器名或端口识别。内存为容器工作集估算，不含宿主机原生服务。未匹配或已停止的资源仍须核实使用者、数据和回退需求。</details>`;
+      <details class="env-about"><summary>查看盘点依据</summary>按 Compose 项目与工作目录分组，独立容器单列。项目匹配依据是登记目录或 Git 工作树路径，不能证明独占。工作树线索来自 ${this.data.scanned?date(this.data.scanned*1000):'暂无记录'} 的盘点，不能证明实际加载版本。数据库类型按镜像、服务名、容器名、数据挂载或端口识别。内存为容器工作集估算，不含宿主机原生服务。未匹配或已停止的资源仍须核实使用者、数据和回退需求。</details>`;
     this.list();
   }
   list(){
@@ -132,7 +137,8 @@ class EnvironmentInventory extends HTMLElement{
     const name=g=>db?g.items[0].name:g.name;
     const rows=this.rows.filter(g=>{
       if(f.filter==='unknown'&&g.project||f.filter==='running'&&!active(g)||f.filter==='off'&&active(g))return false;
-      return [g.name,g.title,g.project,g.tree,...g.items.flatMap(c=>[c.name,c.db,c.service,c.release?.branch,c.release?.job_id])]
+      return [g.name,g.title,g.project,g.tree,...g.items.flatMap(c=>[c.name,c.db,c.service]),
+        ...(g.components||g.items).flatMap(c=>[c.release?.branch,c.release?.job_id])]
         .join(' ').toLowerCase().includes(f.q.trim().toLowerCase());
     }).sort((a,b)=>(f.sort==='memory'?size(b)-size(a):f.sort==='status'?active(b)-active(a):0)||name(a).localeCompare(name(b)));
     const pages=Math.max(1,Math.ceil(rows.length/10));
@@ -145,19 +151,26 @@ class EnvironmentInventory extends HTMLElement{
       return;
     }
     result.innerHTML=(pages>1?pager:'')+table([db?'容器 / 所属组':'实例组 / 项目',db?'类型 / 项目':'分支来源','容器状态','内存','操作'],this.page.map((g,i)=>{
-      const c=g.items[0],versions=g.items.filter(x=>x.release);
+      const c=g.items[0],versions=(g.components||g.items).filter(x=>x.release);
       const owner=esc(g.title||(g.conflict?'归属冲突':'项目待核实'));
       const source=versions.length?'挂载制品'+versions.map(envOrigin).join(''):g.tree?'工作树线索<small>'+esc(g.tree)+'</small>':'暂无版本证据';
       return `<tr><td><strong>${esc(name(g))}</strong><small>${db?esc(g.name):owner}</small></td>
-        <td>${db?esc(c.db)+'<small>'+owner+'</small>':source}</td>
+        <td>${db?esc(c.db)+'<small>'+owner+'</small>'+this.groupBranch(g,versions):source}</td>
         <td>${envStatus(g.items)}${db?'':`<small>${g.items.length} 个容器 · ${g.items.filter(x=>x.db).length} 个数据服务</small>`}</td>
         <td>${envUsage(g.items)}</td><td><button data-inspect="${i}" aria-haspopup="dialog">详情</button></td></tr>`;
     }));
+  }
+  groupBranch(group,versions){
+    const branches=[...new Set(versions.map(x=>x.release.branch))];
+    if(branches.length)return '<small>同组制品 · '+esc(branches.join('、'))+'</small>';
+    return group.tree?'<small>工作树线索 · '+esc(group.tree)+'</small>':'';
   }
   capacity(header){
     const plans=inventoryState.plans;
     if(!plans.has(this.project))plans.set(this.project,envProfiles.map(()=>0));
     this.plan=plans.get(this.project);
+    if(!inventoryState.tasks.has(this.project))inventoryState.tasks.set(this.project,{});
+    this.tasks=inventoryState.tasks.get(this.project);
     const c=this.data.capacity;
     if(!c){
       this.innerHTML=header+'<p class="env-summary" role="alert">主机采样过期或缺少 /data 空间信息，暂时无法试算。请刷新资源。</p>';
@@ -169,6 +182,7 @@ class EnvironmentInventory extends HTMLElement{
       <div class="env-sizes">${envProfiles.map(([label,cpu,ram,disk],i)=>`<label><span><strong>${label}</strong>
         <small>每套 ${cpu} 核 · ${ram} GiB 内存 · ${disk} GiB 磁盘</small></span><span data-left></span>
         <select data-plan="${i}" aria-label="${label}计划数量">${Array.from({length:9},(_,k)=>`<option value="${k}" ${this.plan[i]===k?'selected':''}>${k} 套</option>`).join('')}</select></label>`).join('')}</div>
+      <div class="env-plans"></div>
       <div class="env-bar"><span class="muted">仅模拟，不会创建环境或预留资源。</span><button data-reset-plan>清空试算</button></div>
       <details class="env-about"><summary>预算和余量怎么算？</summary>整机采样于 ${date(c.at*1000)}。按当前负载保留 20% CPU、16 GiB 内存和 /data 总容量的 20%，再将新增预算限制在 6 核、16 GiB 内存、100 GiB 磁盘以内。每行的可追加数量为剩余预算全部用于该类型时的估算，不能相加。各项目与全机独立试算，未扣除排队任务或其他试算。实际启动前还需核对峰值、交换空间、端口、数据隔离与授权。</details>`;
     this.renderPlan();
@@ -178,6 +192,12 @@ class EnvironmentInventory extends HTMLElement{
     const left=this.limits.map((v,k)=>v-this.plan.reduce((sum,n,i)=>sum+n*demand[i][k],0));
     const exceeded=['CPU','内存','磁盘','套数'].filter((_,i)=>left[i]<0);
     const count=this.limits[3]-left[3];
+    const field=(key,label,list='')=>`<label>${label}<input ${list} maxlength="100" data-slot="${key}" value="${esc(this.tasks[key]||'')}"></label>`;
+    this.querySelector('.env-plans').innerHTML=this.project&&count>0&&count<=3?
+      `<details ${Object.keys(this.tasks).length?'open':''}><summary>按分支和执行器区分这 ${count} 套环境</summary>
+      ${this.plan.map((n,i)=>Array.from({length:n},(_,k)=>`<div><strong>${envProfiles[i][0]} #${k+1}</strong>
+      ${field(i+'-'+k+'-branch','分支','list="env-branches"')}${field(i+'-'+k+'-owner','执行器或任务')}</div>`).join('')).join('')}
+      <small>分支可重复。试算备注仅保留在当前页面，刷新后清空。</small></details>`:'';
     const fmt=v=>Math.floor(v*10)/10;
     this.querySelector('.env-total').innerHTML=`${badge('计划新增 '+count+' 套',exceeded.length?'warn':'good')}
       <strong>${exceeded.length?exceeded.join('、')+'超出模拟预算':'余量 '+fmt(left[0])+' 核 · '+fmt(left[1])+' GiB 内存 · '+fmt(left[2])+' GiB 磁盘'}</strong>`;

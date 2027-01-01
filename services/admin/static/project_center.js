@@ -871,7 +871,10 @@ function pcResources(data,m){
   const part=location.hash.split('/')[4],view=Object.hasOwn(sections,part)?part:'environments';
   const nav=`<nav class="env-tabs" aria-label="开发与资源">${Object.entries(sections).map(([key,label])=>
     pcLink(m.p,'resources/'+key,label+(key==='jobs'&&m.hints.length?' · 待确认':''),key===view?'aria-current="page"':'')).join('')}</nav>`;
-  if(view!=='jobs')return nav+`<xd-inventory view="${view}" project="${id}"></xd-inventory>`;
+  if(view!=='jobs'){
+    const branches=(m.backup?.trees||[]).filter(t=>t.branch).map(t=>`<option value="${esc(t.branch)}"></option>`);
+    return nav+`<datalist id="env-branches">${branches.join('')}</datalist><xd-inventory view="${view}" project="${id}"></xd-inventory>`;
+  }
   const links=(target,title)=>`<a data-station-project="${id}" href="#workstation/${target}">${title} →</a>`;
   const pending=m.hints.map(h=>`<div class="pc-job-hint">
     <div><strong>有 ${h.total} 项任务使用「${esc(h.label)}」上报，尚未计入本项目</strong>

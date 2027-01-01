@@ -13,6 +13,12 @@ xd-inventory{display:block;min-width:0;background:white;border:1px solid #e1e8f0
 .env-filter select,.env-filter input,.env-sizes select{background:white;border:1px solid #cdd9eb;border-radius:8px;padding:6px 10px;height:40px;color:#162a46;min-width:0;width:auto;font:inherit}
 .env-sizes label{display:grid;align-items:center;grid-template-columns:1fr auto 96px;gap:16px;padding:14px 18px;border-bottom:1px solid #e1e8f0;font-weight:400}
 .env-total{background:#f3f7fd;margin-top:12px}
+.env-plans details{padding:12px 18px}
+.env-plans summary{cursor:pointer;color:#1d4ed8}
+.env-plans details>div{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin-top:12px}
+.env-plans label{flex:1 1 150px;min-width:0;display:grid;gap:4px;font-size:13px}
+.env-plans input{height:40px;min-width:0;width:100%}
+.env-plans strong{line-height:40px}
 .env-about{padding:14px 18px;line-height:1.8}
 .env-about summary,.env-detail summary{color:#2254be;cursor:pointer}
 .env-detail article{border-top:1px solid #e1e8f0;padding:12px 0;overflow-wrap:anywhere}
