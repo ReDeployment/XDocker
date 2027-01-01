@@ -191,13 +191,17 @@ function pcStatusLink(m,c){
 function pcCheckHeading(m,c,description=''){
   const prompt=m.enabled&&c.problems.length>0;
   const directory=c.key==='directory';
-  const label=directory?'查看指令':'生成整改指令';
+  const label=directory?'查看指令':c.key==='protection'?'查看备份核查指令':'生成整改指令';
+  const view=prompt?`<button data-pc-prompt="${esc(m.id)}" data-dimension="${c.key}" aria-label="${label} · ${c.name}">${label}</button>`:'';
+  const actions=directory?`<div class="pc-actions pc-tree-actions">
+    <button class="primary" data-pc-trees="${esc(m.id)}" aria-haspopup="dialog">工作树盘点与收尾</button>
+    ${prompt?`<details class="pc-tools" id="pc-directory-tools-${esc(m.id)}"><summary>目录整改</summary>
+      <div class="pc-actions">${view}<button data-pc-copy="${esc(m.id)}" data-dimension="directory" aria-live="polite">复制整改指令</button></div>
+    </details>`:''}</div>`:view;
   return `<div class="pc-heading">
     <div class="pc-actions"><strong>${c.name}</strong><span class="pc-state pc-state-${c.level}">${c.label}</span>
       ${description?`<span class="pc-caption">${esc(description)}</span>`:''}</div>
-    ${prompt?`<div class="pc-actions">
-      <button data-pc-prompt="${esc(m.id)}" data-dimension="${c.key}" aria-label="${label} · ${c.name}">${label}</button>
-      ${directory?`<button class="primary" data-pc-copy="${esc(m.id)}" data-dimension="directory" aria-live="polite">复制整改指令</button>`:''}</div>`:''}</div>`;
+    ${actions}</div>`;
 }
 function pcSummary(data,m){
   const identity=m.checks.find(c=>c.key==='identity');
@@ -401,7 +405,9 @@ function pcTreePrompt(scan,groups){
 
 function pcTreeDialog(data,trigger){
   const scan=data.assessment?.backup, selection=projectUI.treeSelection;
-  const groups=pcFilteredList(data,projectModels(data)).map(m=>({
+  const id=trigger.dataset.pcTrees,models=projectModels(data);
+  const scope=id?models.filter(m=>m.id===id):pcFilteredList(data,models);
+  const groups=scope.map(m=>({
     m,trees:(m.backup?.trees||[]).filter(t=>t.main===false&&t.path)
   })).filter(g=>g.trees.length);
   const dialog=document.createElement('dialog');
@@ -410,19 +416,21 @@ function pcTreeDialog(data,trigger){
   const stale=!scan?.current||!scan.scanned||scan.scanned>data.assessment.at||data.assessment.at-scan.scanned>4500||
     groups.some(({m})=>m.backup.incomplete||!m.backup.trees.some(t=>t.main)||m.backup.trees.some(t=>t.incomplete));
   dialog.innerHTML=`<div class="detail-head"><h2 id="pc-tree-title">工作树盘点与收尾</h2><button data-close>关闭</button></div>
-    <p class="pc-tree-hint">汇总筛选结果中所有页的额外工作树。仅生成只读核查提示词，不会删除文件或分支。</p>
+    <p class="pc-tree-hint">${id?`勾选 ${esc(scope[0]?.p.name||id)} 的额外工作树，复制后粘贴到项目终端。`:'汇总筛选结果中所有页的额外工作树。'}仅生成只读核查提示词，不会删除文件或分支。</p>
     ${stale?'<p class="pc-tree-warning">Git 盘点缺失、过期或不完整，请先核对现场。<a href="#source-protection/overview">查看源码保护</a></p>':''}
     ${groups.length?`<div class="pc-tree-toolbar">
-      <label><input type="checkbox" data-all>全选</label><span aria-live="polite"></span></div>
+      <label ${id?'hidden':''}><input type="checkbox" data-all>全选</label><span aria-live="polite"></span></div>
       <div class="pc-tree-list">${groups.map(({m,trees},i)=>`<section>
-        <label><input type="checkbox" data-group="${i}"><strong>${esc(m.p.name)} · ${trees.length} 棵</strong></label>
+        <label><input type="checkbox" data-group="${i}"><strong>${id?'全选 · ':''}${esc(m.p.name)} · ${trees.length} 棵</strong></label>
         ${trees.map((t,j)=>`<label><input type="checkbox" data-tree="${j}">
           <span>${esc(t.branch||'分支待核实')}<small>${esc(t.path)}</small><small>${esc(treeChanges(t))}</small></span></label>`).join('')}
       </section>`).join('')}</div>
       <textarea hidden readonly aria-label="工作树盘点与收尾提示词"></textarea>
       <div role="status"></div>
-      <div class="dialog-actions"><button hidden data-back>重新选择</button><button class="primary">预览提示词</button></div>`:
-      '<p>筛选结果中没有已登记的额外工作树。请调整筛选条件或更新 Git 盘点。</p>'}`;
+      <div class="dialog-actions"><button hidden data-back>重新选择</button>
+        <button data-preview>预览提示词</button>
+        <button class="primary" data-copy-trees>复制提示词</button></div>`:
+      id?'<p>当前项目尚未查到额外工作树，请核对 Git 盘点。</p>':'<p>筛选结果中没有已登记的额外工作树。请调整筛选条件或更新 Git 盘点。</p>'}`;
   document.body.append(dialog);
   dialog.onclose=()=>{dialog.remove();trigger.focus({preventScroll:true});};
   dialog.querySelector('[data-close]').onclick=()=>dialog.close();
@@ -430,7 +438,7 @@ function pcTreeDialog(data,trigger){
   if(!groups.length){dialog.showModal();return;}
   const all=dialog.querySelector('[data-all]'),list=dialog.querySelector('.pc-tree-list');
   const field=dialog.querySelector('textarea'),status=dialog.querySelector('[role=status]');
-  const back=dialog.querySelector('[data-back]'),action=dialog.querySelector('.primary');
+  const back=dialog.querySelector('[data-back]'),view=dialog.querySelector('[data-preview]'),copy=dialog.querySelector('[data-copy-trees]');
   const boxes=[...list.querySelectorAll('section')].map((section,i)=>{
     const {m,trees}=groups[i];
     const parent=section.querySelector('[data-group]');
@@ -458,22 +466,24 @@ function pcTreeDialog(data,trigger){
       count+=checked.length;total+=trees.length;
     }
     mark(all,count,total);
-    dialog.querySelector('[aria-live]').textContent=`已选 ${chosen.length} 个项目 · ${count} / ${total} 棵工作树`;
-    action.disabled=!count;
+    dialog.querySelector('[aria-live]').textContent=`已选 ${id?'':chosen.length+' 个项目 · '}${count} / ${total} 棵工作树`;
+    view.disabled=copy.disabled=!count;
+    status.textContent='';
     return chosen;
   }
   dialog.onchange=e=>update(e.target);
   function preview(show){
-    list.hidden=all.parentElement.hidden=show;
+    list.hidden=view.hidden=show;
+    all.parentElement.hidden=show||!!id;
     field.hidden=back.hidden=!show;
-    action.textContent=show?'复制提示词':'预览提示词';
     status.textContent='';
     if(show){field.value=pcTreePrompt(scan,update());field.scrollTop=0;}
-    (show?field:all).focus();
+    (show?field:id?boxes[0].parent:all).focus({preventScroll:true});
   }
+  view.onclick=()=>preview(true);
   back.onclick=()=>preview(false);
-  action.onclick=async()=>{
-    if(field.hidden)return preview(true);
+  copy.onclick=async()=>{
+    if(field.hidden)preview(true);
     field.focus();field.select();
     try{
       if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(field.value);
