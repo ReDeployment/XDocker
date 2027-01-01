@@ -22,6 +22,30 @@
 .pc-heading{justify-content:space-between;font-size:14px}
 .pc-pager{justify-content:flex-end;border-top:1px solid var(--line)}
 .pc-pager span{margin-right:auto}
+.pc-pager-top{padding-block:10px;scroll-margin-top:80px}
+.pc-pager-top span{margin-left:auto;margin-right:0}
+#project-catalog [data-pc-trees]{color:#184bb8;background:#f1f6ff;border-color:#c9dcff}
+@container projects (max-width:620px){
+  .pc-pager-top{gap:8px}
+  .pc-pager-top [data-pc-trees]{margin-right:auto}
+  .pc-pager-top span{order:-1;margin-left:0}
+}
+#pc-tree-dialog[open]{display:flex;flex-direction:column;gap:12px;overflow-wrap:anywhere;font-size:14px;color:var(--ink)}
+#pc-tree-dialog [hidden],#pc-tree-dialog [role=status]:empty{display:none}
+#pc-tree-dialog :is(p,h2,.detail-head,.dialog-actions){margin:0}
+#pc-tree-dialog h2{font-size:18px}
+#pc-tree-dialog :is(p,small,[role=status]){display:block;font-size:13px;line-height:1.6;color:#536783}
+#pc-tree-dialog .pc-tree-warning{color:#8e4d13}
+.pc-tree-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:13px}
+.pc-tree-list{overflow:auto;overscroll-behavior:contain;max-height:48vh;border:1px solid var(--line);border-radius:10px}
+#pc-tree-dialog label{display:flex;align-items:flex-start;gap:9px;margin:0;line-height:1.5;cursor:pointer}
+#pc-tree-dialog input{flex:none;width:16px;height:16px;margin:2px 0;accent-color:var(--blue)}
+.pc-tree-list label{padding:10px 14px;background:#f2f6fc}
+.pc-tree-list label+label{padding-left:32px;background:white;border-top:1px solid var(--line)}
+.pc-tree-list label:hover{background:#f7faff}
+#pc-tree-dialog textarea{flex:1 1 48vh;min-height:110px;width:100%;padding:12px;font:inherit;line-height:1.6;resize:none;border:1px solid #cfd9e9;border-radius:8px}
+#pc-tree-dialog .dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+#pc-tree-dialog .dialog-actions button{padding-inline:12px}
 .pc-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:var(--pc-pad);gap:12px}
 .pc-metrics a{background:#f6f9ff;border-radius:12px;padding:16px;font-size:13px;border:1px solid #e2eaf8}
 .pc-metrics a:hover{background:#eef4ff;border-color:#b9ccff}
