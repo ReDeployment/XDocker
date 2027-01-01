@@ -60,6 +60,11 @@ for(const w of [1440,390,320]){
  const req=route.request(),u=new URL(req.url()),path=u.pathname;
  if(path==='/')return route.fulfill({path:staticPath+'index.html'});
  if(path.startsWith('/assets/'))return route.fulfill({path:staticPath+path.slice(8)});
+ if(path==='/api/resources/environments'){
+   assert.equal(req.method(),'GET');
+   const at=Date.now()/1000;
+   return route.fulfill({json:{at,groups:[],registry:true,capacity:{at,cpu:6,ram:16,disk:100}}});
+ }
  if(path.endsWith('/aliases'))writes++;
  if(path==='/api/resources/workstation'&&u.searchParams.get('project')==='Court'&&failDetail){
    failDetail=false;
@@ -725,7 +730,21 @@ for(const w of [1440,390,320]){
  await p.goto('http://workstation.test/?ownership=1#projects/detail/court/summary/identity');
  await wait('#pc-identity');
  assert.doesNotMatch(await $('#pc-identity').innerText(),/任务标识|同名任务/);
- await click('.pc-sections [href$="/resources"]');await wait('[data-pc-jobs]');
+ await click('.pc-sections [href$="/resources"]');await wait('xd-inventory[view=environments]');
+ await wait('xd-inventory .empty');
+ await click('.env-tabs [href$="/capacity"]');await wait('[data-plan="2"]');
+ await $('[data-plan="2"]').selectOption('2');
+ await click('.env-plans summary');
+ const branches=$('[data-slot$="-branch"]');
+ assert.equal(await branches.count(),2);
+ await branches.first().fill('develop');await branches.last().fill('develop');
+ await $('[data-slot="2-0-owner"]').fill('A');await $('[data-slot="2-1-owner"]').fill('B');
+ await click('.env-tabs [href$="/databases"]');await wait('xd-inventory[view=databases] .empty');
+ await click('.env-tabs [href$="/capacity"]');await wait('[data-slot="2-1-owner"]');
+ assert.equal(await $('[data-slot="2-1-owner"]').inputValue(),'B');
+ await $('[data-plan="2"]').selectOption('4');await wait('.env-total .warn');
+ await click('[data-reset-plan]');assert.equal(await branches.count(),0);
+ await click('.env-tabs [href$="/jobs"]');await wait('[data-pc-jobs]');
  assert.equal(await $('[data-pc-directory]').count(),0);
  assert.match(await $('.pc-job-hint').innerText(),/1 项.*Court/);
  await click('[data-pc-jobs]');await wait('.pc-jobs button');

@@ -28,6 +28,7 @@ from github_watch import GitHubWatch, WatchError
 from github_webhooks import WebhookInbox
 from github_triage import GitHubTriage
 from resource_monitor import register_resources
+from environment_inventory import register_inventory
 from service_hub_api import register_service_hub
 from code_sync_api import register_code_sync
 from workstation import register_workstation
@@ -168,6 +169,7 @@ def create_app(settings=None, docker=None):
             connection.execute('INSERT INTO audit(at,action,target,result) VALUES(?,?,?,?)', (now(), action, target, result))
 
     register_resources(app, state, audit)
+    register_inventory(app, state, engine)
     register_service_hub(app,state,audit,lambda value:redact(value,[token]),
                          lambda:{r['domain'] for r in configuration(config)[0] if r['enabled']})
     register_code_sync(app,state,audit)

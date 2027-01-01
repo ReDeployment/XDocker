@@ -1,12 +1,12 @@
 'use strict';
 const resourcesUI={data:null,error:'',loading:false,view:'overview',gpuSelected:'',query:'',editor:null,editRevision:0,draft:null,selected:'host',history:null,historyError:'',historyLoading:false};
-const resourceViews={overview:'服务器概览',gpu:'GPU 资源',storage:'硬盘与存储',apps:'已登记应用',discover:'发现应用',history:'历史趋势'};
+const resourceViews={overview:'服务器概览',environments:'运行实例',databases:'数据库与缓存',capacity:'调试容量',gpu:'GPU 资源',storage:'硬盘与存储',apps:'已登记应用',discover:'发现应用',history:'历史趋势'};
 const resourceMessages={XD_MONITOR_HOST_CHANGED:'服务器身份发生变化，请重新核对应用绑定和采集目录。',XD_MONITOR_TARGET_INVALID:'请选择 1–16 个不同组件。',XD_MONITOR_ID_INVALID:'应用标识须为小写字母、数字或短横线，且不能使用 host。',XD_MONITOR_CONFIRMATION_REQUIRED:'请输入完整应用名称确认移除。',XD_MONITOR_CAPACITY:'已达到 100 个应用的登记上限。',XD_METRICS_NOT_CONNECTED:'尚未接入这台服务器的采集器。',XD_METRICS_REPORT_UNAVAILABLE:'采集报告无法读取，请检查采集器和目录权限。',XD_METRICS_DOCKER_UNAVAILABLE:'容器指标读取失败，当前仅有可读取的宿主机进程。',XD_METRICS_HISTORY_UNAVAILABLE:'历史采样无法读取或保存。',XD_MONITOR_REVISION_CONFLICT:'登记信息已被更新，请重新读取后编辑。',XD_MONITOR_TARGET_ALREADY_BOUND:'所选组件已属于其他应用，请先调整原登记。',XD_METRICS_STALE:'采集数据已过期，请恢复采集器后再登记。',XD_MONITOR_TARGET_NOT_DISCOVERED:'所选组件已不在当前发现结果中，请重新选择。'};
 const resourceText=v=>resourceMessages[v]||v;
 const resourceBytes=v=>v===null||v===undefined?'—':v>=1073741824?(v/1073741824).toFixed(2)+' GB':(v/1048576).toFixed(1)+' MB';
 const resourceCPU=v=>v===null||v===undefined?'待采样':Number(v).toFixed(1)+'%';
 const resourceButton=(label,data,blocked=false)=>`<button type="button" ${Object.entries(data).map(([k,v])=>`data-resource-${k}="${esc(v)}"`).join(' ')} ${blocked?'disabled':''}>${esc(label)}</button>`;
-function resetResources(){resourcesUI.data=null;resourcesUI.error='';resourcesUI.history=null;resourcesUI.draft=null;resourcesUI.editor=null;resourcesUI.gpuSelected='';document.getElementById('resource-dialog')?.close();document.getElementById('storage-dialog')?.close();}
+function resetResources(){resetInventory();resourcesUI.data=null;resourcesUI.error='';resourcesUI.history=null;resourcesUI.draft=null;resourcesUI.editor=null;resourcesUI.gpuSelected='';document.getElementById('resource-dialog')?.close();document.getElementById('storage-dialog')?.close();}
 const gpuValue=(v,suffix='',digits=1)=>v===null||v===undefined?'不可用':Number(v).toFixed(digits)+suffix;
 const gpuBytes=v=>v===null||v===undefined?'不可用':v>=1073741824?(v/1073741824).toFixed(2)+' GiB':(v/1048576).toFixed(1)+' MiB';
 const gpuStates={'not-collected':'尚未采集 GPU 指标，请核对采集器版本。','not-detected':'当前未发现 DRM 显卡设备，请核对驱动及采集器可见范围。',unavailable:'GPU 指标无法读取，请核对采集器权限和驱动。'};
@@ -78,7 +78,9 @@ function renderResourcesPage(){
  }
  const top=`<div class="intro"><div><h2>应用资源</h2><p class="muted">查看本服务器的资源与应用占用。</p></div>${resourceButton(resourcesUI.loading?'正在读取…':'刷新指标',{'refresh':'yes'},resourcesUI.loading)}</div><div class="resource-status" role="status">${fresh?'采集连接正常':'采集尚未确认'} · 监控登记只影响展示，不会启停服务</div>${[...new Set(errors)].map(e=>`<div class="resource-alert" role="alert">${esc(resourceText(e))}</div>`).join('')}`;
  const tabs=Object.entries(resourceViews).map(([key,label])=>({key,label}));
- $('content').innerHTML='<div class="resource-workspace">'+top+verticalTabs('resources','应用资源分区',tabs,view,body)+'</div>';
+ const inventory=['environments','databases','capacity'].includes(view);
+ if(inventory)body=`<xd-inventory view="${view}"></xd-inventory>`;
+ $('content').innerHTML='<div class="resource-workspace">'+(inventory?'':top)+verticalTabs('resources','应用资源分区',tabs,view,body)+'</div>';
  renderStorageDialog();
  if(resourcesUI.lastView!==view){$(`view-resources-${view}`)?.scrollIntoView({block:'nearest',inline:'nearest'});resourcesUI.lastView=view;}
  const nav=document.querySelector('.resource-workspace [role=tablist]'),active=$(`view-resources-${view}`);

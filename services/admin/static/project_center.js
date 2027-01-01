@@ -867,12 +867,20 @@ function pcOpenJobs(id,label,trigger){
 
 function pcResources(data,m){
   const a=data.assessment,t=m.tasks,id=esc(m.id);
+  const sections={environments:'运行实例',databases:'数据库与缓存',capacity:'调试容量',jobs:'任务与构建'};
+  const part=location.hash.split('/')[4],view=Object.hasOwn(sections,part)?part:'environments';
+  const nav=`<nav class="env-tabs" aria-label="开发与资源">${Object.entries(sections).map(([key,label])=>
+    pcLink(m.p,'resources/'+key,label+(key==='jobs'&&m.hints.length?' · 待确认':''),key===view?'aria-current="page"':'')).join('')}</nav>`;
+  if(view!=='jobs'){
+    const branches=(m.backup?.trees||[]).filter(t=>t.branch).map(t=>`<option value="${esc(t.branch)}"></option>`);
+    return nav+`<datalist id="env-branches">${branches.join('')}</datalist><xd-inventory view="${view}" project="${id}"></xd-inventory>`;
+  }
   const links=(target,title)=>`<a data-station-project="${id}" href="#workstation/${target}">${title} →</a>`;
   const pending=m.hints.map(h=>`<div class="pc-job-hint">
     <div><strong>有 ${h.total} 项任务使用「${esc(h.label)}」上报，尚未计入本项目</strong>
       <small>近 24 小时 · 名称相同，但系统无法判断这些任务是否都属于 ${id}。</small></div>
     <button data-pc-jobs="${id}" data-label="${esc(h.label)}">查看任务明细</button></div>`).join('');
-  return pending+pcFields([
+  return nav+pending+pcFields([
     ['任务调度',`${a?.tasks?`近 24 小时提交 ${t?.total||0} 项，待执行或运行 ${t?.active||0} 项，失败 ${t?.failed||0} 项`:'暂无可用调度记录'}　${links('queue','任务队列')}`],
     ['任务写入',`${t?.measured?stationSize(t.written)+' · 已计量 '+t.measured+' 项':'暂无计量数据'}　${links('history','资源用量')}`],
     ['任务归属',`<div class="pc-actions">已关联名称　${data.identity?m.linked.map(esc).join('、')||'暂无':'暂时无法读取'}
