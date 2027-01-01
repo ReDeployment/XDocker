@@ -725,7 +725,8 @@ for(const w of [1440,390,320]){
  await p.goto('http://workstation.test/?ownership=1#projects/detail/court/summary/identity');
  await wait('#pc-identity');
  assert.doesNotMatch(await $('#pc-identity').innerText(),/任务标识|同名任务/);
- await click('.pc-sections [href$="/resources"]');await wait('[data-pc-jobs]');
+ await click('.pc-sections [href$="/resources"]');await wait('xd-inventory[view=environments]');
+ await click('.env-tabs [href$="/jobs"]');await wait('[data-pc-jobs]');
  assert.equal(await $('[data-pc-directory]').count(),0);
  assert.match(await $('.pc-job-hint').innerText(),/1 项.*Court/);
  await click('[data-pc-jobs]');await wait('.pc-jobs button');

@@ -29,6 +29,9 @@ static/**
 !storage_metrics.py
 !smart_sensors.py
 !resource_monitor.py
+!environment_inventory.py
+!static/environment_inventory.js
+!static/environment_inventory.css
 !static/resources.js
 !static/resources.css
 

@@ -1,0 +1,44 @@
+xd-inventory{display:block;min-width:0;background:white;border:1px solid #e1e8f0;border-radius:14px;overflow:hidden}
+.env-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:12px 18px}
+.env-tabs a{padding:8px 12px;color:#425675;border-radius:8px;font-size:14px}
+.env-tabs a[aria-current]{color:#1d4ed8;background:#eaf1ff;font-weight:650}
+.env-tabs~xd-inventory{border:none;border-top:1px solid #e1e8f0;border-radius:0}
+.env-bar,.env-filter,.env-total,.env-page{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 18px}
+.env-bar h3{margin:0;font-size:17px}
+.env-bar button{margin-left:auto}
+.env-bar .muted,.env-page,.env-summary,.env-about{font-size:13px;color:#495f7e}
+.env-summary{padding:0 18px;margin:0;line-height:1.65}
+.env-page{justify-content:flex-end;padding-top:0}
+.env-filter input{flex:1 1 190px}
+.env-filter select,.env-filter input,.env-sizes select{background:white;border:1px solid #cdd9eb;border-radius:8px;padding:6px 10px;height:40px;color:#162a46;min-width:0;width:auto;font:inherit}
+.env-sizes label{display:grid;align-items:center;grid-template-columns:1fr auto 96px;gap:16px;padding:14px 18px;border-bottom:1px solid #e1e8f0;font-weight:400}
+.env-total{background:#f3f7fd;margin-top:12px}
+.env-about{padding:14px 18px;line-height:1.8}
+.env-about summary,.env-detail summary{color:#2254be;cursor:pointer}
+.env-detail article{border-top:1px solid #e1e8f0;padding:12px 0;overflow-wrap:anywhere}
+.env-detail p{margin:6px 0;line-height:1.6}
+.env-detail small,xd-inventory small{display:block;color:#526787;font-size:13px;margin-top:4px;line-height:1.5;overflow-wrap:anywhere}
+.env-results table{width:100%;min-width:0;table-layout:fixed}
+.env-results :is(th,td){padding:14px 12px;white-space:normal;overflow-wrap:anywhere;vertical-align:middle}
+.env-results th:first-child{width:26%}
+.env-results th:nth-child(2){width:27%}
+.env-results th:nth-child(4){width:14%}
+.env-results th:last-child{width:92px}
+xd-inventory{container-type:inline-size}
+@container (max-width:760px){
+  .env-results :is(table,tbody){display:block}
+  .env-results thead{display:none}
+  .env-results tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 6px;padding:14px;border-top:1px solid #e1e8f0}
+  .env-results td{display:block;width:auto;padding:0;border:none}
+  .env-results td:first-child,.env-results td:nth-child(2){grid-column:1/-1}
+  .env-results td:nth-child(3){grid-row:3;grid-column:1}
+  .env-results td:nth-child(4){grid-column:1}
+  .env-results td:nth-child(4):before{content:"内存　";color:#526787}
+  .env-results td:last-child{grid-column:2;grid-row:3/5;align-self:center}
+  .env-bar,.env-filter,.env-page{padding:10px 12px;gap:6px}
+  .env-bar .muted{order:3;width:100%}
+  .env-filter select{flex:1 1 120px}
+  .env-sizes label{grid-template-columns:minmax(0,1fr) 84px;gap:6px;padding:12px}
+  .env-sizes label span:first-child{grid-column:1/-1}
+}
+@media(max-width:720px){.env-tabs{margin:8px;gap:2px}.env-tabs a{padding:8px}}
