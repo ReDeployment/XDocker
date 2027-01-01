@@ -114,9 +114,13 @@ class ArtifactTests(unittest.TestCase):
                     return health.directory_findings(self.state, index, projects)['rows']['powerx-home']
                 self.assertEqual(finding(), dict(confirmed=0, possible=0, examples=[],
                     receipts=[dict(path=str(folder), component='backend')]))
+                item.update(status='ok', project='powerx-home')
+                os.utime(folder, (1, 1))
+                self.assertEqual(finding(), dict(confirmed=0, possible=0, examples=[],
+                    receipts=[dict(path=str(folder), component='backend')]))
                 link.unlink()
                 self.assertEqual(finding()['possible'], 1)
-                item.update(status='ok', project='powerx-home')
+                item.update(status='verify')
                 self.assertEqual(finding()['possible'], 1)
             link.symlink_to('releases/'+self.name)
             folder.rename(self.root/'other')

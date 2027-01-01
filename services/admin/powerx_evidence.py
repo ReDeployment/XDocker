@@ -13,7 +13,7 @@ from artifact_registry import (KEY, SHA, absent, check_source, decode, deliver, 
                                owned, read_file, set_references, valid, validate_root, verify_target, mutate)
 from resource_leases import check, registry, STORE
 from build_config import private
-from temporary_scan import directory
+from temporary_scan import directory, fingerprint
 
 ARCHIVE = Path('/data/backups/migrations/PowerX')
 # Pinned historical adapter only. Never use this path as a naming standard
@@ -107,8 +107,7 @@ def report_folders(state, index):
                 with directory(Path(client['root'])/refs['current']):
                     pass
                 private(path)
-                st = path.lstat()
-                result[str(path)] = (component, [st.st_dev, st.st_ino, st.st_uid, st.st_mtime_ns], layout.project)
+                result[str(path)] = (component, fingerprint(path.lstat()), layout.project)
         except (OSError, ValueError, RuntimeError, TypeError, AttributeError, KeyError):
             continue
     return result
@@ -116,7 +115,12 @@ def report_folders(state, index):
 
 def report_component(folders, row, hint):
     match = folders.get(row['path'])
-    if (match and row.get('kind') == 'artifact' and row.get('identity') == match[1]
+    identity = row.get('identity')
+    # Receipt creation and acknowledgement change mtime, not directory ownership.
+    # Compare device, inode and UID only here, after live instance and release checks.
+    if (match and row.get('kind') == 'artifact'
+            and isinstance(identity, list) and len(identity) == 4 and all(type(n) is int for n in identity)
+            and identity[:3] == match[1][:3]
             and not row.get('changedDuringScan') and not row.get('job')
             and row.get('project') in ('', match[2]) and not row.get('parent')
             and (not hint or hint.get('project') == match[2])):

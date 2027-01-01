@@ -12,6 +12,7 @@ from unittest.mock import patch
 import artifact_registry as api
 import powerx_evidence as core
 from resource_leases import registry
+from temporary_scan import fingerprint
 
 
 class CoreRebindTests(unittest.TestCase):
@@ -122,6 +123,37 @@ class CoreRebindTests(unittest.TestCase):
         self.assertEqual(before['resources'], restored['resources'])
         self.assertEqual(len(restored['artifact_events']), 4)
         self.assertEqual([r[:8] for r in before['artifact_clients']], [r[:8] for r in restored['artifact_clients']])
+
+    def test_report_ownership_survives_receipt_changes_but_not_directory_replacement(self):
+        token = api.rebind_core(self.state)['digest']
+        self.move(self.old, self.new)
+        api.rebind_core(self.state, confirm=token)
+        index = dict(names={'powerx': 'PowerX'}, directories={str(self.new.deployment): ['powerx']})
+        folder = self.new.runtime/'artifact-web-admin'
+        os.utime(folder, (1, 1))  # Ensure even coarse timestamps differ after writing.
+        row = dict(path=str(folder), kind='artifact', identity=fingerprint(folder.stat()), project='')
+
+        def component(**changes):
+            return core.report_component(core.report_folders(self.state, index), dict(row, **changes), None)
+
+        marker = folder/'20270101-123037-dev-0123456789abcdef0123456789abcdef'
+        marker.write_text('{}')
+        self.assertNotEqual(row['identity'][3], fingerprint(folder.stat())[3])
+        self.assertEqual(component(), 'web-admin')
+        self.assertTrue(marker.exists())
+        marker.unlink()
+        self.assertEqual(component(), 'web-admin')
+        for identity in [row['identity'][:3], [*row['identity'][:3], None], None]:
+            self.assertIsNone(component(identity=identity))
+        for field in range(3):
+            other = row['identity'].copy()
+            other[field] += 1
+            self.assertIsNone(component(identity=other))
+        self.assertIsNone(component(changedDuringScan=True))
+        self.assertIsNone(component(job='other'))
+        folder.rename(folder.with_name('original'))
+        folder.mkdir(mode=0o700)
+        self.assertIsNone(component())
 
     def test_second_component_failure_rolls_back_and_can_resume(self):
         token = api.rebind_core(self.state)['digest']
