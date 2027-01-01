@@ -191,14 +191,11 @@ function pcStatusLink(m,c){
 function pcCheckHeading(m,c,description=''){
   const prompt=m.enabled&&c.problems.length>0;
   const directory=c.key==='directory';
-  const label=directory?'查看指令':c.key==='protection'?'查看备份核查指令':'生成整改指令';
-  const view=prompt?`<button data-pc-prompt="${esc(m.id)}" data-dimension="${c.key}" aria-label="${label} · ${c.name}">${label}</button>`:'';
+  const label=c.key==='protection'?'查看备份核查指令':'生成整改指令';
+  const view=prompt&&!directory?`<button data-pc-prompt="${esc(m.id)}" data-dimension="${c.key}" aria-label="${label} · ${c.name}">${label}</button>`:'';
   const actions=directory?`<div class="pc-actions pc-tree-actions">
     <button class="primary" data-pc-trees="${esc(m.id)}" aria-haspopup="dialog">工作树盘点与收尾</button>
-    ${pcRuntimeAction([m],m.id)}
-    ${prompt?`<details class="pc-tools" id="pc-directory-tools-${esc(m.id)}"><summary>目录整改</summary>
-      <div class="pc-actions">${view}<button data-pc-copy="${esc(m.id)}" data-dimension="directory" aria-live="polite">复制整改指令</button></div>
-    </details>`:''}</div>`:view;
+    ${prompt?`<button data-pc-copy="${esc(m.id)}" data-dimension="directory" aria-live="polite">复制整改指令</button>`:''}</div>`:view;
   return `<div class="pc-heading">
     <div class="pc-actions"><strong>${c.name}</strong><span class="pc-state pc-state-${c.level}">${c.label}</span>
       ${description?`<span class="pc-caption">${esc(description)}</span>`:''}</div>
@@ -376,7 +373,7 @@ function registeredProjectsPanel(data){
   const manage=`<div class="pc-actions"><a href="#projects/groups">管理 Workspace</a>${pgButton('assign','批量归组','',!data.operations_enabled||!data.identity?.org)}${pcAdd(data)}</div>`;
   return panel('项目列表',`共 ${list.length} 个主项目 · 已启用 ${list.filter(m=>m.enabled).length} 个`,
     pcFilters(data,'list')+pcPage(filtered,projectUI.list,rows=>pcListRows(data,rows,list),
-      '<button data-pc-trees>工作树盘点与收尾</button>'+pcRuntimeAction(filtered)),manage);
+      '<button data-pc-trees>工作树盘点与收尾</button>'+(pcHasRuntime(filtered)?'<button data-pc-runtime aria-haspopup="dialog">运行目录核查</button>':'')),manage);
 }
 // Keep the prompt scoped to the checked trees, even when filters or Git snapshots change.
 function pcTreePrompt(scan,groups){
@@ -417,9 +414,8 @@ function pcChangeBadge(t){
 function pcDirectoryTruncated(m){
   return m.dirs&&m.dirs.confirmed+m.dirs.possible>(m.dirs.examples?.length||0);
 }
-function pcRuntimeAction(models,id=''){
-  const pending=models.some(m=>pcDirectoryTruncated(m)||m.dirs?.examples?.some(r=>r.rule==='runtime'));
-  return pending?`<button data-pc-runtime="${esc(id)}" aria-haspopup="dialog">运行目录核查</button>`:'';
+function pcHasRuntime(models){
+  return models.some(m=>pcDirectoryTruncated(m)||m.dirs?.examples?.some(r=>r.rule==='runtime'));
 }
 // Project summaries cap examples at five. Only join a full report from the same inventory.
 function pcRuntimeGroups(scope,at,full){
@@ -462,44 +458,69 @@ function pcRuntimePrompt(at,groups){
   return lines.join('\n');
 }
 
-async function pcReviewPicker(data,trigger){
-  const runtime='pcRuntime' in trigger.dataset;
-  const id=runtime?trigger.dataset.pcRuntime:trigger.dataset.pcTrees,models=projectModels(data);
+function pcReviewPicker(data,trigger,initial='pcRuntime' in trigger.dataset?'runtime':'trees'){
+  const id=trigger.dataset.pcTrees||'',models=projectModels(data);
   const scope=id?models.filter(m=>m.id===id):pcFilteredList(data,models);
-  const title=runtime?'运行目录核查':'工作树盘点与收尾',unit=runtime?'个目录':'棵工作树';
-  const scan=data.assessment?.backup,at=data.assessment?.directory?.at;
-  const selection=runtime?projectUI.runtimeSelection:projectUI.treeSelection;
+  const project=id&&scope[0],check=project?.checks?.find(c=>c.key==='directory');
+  const modes=id?{trees:'工作树'}:{[initial]:initial==='runtime'?'运行目录核查':'工作树'};
+  if(id&&pcHasRuntime(scope))modes.runtime='运行目录核查';
+  if(project?.enabled&&check?.problems.length)modes.prompt='整改指令';
   const dialog=document.createElement('dialog');
   dialog.id='pc-tree-dialog';dialog.className='hub-dialog';
   dialog.setAttribute('aria-labelledby','pc-tree-title');
-  const subject=runtime?'待核查的运行子目录':'额外工作树';
-  dialog.innerHTML=`<div class="detail-head"><h2 id="pc-tree-title">${title}</h2><button data-close>关闭</button></div>
-    <p class="pc-tree-hint">${id?`勾选 ${esc(scope[0]?.p.name||id)} 的${subject}。`:`汇总筛选结果中所有页的${subject}。`}
-    ${runtime?'仅核对用途与归属，不会移动或删除目录。':'无修改不代表已合并。只生成核查提示词。'}</p>
-    <div data-loading role="status">正在读取目录盘点…</div>`;
+  dialog.innerHTML=`<div class="detail-head"><h2 id="pc-tree-title"></h2><button data-close>关闭</button></div>
+    ${Object.keys(modes).length>1?`<div class="pc-review-modes" role="group" aria-label="选择核查内容">
+      ${Object.entries(modes).map(([key,label])=>`<button data-review-mode="${key}">${label}</button>`).join('')}</div>`:''}
+    <div class="pc-review-body"></div>`;
   document.body.append(dialog);
   dialog.onclose=()=>{dialog.remove();trigger.focus({preventScroll:true});};
   dialog.querySelector('[data-close]').onclick=()=>dialog.close();
+  const panels=new Map(),buttons=dialog.querySelectorAll('[data-review-mode]');
+  function select(mode){
+    buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.reviewMode===mode)));
+    dialog.querySelector('h2').textContent=mode==='trees'?'工作树盘点与收尾':modes[mode];
+    // Keep each panel's filter, selection and preview independent within this dialog.
+    if(!panels.has(mode)){
+      const panel=document.createElement('div');
+      panel.className='pc-review-body';
+      panels.set(mode,panel);
+      if(mode==='prompt')pcPromptBody(panel,pcPromptAssignments(data,project,check));
+      else pcPickerBody(panel,dialog,data,scope,id,mode==='runtime');
+    }
+    dialog.querySelector('.pc-review-body').replaceWith(panels.get(mode));
+  }
+  buttons.forEach(b=>b.onclick=()=>select(b.dataset.reviewMode));
+  select(Object.hasOwn(modes,initial)?initial:'trees');
   dialog.showModal();
+}
+async function pcPickerBody(dialog,owner,data,scope,id,runtime){
+  const title=runtime?'运行目录核查':'工作树盘点与收尾',unit=runtime?'个目录':'棵工作树';
+  const scan=data.assessment?.backup,at=data.assessment?.directory?.at;
+  const selection=runtime?projectUI.runtimeSelection:projectUI.treeSelection;
+  const subject=runtime?'待核查的运行子目录':'额外工作树';
+  dialog.innerHTML=`<p class="pc-tree-hint">${id?`勾选 ${esc(scope[0]?.p.name||id)} 的${subject}。`:`汇总筛选结果中所有页的${subject}。`}
+    ${runtime?'仅核对用途与归属，不会移动或删除目录。':'无修改不代表已合并。只生成核查提示词。'}</p>
+    <div data-loading role="status">正在读取目录盘点…</div>`;
   const loading=dialog.querySelector('[data-loading]');
   let groups;
   if(runtime){
     try{
       const full=scope.some(pcDirectoryTruncated)?await api('resources/temporary'):null;
-      if(!dialog.open)return;
+      if(!owner.isConnected)return;
       groups=pcRuntimeGroups(scope,at,full);
     }catch{
       loading.innerHTML='完整目录盘点读取失败或已更新。<button>重新读取</button>';
       loading.querySelector('button').onclick=async()=>{
         loading.querySelector('button').disabled=true;
         if(serviceHubUI.loading)await serviceHubUI.pendingRequest;
-        if(!dialog.open)return;
+        if(!owner.open||!dialog.isConnected)return;
         serviceHubUI.data.assessmentInvalid=true;
         await loadServiceHub();
-        if(!dialog.open)return;
-        const action=[...document.querySelectorAll('[data-pc-runtime]')].find(b=>b.dataset.pcRuntime===id);
-        dialog.close();
-        if(action&&!serviceHubUI.error)action.click();
+        if(!owner.open||!dialog.isConnected)return;
+        const action=id?[...document.querySelectorAll('#pc-directory [data-pc-trees]')].find(b=>b.dataset.pcTrees===id):
+          document.querySelector('.pc-pager-top [data-pc-runtime]');
+        owner.close();
+        if(action&&!serviceHubUI.error)pcReviewPicker(serviceHubUI.data,action,'runtime');
       };
       return;
     }
@@ -916,11 +937,14 @@ function pcAssignments(m,check){
     return {owner,problems,tasks,joint,verifyOnly,recipient:pcExecutor(m,owner)};
   }).filter(a=>a.tasks.length);
 }
+function pcPromptAssignments(data,m,check){
+  return pcAssignments(m,check).map(a=>({...a,text:projectPromptText(data,m,check,a)}));
+}
 async function projectPrompt(id,trigger){
   const data=serviceHubUI.data,m=projectModels(data).find(m=>m.id===id);
   const check=m?.checks.find(c=>c.key===trigger.dataset.dimension);
   if(!m?.enabled||!check?.problems.length)return;
-  const assignments=pcAssignments(m,check).map(a=>({...a,text:projectPromptText(data,m,check,a)}));
+  const assignments=pcPromptAssignments(data,m,check);
   if(!trigger.dataset.pcCopy)return showProjectPrompt(trigger,assignments);
   const text=assignments.length===1?assignments[0].text:[
     '请先只读核对当前项目的目录问题。以下指令按责任方分开，请只处理自己负责的部分，列明需要对方配合的事项。',
@@ -1015,16 +1039,21 @@ function projectPromptText(data,m,check,assignment=pcAssignments(m,check)[0]){
 function showProjectPrompt(trigger,assignments,manualText=''){
   const dialog=document.createElement('dialog');
   dialog.id='project-prompt';dialog.className='hub-dialog';dialog.setAttribute('aria-label','整改指令');
-  const choose=!manualText&&assignments.length>1;
-  dialog.innerHTML=`<div class="detail-head"><h2>整改指令</h2><button>关闭</button></div>
-    <div class="hub-form-body">
-      ${manualText?'':choose?`<div class="pc-recipients" role="group" aria-label="选择执行器">${assignments.map(a=>
-        `<button aria-pressed="false">${esc(a.recipient)}</button>`).join('')}</div>`:`<strong>交给 ${esc(assignments[0].recipient)}</strong>`}
-      <p class="pc-scope"></p><textarea rows="11" aria-label="整改指令内容" readonly></textarea>
-      <p role="status"></p></div><div class="dialog-actions"><button class="primary">复制整改指令</button></div>`;
+  dialog.innerHTML='<div class="detail-head"><h2>整改指令</h2><button>关闭</button></div>';
+  pcPromptBody(dialog,assignments,manualText);
   document.body.append(dialog);
   dialog.onclose=()=>{dialog.remove();trigger.focus();};
   dialog.querySelector('button').onclick=()=>dialog.close();
+  dialog.showModal();
+  if(manualText){const field=dialog.querySelector('textarea');field.focus();field.select();}
+}
+function pcPromptBody(dialog,assignments,manualText=''){
+  const choose=!manualText&&assignments.length>1;
+  dialog.insertAdjacentHTML('beforeend',`<div class="hub-form-body">
+      ${manualText?'':choose?`<div class="pc-recipients" role="group" aria-label="选择执行器">${assignments.map(a=>
+        `<button aria-pressed="false">${esc(a.recipient)}</button>`).join('')}</div>`:`<strong>交给 ${esc(assignments[0].recipient)}</strong>`}
+      <p class="pc-scope"></p><textarea rows="11" aria-label="整改指令内容" readonly></textarea>
+      <p role="status"></p></div><div class="dialog-actions"><button class="primary">复制整改指令</button></div>`);
   const field=dialog.querySelector('textarea'),status=dialog.querySelector('[role=status]');
   const buttons=dialog.querySelectorAll('.pc-recipients button'),copy=dialog.querySelector('.primary');
   function select(index){
@@ -1053,8 +1082,6 @@ function showProjectPrompt(trigger,assignments,manualText=''){
       if(field.value===text)status.textContent='已复制，请粘贴到终端会话中。';
     }catch{if(field.value===text)status.textContent='请按 Ctrl+C 或 ⌘C 复制选中的内容。';}
   };
-  dialog.showModal();
-  if(manualText){field.focus();field.select();}
 }
 async function recheckProjects(id,report=notice){
   const ui=projectUI;

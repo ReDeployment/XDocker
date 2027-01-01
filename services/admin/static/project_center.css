@@ -25,13 +25,20 @@
 .pc-pager-top{padding-block:10px;scroll-margin-top:80px}
 .pc-pager-top span{margin-left:auto;margin-right:0}
 #project-catalog .pc-pager-top [data-pc-trees]{color:#184bb8;background:#f1f6ff;border-color:#c9dcff}
-.pc-tree-actions .pc-tools summary{min-height:38px;color:#435977}
-.pc-tree-actions .pc-tools[open]{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.pc-review-body{display:contents}
+.pc-review-modes{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line)}
+.pc-review-modes button{font-size:13px;padding:8px 10px;border:0;border-radius:6px 6px 0 0}
+.pc-review-modes [aria-pressed=true]{background:#eaf1ff;color:#184bb8;font-weight:600}
+#pc-tree-dialog .pc-recipients{display:flex;gap:6px;flex-wrap:wrap}
+#pc-tree-dialog .pc-recipients button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#pc-tree-dialog .pc-recipients [aria-pressed=true]{background:#eaf1ff;color:#184bb8}
+#pc-tree-dialog .pc-scope{margin-block:10px}
+@media(max-width:400px){.pc-review-modes button{font-size:12px;padding-inline:5px}}
 #pc-directory .pc-heading>.pc-actions:first-child{flex:1 1 330px}
 #pc-directory .pc-caption{flex-basis:100%}
 @container projects (max-width:420px){
   .pc-tree-actions{gap:6px}
-  #project-catalog .pc-tree-actions :is(button,summary){font-size:12px;padding-inline:8px}
+  #project-catalog .pc-tree-actions button{font-size:12px;padding-inline:8px}
 }
 @container projects (max-width:620px){
   .pc-pager-top{gap:8px}
