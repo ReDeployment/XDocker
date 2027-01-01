@@ -45,6 +45,12 @@
 #pc-tree-dialog :is(p,small,[role=status]){display:block;font-size:13px;line-height:1.6;color:#536783}
 #pc-tree-dialog .pc-tree-warning{color:#8e4d13}
 .pc-tree-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:13px}
+#pc-tree-dialog .pc-tree-toolbar select{width:auto;max-width:100%;min-height:36px;padding:6px 9px;font:inherit}
+.pc-change{display:inline-block;font-size:12px;line-height:1.55;padding:2px 7px;border-radius:6px;white-space:nowrap;font-weight:600}
+.pc-change-modified{color:#914100;background:#ffebce}
+.pc-change-clean{color:#076048;background:#def6ea}
+.pc-change-unknown{color:#425573;background:#e9eef6}
+.pc-tree-list .pc-change{margin-right:4px}
 .pc-tree-list{overflow:auto;overscroll-behavior:contain;max-height:48vh;border:1px solid var(--line);border-radius:10px}
 #pc-tree-dialog label{display:flex;align-items:flex-start;gap:9px;margin:0;color:var(--ink);font-size:13px;line-height:1.5;cursor:pointer}
 #pc-tree-dialog input{flex:none;width:16px;height:16px;margin:2px 0;accent-color:var(--blue)}

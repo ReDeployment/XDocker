@@ -164,10 +164,14 @@ for(const w of [1440,390,320]){
    const data=serviceHubUI.data=structuredClone(serviceHubUI.data);
    const a=data.assessment;
    a.backup={enabled:true,current:true,scanned:a.at,projects:{}};
+   a.directory={at:a.at,rows:{'batch-12':{confirmed:1,possible:1,examples:[
+     {path:'/data/runtime/batch-12/backup',rule:'runtime',assigned:false},
+     {path:'/data/runtime/batch-12/releases/publisher',rule:'runtime',assigned:true}
+   ],receipts:[{component:'backend',path:'/data/runtime/batch-12/artifact-backend'}]}}};
    data.project_groups=Array.from({length:13},(_,i)=>{
      const id='batch-'+String(i).padStart(2,'0'),source='/data/workspace/'+id;
      a.paths[id]={source,path:source,state:'ok'};
-     const task=name=>({main:false,standard:true,path:'/data/worktrees/'+id+'/'+name,branch:name,head:'a'.repeat(40),changed:0});
+     const task=name=>({main:false,standard:true,path:'/data/worktrees/'+id+'/'+name,branch:name,head:'a'.repeat(40),changed:name==='one'?34:name==='two'?null:0});
      const trees=[{main:true,path:source,branch:'main'},...(!i?[task('one'),task('two')]:i===12?[task('last')]:[])];
      a.backup.projects[id]={trees,snapshots:{}};
      return {id,name:id,enabled:true,delivery:'source'};
@@ -190,6 +194,18 @@ for(const w of [1440,390,320]){
  assert.equal(await dialog.locator('[data-tree]').count(),3);
  assert.ok(await dialog.locator('.primary').isDisabled());
  await click('#pc-tree-dialog [data-all]');
+ assert.equal(await dialog.locator('.pc-change-modified').innerText(),'修改 34 项');
+ assert.equal(await dialog.locator('.pc-change-clean').innerText(),'无修改');
+ assert.equal(await dialog.locator('.pc-change-unknown').innerText(),'修改数待核实');
+ const filter=dialog.locator('[data-review-filter]');
+ await filter.selectOption('modified');
+ assert.equal(await dialog.locator('[data-tree]').count(),1);
+ await dialog.locator('[data-preview]').click();
+ assert.doesNotMatch(await dialog.locator('textarea').inputValue(),/batch-12|batch-00\/two/);
+ await dialog.locator('[data-back]').click();
+ await filter.selectOption('clean');
+ assert.equal(await dialog.locator('[data-tree]:checked').count(),1);
+ await filter.selectOption('all');
  await click('#pc-tree-dialog [data-tree="1"]');
  assert.ok(await dialog.locator('[data-group="0"]').evaluate(b=>b.indeterminate));
  await layout('worktrees');
@@ -229,6 +245,28 @@ for(const w of [1440,390,320]){
  await p.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
  assert.ok(p.url().endsWith('#projects/detail/batch-12/source'));
  assert.ok(await treeEntry.evaluate(b=>b===document.activeElement));
+ await click('#pc-directory [data-pc-runtime]');
+ assert.equal(await dialog.locator('[data-tree]').count(),2);
+ assert.equal(await dialog.locator('[data-tree]:checked').count(),0);
+ await filter.selectOption('possible');
+ await dialog.locator('[data-group]').check();
+ await filter.selectOption('all');
+ assert.equal(await dialog.locator('[data-tree]:checked').count(),1);
+ await dialog.locator('[data-copy-trees]').click();
+ const runtimeText=await dialog.locator('textarea').inputValue();
+ assert.match(runtimeText,/运行目录核查.*只读评估[\s\S]*batch-12\/backup[\s\S]*归属待确认[\s\S]*禁止修改/);
+ assert.doesNotMatch(runtimeText,/publisher|artifact-backend|worktrees|batch-00/);
+ await dialog.locator('[data-close]').click();
+ const matches=await p.evaluate(()=>{
+   const m={id:'sample',dirs:{possible:8,confirmed:0,examples:[],receipts:[{path:'/receipt'}]}};
+   const rows=['/extra','/receipt','/other','/wrong','/done'].map((path,id)=>({path,id:String(id),routing:{candidates:[id===2?'other':'sample']}}));
+   const items=rows.map(r=>({item:r.id,path:r.path==='/wrong'?'/recycled':r.path,rule:'runtime',status:r.path==='/done'?'ok':'verify'}));
+   const full={directory:{current:true,report:{items,at:1,revision:'a'}},report:{rows,revision:'a'}};
+   const paths=pcRuntimeGroups([m],1,full)[0].items.map(t=>t.path);
+   full.report.revision='b';
+   try{pcRuntimeGroups([m],1,full);return [];}catch{return paths;}
+ });
+ assert.deepEqual(matches,['/extra']);
  await p.evaluate(()=>location.hash='projects/list');await wait('#pc-search');
  await p.evaluate(data=>{serviceHubUI.data=data;resetProjectFilters('list');renderServiceHubPage();},original);
  await original.dispose();
