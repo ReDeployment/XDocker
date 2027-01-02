@@ -95,7 +95,25 @@
 .pc-row:has(.pc-tools[open])>.pc-actions{display:contents}
 .pc-row:has(.pc-tools[open]) .pc-tools{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .pc-tools[open] summary{background:#eff5ff;color:#164fb7}
-#project-catalog .pc-sections{flex-flow:row wrap;justify-content:flex-start;margin:0;border-bottom:1px solid var(--line);gap:4px}
+#project-catalog .pc-sections{flex-flow:row wrap;justify-content:flex-start;margin:0;border-bottom:1px solid var(--line);gap:4px;padding-block:8px}
+.pc-detail-heading{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
+.pc-detail-heading .pc-back{margin:0;font-weight:400;font-size:13px}
+.pc-split{display:grid;grid-template-columns:184px minmax(0,1fr)}
+.pc-split>.pc-detail-nav{flex-flow:column nowrap;gap:4px;margin:0;padding:12px 10px;border-right:1px solid var(--line)}
+.pc-detail-nav a{padding:10px;line-height:20px}
+#project-catalog .pc-detail-nav a:not([aria-current]){color:#465d7e}
+.pc-detail-nav a:hover{background:#f4f7fd}
+.pc-detail-pane{min-width:0}
+.pc-detail-pane>xd-inventory{border:none;border-radius:0}
+.pc-detail-pane>.pc-runtime-context{padding:12px 18px;border-bottom:1px solid var(--line)}
+.pc-detail-pane .env-filter input{margin:0}
+@container projects (max-width:760px){
+  .pc-split{grid-template-columns:minmax(0,1fr)}
+  .pc-split>.pc-detail-nav{flex-flow:row nowrap;overflow-x:auto;gap:2px;padding:6px 8px;border:0;border-bottom:1px solid var(--line)}
+  .pc-detail-nav a{flex:none;white-space:nowrap;font-size:13px;padding:8px}
+  .pc-detail-pane>.pc-runtime-context{padding:8px 12px;gap:4px 12px;font-size:12px}
+  .pc-detail-pane .env-summary{padding-inline:12px}
+}
 .pc-sections a{padding:9px 12px;border-radius:7px}
 .pc-sections a[aria-current]{background:#eaf1ff;font-weight:600}
 .pc-fields{display:grid;grid-template-columns:minmax(95px,18%) minmax(0,1fr);margin:0;padding:4px var(--pc-pad);line-height:1.7;font-size:14px}
@@ -194,9 +212,10 @@
 .pc-identity>span+span,.pc-identity>a,.pc-identity>a+span{border-left:1px solid var(--line);padding-left:12px}
 #project-catalog .pc-identity button{padding:5px 10px;font-size:12px}
 @container projects (max-width:520px){
-  #project-catalog .pc-sections{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:10px var(--pc-pad);text-align:center}
-  .pc-sections a{grid-column:span 2;padding:9px 2px;font-size:12px}
-  .pc-sections a:nth-child(-n+2){grid-column:span 3}
+  #project-catalog .pc-sections{gap:2px;padding:6px 8px;text-align:center}
+  .pc-sections a{flex:auto;padding:8px 2px;font-size:12px;white-space:nowrap}
+  .pc-identity{gap:4px 8px;font-size:12px}
+  #project-catalog .panel-head .pc-detail-heading .pc-back{padding:4px 0}
   .pc-identity>span+span,.pc-identity>a,.pc-identity>a+span{padding:0;border:0}
   .pc-progress form label,.pc-progress form button{flex:1 1 100%}
 }
@@ -209,7 +228,6 @@
 }
 @container projects (max-width:460px){
   .pc-list-row .pc-status{flex-direction:column;align-items:flex-start;gap:3px}
-  #project-catalog .pc-sections{padding-block:8px}
 }
 
 /* Workspace scope and member health use the project list status styles. */
