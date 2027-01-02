@@ -84,7 +84,7 @@ class EnvironmentInventory extends HTMLElement{
     this.project=this.getAttribute('project')||'';
     this.key=this.project+'/'+this.view;
     const s=inventoryState;
-    if(!s.filters.has(this.key))s.filters.set(this.key,{q:'',filter:'',sort:'status',page:1});
+    if(!s.filters.has(this.key))s.filters.set(this.key,{q:'',filter:'',sort:this.project?'status':'memory',page:1});
     this.filters=s.filters.get(this.key);
     this.onclick=e=>{
       const owner=e.target.closest('[data-env-owner]');
@@ -160,7 +160,7 @@ class EnvironmentInventory extends HTMLElement{
   }
   render(){
     const db=this.view==='databases',cap=this.view==='capacity';
-    const title=cap?'调试容量':db?'数据库与缓存':'运行实例';
+    const title=cap?'容量试算':db?'数据库与缓存':this.project?'运行实例':'实例占用';
     const logs=!this.project&&this.view==='environments'&&snapshot?
       (snapshot.runtime_mode==='native'?'<a href="#services/logs">容器日志</a>':'<a href="#services/operations">容器操作与日志</a>'):'';
     const header=`<div class="env-bar"><h3>${title}</h3><span class="muted">${date(this.data.at*1000)}</span>${logs}<button data-refresh>刷新资源</button></div>`;
@@ -206,7 +206,7 @@ class EnvironmentInventory extends HTMLElement{
       const c=g.items[0],versions=(g.components||g.items).filter(x=>x.release);
       const label=esc(g.title||(g.conflict?'归属冲突':'项目待核实'));
       const owner=!this.project&&g.project&&!g.conflict?
-        `<a href="#projects/detail/${encodeURIComponent(g.project)}/resources" data-env-owner="${i}">${label}</a>`:label;
+        `<a href="#projects/detail/${encodeURIComponent(g.project)}/resources${db?'/databases':''}" data-env-owner="${i}">${label}</a>`:label;
       const source=versions.length?'挂载制品'+versions.map(envOrigin).join(''):g.tree?'工作树线索<small>'+esc(g.tree)+'</small>':'暂无版本证据';
       return `<tr><td><strong>${esc(name(g))}</strong><small>${db?esc(g.name):owner}</small></td>
         <td>${db?esc(c.db)+'<small>'+owner+'</small>'+this.groupBranch(g,versions):source}</td>

@@ -214,6 +214,7 @@ function pcSummary(data,m){
   return `<section id="pc-identity" class="pc-check">
     ${pcCheckHeading(m,identity,'登记核对 · '+pcTime(data.assessment?.at))}
     <div class="pc-explanation">${!m.enabled?'项目已停用，仅保留登记与历史信息。':notes||'项目标识和工作区名称符合规范，显示名称无重复。'}</div>
+      <div class="pc-host-check"><a href="#preflight/overview" data-pc-host-check>检查部署环境（整台设备） →</a></div>
     </section>`+(m.enabled&&pending.length?`<section class="pc-pending"><div class="pc-heading"><strong>待处理问题</strong></div>
       ${pending.map(c=>`<div class="pc-problem">
         <span class="pc-state pc-state-${c.level}">${c.label}</span>

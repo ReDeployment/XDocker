@@ -1,6 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const titles = {projects:'项目管理',workstation:'任务调度',temporary:'目录体检与清理','source-protection':'源码备份','code-sync':'代码同步','service-hub':'系统服务与授权',resources:'设备资源',overview:'运行概览', instances:'部署实例', services:'容器服务', sites:'网站入口', certificates:'HTTPS 证书', frp:'FRP 穿透', 'ssh-tunnel':'SSH 隧道', backups:'实例备份', audit:'操作记录', preflight:'设备诊断', 'backup-plans':'备份计划', 'image-versions':'镜像版本', github:'研发事件'};
+const titles = {projects:'项目管理',workstation:'任务调度',temporary:'目录体检与清理','source-protection':'源码备份','code-sync':'代码同步','service-hub':'系统服务与授权',resources:'设备资源',overview:'运行概览', instances:'部署实例', services:'容器服务', sites:'网站入口', certificates:'HTTPS 证书', frp:'FRP 穿透', 'ssh-tunnel':'SSH 隧道', backups:'实例备份', audit:'操作记录', preflight:'部署前检查', 'backup-plans':'备份计划', 'image-versions':'镜像版本', github:'研发事件'};
 let csrf='', current='projects', snapshot=null, retention={}, jobs=[], audit=[], backupData={instances:[],backups:[],application_centers:[]}, pending=null, trackedJob=null, loggedIn=false, refreshing=false;
 let instanceList=[], selectedInstance='', instanceDetail=null, instanceError='';
 const credentials=new Map();
@@ -26,13 +26,16 @@ function placeWorkspaceTabs(){
   const panel=$('view-'+current+'-panel');
   const root=rail.querySelector('[data-tab="'+current+'"]');
   const list=root&&panel?.parentElement.querySelector(':scope > [role=tablist]');
+  if(list&&!narrowWorkspace.matches){
+    list.setAttribute('aria-orientation','vertical');
+    if(old?.isEqualNode(list)){list.remove();return;}
+  }
   if(old&&(!root||!panel||list))old.remove();
   if(!root||!panel)return;
   if(narrowWorkspace.matches){
     if(old&&!list)panel.before(old);
     if(current==='resources')panel.previousElementSibling?.setAttribute('aria-orientation','horizontal');
   }else if(list){
-    list.setAttribute('aria-orientation','vertical');
     root.after(list);
   }
 }
@@ -151,7 +154,7 @@ async function checkConnection(){
   }catch(error){if(!loggedIn)$('login-error').textContent=error.status===401?'':error.message;else if(connection.ready)notice(error.message,true);else $('notice').dataset.connectionError='yes';}
   finally{checkingConnection=false;}
 }
-function showLogin(){closeNotice();$('notice').dataset.connectionError='';if(typeof resetTemporary==='function')resetTemporary();if(typeof resetBuildConfig==='function')resetBuildConfig();if(typeof resetStation==='function')resetStation();if(typeof resetProtection==='function')resetProtection();if(typeof resetCodeSync==='function')resetCodeSync();if(typeof resetServiceHub==='function')resetServiceHub();if(typeof resetResources==='function')resetResources();githubEpoch++;githubData.reachable=false;githubData.projects=[];githubData.notifications=[];githubData.editing=null;githubData.webhooks=null;githubData.triage=null;githubData.issueEditing=null;githubData.backfillProject=null;preflight.cancelled=true;backupPlans.reachable=false;clearCredentials();instanceDetail=null;loggedIn=false;csrf='';$('shell').classList.add('hidden');$('login').classList.remove('hidden');$('confirm-dialog').close();$('detail-dialog').close();$('plan-dialog').close();editingPlan=null;}
+function showLogin(){preflightOrigin='';closeNotice();$('notice').dataset.connectionError='';if(typeof resetTemporary==='function')resetTemporary();if(typeof resetBuildConfig==='function')resetBuildConfig();if(typeof resetStation==='function')resetStation();if(typeof resetProtection==='function')resetProtection();if(typeof resetCodeSync==='function')resetCodeSync();if(typeof resetServiceHub==='function')resetServiceHub();if(typeof resetResources==='function')resetResources();githubEpoch++;githubData.reachable=false;githubData.projects=[];githubData.notifications=[];githubData.editing=null;githubData.webhooks=null;githubData.triage=null;githubData.issueEditing=null;githubData.backfillProject=null;preflight.cancelled=true;backupPlans.reachable=false;clearCredentials();instanceDetail=null;loggedIn=false;csrf='';$('shell').classList.add('hidden');$('login').classList.remove('hidden');$('confirm-dialog').close();$('detail-dialog').close();$('plan-dialog').close();editingPlan=null;}
 async function showShell(){loggedIn=true;$('login').classList.add('hidden');$('shell').classList.remove('hidden');await refresh();if(current==='ssh-tunnel'&&loggedIn)await loadTunnelManager();if(current==='preflight'&&loggedIn)await loadPreflight();if(current==='backup-plans'&&loggedIn)await loadBackupPlans();if(current==='image-versions'&&loggedIn)await loadImageVersions();if(loggedIn)await loadGithubSummary();if(current==='github'&&loggedIn)await loadGithub();if(current==='instances'&&selectedInstance)await loadInstance(selectedInstance,instanceModule);}
 async function refresh(){
   if(!loggedIn||refreshing)return;refreshing=true;$('refresh').disabled=true;
@@ -165,7 +168,7 @@ async function refresh(){
 function serviceRows(services){return services.map(s=>`<tr><td><strong>${esc(s.service)}</strong><small>${esc(s.name)}</small></td><td>${stateBadge(s.state)}<small>${esc(s.status)}</small></td><td><small class="code-line">${esc(s.image)}</small></td><td>${s.ports.map(p=>`${esc(p.ip)}:${p.host} → ${p.container}`).join('<br>')||'内部网络'}</td><td><div class="actions">${btn('日志 / 资源',{detail:s.id},false)}${btn(s.state==='running'?'停止':'启动',{service:s.id,action:s.state==='running'?'stop':'start'},s.protected,s.state==='running'?'danger':'')}${btn('重启',{service:s.id,action:'restart'},s.protected||s.state!=='running')}</div></td></tr>`);}
 function siteRows(sites){return sites.map(s=>`<tr><td><strong><a href="https://${esc(s.domain)}" target="_blank" rel="noreferrer">${esc(s.domain)} ↗</a></strong><small>${esc(s.key)}</small></td><td>${badge(s.kind==='github_webhook'?'Webhook 接收':s.kind==='frp_http'?'FRP 穿透':s.kind==='app'?'动态应用':'静态站点','blue')}<small>${esc(s.service)}</small>${s.client_template?`<small>客户端模板：${esc(s.client_template.address)}:${esc(s.client_template.port)}</small>`:''}</td><td>${s.enabled?badge('已启用','good'):badge('未启用')}</td><td>${s.probe?stateBadge(s.probe.status):badge('待探测')}<small>${esc(s.probe?.output||'尚未执行公网检查')}</small><small>${s.probe?date(s.probe.at):''}</small></td><td>${btn('检查连接',{probe:s.key},!s.enabled)}</td></tr>`);}
 // Secondary tools keep their deep links and permission checks, not a second navigation tree.
-const deviceViews=new Set(['resources','workstation','temporary','services','preflight','certificates','frp','ssh-tunnel']);
+const deviceViews=new Set(['resources','workstation','temporary','services','certificates','frp','ssh-tunnel']);
 function hasDeployments(){
   return !!(instanceList.length||backupData.instances?.length||backupData.backups?.length);
 }
@@ -181,8 +184,7 @@ function renderNavigation(){
   const menu=$('console-more');
   const tools=device?[
     ['temporary/report','目录占用与回收'],
-    ['certificates','共享证书'],['frp','FRP 穿透'],['ssh-tunnel','SSH 隧道'],
-    ['preflight','设备诊断']
+    ['certificates','共享证书'],['frp','FRP 穿透'],['ssh-tunnel','SSH 隧道']
   ]:[
     ['service-hub/services','批量授权与绑定'],
     ['sites/overview','网站与网关'],['code-sync/sources','仓库与同步'],
@@ -201,6 +203,11 @@ function renderNavigation(){
   }
   $('page-title').textContent=titles[current];
 }
+let preflightOrigin='';
+document.addEventListener('click',event=>{
+  if(event.target.closest('[data-pc-host-check]')&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey)
+    preflightOrigin=location.hash;
+});
 function closeConsoleMenus(event){
   for(const id of ['console-more','console-account']){
     const menu=$(id);
@@ -214,6 +221,7 @@ document.addEventListener('click',closeConsoleMenus);
 document.addEventListener('keydown',closeConsoleMenus);
 window.addEventListener('hashchange',()=>{
   $('sync-nav-toggle').setAttribute('aria-expanded','false');
+  if(!location.hash.startsWith('#preflight'))preflightOrigin='';
   closeConsoleMenus({type:'route'});
 });
 function render(){
@@ -228,10 +236,13 @@ function render(){
   if(current==='resources'){if(typeof renderResourcesPage==='function')renderResourcesPage();else $('content').innerHTML='<div class="empty">设备资源页面尚未加载，请刷新控制台。</div>';return;}
   if(current==='ssh-tunnel'){const p=$('view-ssh-tunnel-panel');if(tunnelManager.ready&&document.getElementById('tunnel-manager-frame')&&p?.getAttribute?.('aria-labelledby')==='view-ssh-tunnel-'+moduleViews['ssh-tunnel'])return;$('content').innerHTML=renderSSHTunnel();return;}
   if(current==='github'){$('content').innerHTML=renderGithub();return;}
-  if(current==='preflight'){$('content').innerHTML=renderPreflight();return;}
+  if(current==='preflight'){
+    const back=preflightOrigin?`<a class="pc-back" href="${esc(preflightOrigin)}">← 返回项目体检</a>`:'';
+    $('content').innerHTML=back+renderPreflight();return;
+  }
   if(current==='backup-plans'){$('content').innerHTML='<a class="pc-back" href="#backups">← 返回实例备份</a>'+renderBackupPlans();return;}
   if(current==='image-versions'){$('content').innerHTML='<a class="pc-back" href="#instances">← 返回部署实例</a>'+renderImageVersions();return;}
-  if(!snapshot){$('content').innerHTML='<div class="empty">尚未读取运行状态。可打开 <button data-tab="preflight">设备诊断</button> 核对原因。</div>';return;}
+  if(!snapshot){$('content').innerHTML='<div class="empty">尚未读取运行状态。可打开 <button data-tab="preflight">部署前检查</button> 核对原因。</div>';return;}
   const services=snapshot.services,sites=snapshot.sites,certs=snapshot.certificates;
   const enabled=sites.filter(s=>s.enabled), activeCerts=certs.filter(c=>c.enabled);
   let html='';
@@ -409,7 +420,7 @@ function renderPreflight(){
   const stale=r=>r?.stale||!Number.isFinite(Date.parse(r?.source_at||r?.at))||Date.now()-Date.parse(r?.source_at||r?.at)>900000;
   const pending=preflight.loading||!!preflight.running;
   const button=(label,attribute,value,blocked=pending)=>`<button type="button" data-${attribute}="${esc(value)}" ${blocked?'disabled':''}>${label}</button>`;
-  let html=`<div class="intro"><p class="muted">选择左侧模块查看检查项。只读检查不会部署业务、拉取镜像或签发证书。</p><div class="actions">${button('读取清单','preflight-catalog','yes')}${button('检查全部','preflight','all',pending||!preflight.items.length)}${preflight.running?button('停止后续检查','preflight-cancel','yes',preflight.cancelled):''}</div></div>`;
+  let html=`<div class="intro"><p class="muted">检查整台设备的部署条件，不会部署业务、拉取镜像或签发证书。</p><div class="actions">${button('读取清单','preflight-catalog','yes')}${button('检查全部','preflight','all',pending||!preflight.items.length)}${preflight.running?button('停止后续检查','preflight-cancel','yes',preflight.cancelled):''}</div></div>`;
   if(preflight.loading)html+='<p class="muted">正在读取清单…</p>';
   if(preflight.progress)html+=`<p class="preflight-progress" role="status">${esc(preflight.progress)}</p>`;
   if(preflight.error)html+=`<p class="error" role="alert">${esc(preflight.error)}</p>`;
@@ -560,7 +571,7 @@ function deploymentBackups(instance=''){
   const targets=(backupData.instances||[]).filter(id=>!instance||id===instance);
   const records=(backupData.backups||[]).filter(b=>!instance||b.instance===instance);
   let html='';
-  html+=panel(instance?'实例备份':'全部登记实例','创建备份会暂停所选实例前后端。备份包含数据库、缓存、配置与运行文件。',table(['实例','创建备份','保留策略','应用内备份'],targets.map(instance=>`<tr><td><strong>${esc(instance)}</strong></td><td>${btn('创建实例备份',{backup:'create',instance},false,'primary')}</td><td><label>保留最新 <input id="keep-${esc(instance)}" type="number" min="1" max="100" value="${esc(retention[instance]??7)}" data-retention="${esc(instance)}" aria-label="保留成功备份份数"></label>${btn('清理旧备份',{backup:'prune',instance})}</td><td>${backupData.application_centers.filter(c=>c.instance===instance).map(c=>`<a href="${esc(c.url)}" target="_blank" rel="noreferrer">打开 PowerX 备份中心 ↗</a><small>Setup 完成后使用自己的 PowerX 账号管理数据库备份计划</small>`).join('')}</td></tr>`)), '<a href="#backup-plans">管理备份计划 →</a>');
+  html+=panel(instance?'实例备份':'全部登记实例','创建备份会暂停所选实例前后端，完成后恢复。备份包含私有密钥，请妥善保管。',table(['实例','创建备份','保留策略','应用内备份'],targets.map(instance=>`<tr><td><strong>${esc(instance)}</strong></td><td>${btn('创建实例备份',{backup:'create',instance},false,'primary')}</td><td><label>保留最新 <input id="keep-${esc(instance)}" type="number" min="1" max="100" value="${esc(retention[instance]??7)}" data-retention="${esc(instance)}" aria-label="保留成功备份份数"></label>${btn('清理旧备份',{backup:'prune',instance})}</td><td>${backupData.application_centers.filter(c=>c.instance===instance).map(c=>`<a href="${esc(c.url)}" target="_blank" rel="noreferrer">打开 PowerX 备份中心 ↗</a><small>Setup 完成后使用自己的 PowerX 账号管理数据库备份计划</small>`).join('')}</td></tr>`)), '<a href="#backup-plans">管理备份计划 →</a>');
   html+=panel('备份记录','下载前校验所有文件与打包 SHA256；隔离恢复验证不会覆盖运行实例',table(['备份','状态','大小 / 校验','恢复验证','操作'],backupRows(records)));
   return html;
 }
