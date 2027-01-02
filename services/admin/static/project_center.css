@@ -107,11 +107,18 @@
 .pc-detail-pane>xd-inventory{border:none;border-radius:0}
 .pc-detail-pane>.pc-runtime-context{padding:12px 18px;border-bottom:1px solid var(--line)}
 .pc-detail-pane .env-filter input{margin:0}
+@container (max-width:520px){
+  .pc-detail-pane .env-filter input{flex-basis:100%}
+  .pc-detail-pane .env-bar:has(h3){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px}
+  .pc-detail-pane .env-bar h3{font-size:15px}
+  .pc-detail-pane .env-bar .muted{font-size:12px}
+  .pc-detail-pane .env-bar button[data-refresh]{grid-area:1/2/3}
+}
 @container projects (max-width:760px){
   .pc-split{grid-template-columns:minmax(0,1fr)}
   .pc-split>.pc-detail-nav{flex-flow:row nowrap;overflow-x:auto;gap:2px;padding:6px 8px;border:0;border-bottom:1px solid var(--line)}
   .pc-detail-nav a{flex:none;white-space:nowrap;font-size:13px;padding:8px}
-  .pc-detail-pane>.pc-runtime-context{padding:8px 12px;gap:4px 12px;font-size:12px}
+  .pc-detail-pane>.pc-runtime-context{padding:8px 12px;gap:4px 10px;font-size:12px}
   .pc-detail-pane .env-summary{padding-inline:12px}
 }
 .pc-sections a{padding:9px 12px;border-radius:7px}

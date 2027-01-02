@@ -750,6 +750,8 @@ for(const w of [1440,390,320]){
    assert.ok(bounds.visible && (w>760?bounds.side:bounds.strip),JSON.stringify(bounds));
  }
  await checkProjectPane();
+ const filters=await $('.pc-detail-pane .env-filter select').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top));
+ assert.equal(filters[0],filters[1]);
  assert.ok(await $('.env-results tbody tr').first().evaluate(el=>el.getBoundingClientRect().top+scrollY<innerHeight));
  await click('.pc-detail-nav [href$="/services"]');await wait('#pc-runtime');await checkProjectPane();
  await click('.pc-sections [href$="/source/protection"]');
