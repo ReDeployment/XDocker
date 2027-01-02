@@ -65,8 +65,8 @@ class ProjectRuntime extends HTMLElement{
       const label=!data.registry?'归属待核实':!groups.length?'未匹配容器实例':
         !running.length?'容器未运行':running.length+' 组运行中 · '+(branches.length?branches.join('、'):'分支待核实');
       this.innerHTML=`<a id="running-${esc(id)}" href="#projects/detail/${encodeURIComponent(id)}/resources" title="查看分支与实例">${esc(label)}</a>`;
-      this.timer=setTimeout(()=>{this.textContent='实例采样已过期';},Math.max(0,90000-(Date.now()-inventoryState.fetched)));
-    }).catch(()=>{if(this.isConnected)this.textContent='实例读取失败';});
+      this.timer=setTimeout(()=>{this.innerHTML='<a href="#projects/detail/'+encodeURIComponent(id)+'/resources">重新查看实例</a>';},Math.max(0,90000-(Date.now()-inventoryState.fetched)));
+    }).catch(()=>{if(this.isConnected)this.innerHTML='<a href="#projects/detail/'+encodeURIComponent(this.getAttribute('project'))+'/resources">实例读取失败，重试</a>';});
   }
   disconnectedCallback(){clearTimeout(this.timer);}
 }
@@ -80,7 +80,14 @@ class EnvironmentInventory extends HTMLElement{
     const s=inventoryState;
     if(!s.filters.has(this.key))s.filters.set(this.key,{q:'',filter:'',sort:'status',page:1});
     this.filters=s.filters.get(this.key);
-    this.onclick=e=>this.action(e.target.closest('button'));
+    this.onclick=e=>{
+      const owner=e.target.closest('[data-env-owner]');
+      if(owner&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){
+        projectUI.restore={project:owner.hash.split('/')[2],href:location.hash,title:'设备资源',
+          row:owner.dataset.envOwner,top:window.scrollY};
+      }
+      this.action(e.target.closest('button'));
+    };
     this.onchange=e=>{
       if(e.target.matches('[data-plan]')){
         this.plan[e.target.dataset.plan]=+e.target.value;
@@ -118,6 +125,15 @@ class EnvironmentInventory extends HTMLElement{
     if(!this.isConnected||!s.data)return;
     this.data=s.data;
     this.render();
+    const back=projectUI.restore;
+    if(!this.project&&back?.href===location.hash&&back.row!==undefined){
+      requestAnimationFrame(()=>{
+        if(!this.isConnected||back!==projectUI.restore||location.hash!==back.href)return;
+        projectUI.restore=null;
+        this.querySelector('[data-env-owner="'+back.row+'"]')?.focus({preventScroll:true});
+        window.scrollTo(0,back.top);
+      });
+    }
     this.timer=setTimeout(()=>{
       this.innerHTML='<div class="env-bar" role="alert">本次采样已过期，刷新后可继续查看。<button data-refresh>刷新资源</button></div>';
     },Math.max(0,90000-(Date.now()-s.fetched)-(this.view==='capacity'&&this.data.capacity?
@@ -182,7 +198,7 @@ class EnvironmentInventory extends HTMLElement{
       const c=g.items[0],versions=(g.components||g.items).filter(x=>x.release);
       const label=esc(g.title||(g.conflict?'归属冲突':'项目待核实'));
       const owner=!this.project&&g.project&&!g.conflict?
-        `<a href="#projects/detail/${encodeURIComponent(g.project)}/resources" data-env-owner>${label}</a>`:label;
+        `<a href="#projects/detail/${encodeURIComponent(g.project)}/resources" data-env-owner="${i}">${label}</a>`:label;
       const source=versions.length?'挂载制品'+versions.map(envOrigin).join(''):g.tree?'工作树线索<small>'+esc(g.tree)+'</small>':'暂无版本证据';
       return `<tr><td><strong>${esc(name(g))}</strong><small>${db?esc(g.name):owner}</small></td>
         <td>${db?esc(c.db)+'<small>'+owner+'</small>'+this.groupBranch(g,versions):source}</td>

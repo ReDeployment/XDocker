@@ -63,7 +63,8 @@ for(const w of [1440,390,320]){
  if(path==='/api/resources/environments'){
    assert.equal(req.method(),'GET');
    const at=Date.now()/1000;
-   return route.fulfill({json:{at,groups:[],registry:true,capacity:{at,cpu:6,ram:16,disk:100}}});
+   const groups=[{project:'court',name:'court',title:'Court',items:[{name:'api',state:'running',service:'api',release:{branch:'preview-01',revision:'working@1234567890'}}]}];
+   return route.fulfill({json:{at,groups,registry:true,capacity:{at,cpu:6,ram:16,disk:100}}});
  }
  if(path.endsWith('/aliases'))writes++;
  if(path==='/api/resources/workstation'&&u.searchParams.get('project')==='Court'&&failDetail){
@@ -733,7 +734,17 @@ for(const w of [1440,390,320]){
  await wait('#pc-identity');
  assert.doesNotMatch(await $('#pc-identity').innerText(),/任务标识|同名任务/);
  await click('.pc-sections [href$="/resources"]');await wait('xd-inventory[view=environments]');
- await wait('xd-inventory .empty');
+ await wait('xd-inventory [data-inspect]');
+ assert.match(await $('.env-results').innerText(),/preview-01/);
+ await click('.pc-sections [href$="/source/protection"]');
+ await click('[href$="/protection/instances"]');await wait('.pc-check .pc-note');
+ if(w<=720)await click('#sync-nav-toggle');
+ await click('#workspace-navigation [data-tab=resources]');
+ await click('#view-resources-environments');await wait('[data-env-owner]');
+ await $('.env-filter input').fill('preview-01');await click('[data-env-owner]');
+ await wait('.pc-back[href="#resources/environments"]');await click('.pc-back');
+ await wait('[data-env-owner]');assert.equal(await $('.env-filter input').inputValue(),'preview-01');
+ await click('[data-env-owner]');await wait('.env-tabs');
  await click('.env-tabs [href$="/capacity"]');await wait('[data-plan="2"]');
  await $('[data-plan="2"]').selectOption('2');
  await click('.env-plans summary');
