@@ -355,7 +355,7 @@ async function main(){
   await click('#detail-content [data-container-log]');
   await until("document.querySelector('#detail-content pre')?.textContent.includes('fixture log')");
   await click('#close-detail');
-  assert(await evaluate("document.querySelector('#view-services-logs').getAttribute('aria-selected')==='true'"));
+  assert(await evaluate("location.hash==='#services/logs'&&document.querySelector('#page-title').textContent==='容器日志'&&!!document.querySelector('.container-log-row')&&!document.querySelector('#view-services-logs')"));
   await shot(width===390?'mobile-container-logs':'desktop-container-logs');
  }
  await hubPage('services');
