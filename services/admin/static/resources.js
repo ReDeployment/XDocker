@@ -1,6 +1,6 @@
 'use strict';
 const resourcesUI={data:null,error:'',loading:false,view:'overview',gpuSelected:'',query:'',editor:null,editRevision:0,draft:null,selected:'host',history:null,historyError:'',historyLoading:false};
-const resourceViews={overview:'服务器概览',environments:'运行实例',databases:'数据库与缓存',capacity:'调试容量',gpu:'GPU 资源',storage:'硬盘与存储',apps:'已登记应用',discover:'发现应用',history:'历史趋势'};
+const resourceViews={overview:'资源概览',environments:'实例占用',databases:'数据库与缓存',discover:'容器与进程',storage:'硬盘与存储',gpu:'GPU 资源',apps:'应用分组',history:'历史趋势',capacity:'容量试算'};
 const resourceMessages={XD_MONITOR_HOST_CHANGED:'服务器身份发生变化，请重新核对应用绑定和采集目录。',XD_MONITOR_TARGET_INVALID:'请选择 1–16 个不同组件。',XD_MONITOR_ID_INVALID:'应用标识须为小写字母、数字或短横线，且不能使用 host。',XD_MONITOR_CONFIRMATION_REQUIRED:'请输入完整应用名称确认移除。',XD_MONITOR_CAPACITY:'已达到 100 个应用的登记上限。',XD_METRICS_NOT_CONNECTED:'尚未接入这台服务器的采集器。',XD_METRICS_REPORT_UNAVAILABLE:'采集报告无法读取，请检查采集器和目录权限。',XD_METRICS_DOCKER_UNAVAILABLE:'容器指标读取失败，当前仅有可读取的宿主机进程。',XD_METRICS_HISTORY_UNAVAILABLE:'历史采样无法读取或保存。',XD_MONITOR_REVISION_CONFLICT:'登记信息已被更新，请重新读取后编辑。',XD_MONITOR_TARGET_ALREADY_BOUND:'所选组件已属于其他应用，请先调整原登记。',XD_METRICS_STALE:'采集数据已过期，请恢复采集器后再登记。',XD_MONITOR_TARGET_NOT_DISCOVERED:'所选组件已不在当前发现结果中，请重新选择。'};
 const resourceText=v=>resourceMessages[v]||v;
 const resourceBytes=v=>v===null||v===undefined?'—':v>=1073741824?(v/1073741824).toFixed(2)+' GB':(v/1048576).toFixed(1)+' MB';
@@ -50,8 +50,15 @@ function resourceChart(history){
  for(const p of points){if(previous!==null&&p.at-previous>300){segments.push(segment);segment=[];}segment.push(`${Math.max(10,Math.min(590,10+(p.at-start)/86400*580)).toFixed(1)},${(110-p.memory_bytes/max*90).toFixed(1)}`);previous=p.at;}segments.push(segment);
  return `<div class="resource-chart"><p>内存峰值 ${resourceBytes(max)} · 已采集 ${history.points.length} 个五分钟区间</p><svg viewBox="0 0 600 125" role="img" aria-label="最近 24 小时内存趋势，空白代表缺少采样"><path d="M0 110H600" stroke="#dce5ee"/>${segments.map(s=>s.length>1?`<polyline points="${s.join(' ')}" fill="none" stroke="#2563eb" stroke-width="2"/>`:`<circle cx="${s[0].split(',')[0]}" cy="${s[0].split(',')[1]}" r="3" fill="#2563eb"/>`).join('')}</svg><div class="resource-chart-labels"><span>24 小时前</span><span>现在</span></div></div>`+table(['最近区间','CPU 均值','内存峰值','分钟样本'],history.points.slice(-12).reverse().map(p=>`<tr><td>${date(p.at*1000)}</td><td>${resourceCPU(p.cpu_percent)}</td><td>${resourceBytes(p.memory_bytes)}</td><td>${p.samples}</td></tr>`));
 }
+function resourceRanking(report){
+ const top=report.targets.filter(t=>Number.isFinite(t.memory_bytes)).sort((a,b)=>b.memory_bytes-a.memory_bytes).slice(0,5);
+ if(!top.length)return '';
+ return panel('内存占用前五','按采集到的组件排序',table(['组件','CPU','内存','操作'],top.map(t=>
+   `<tr><td><strong>${esc(t.name)}</strong></td><td>${resourceCPU(t.cpu_percent)}</td><td>${resourceBytes(t.memory_bytes)}</td><td>${resourceButton('查看进程',{target:t.id})}</td></tr>`)),
+   '<a href="#resources/discover">查看全部 →</a>');
+}
 function renderResourcesPage(){
- const route=location.hash.slice(1).split('/')[1];if(resourceViews[route])resourcesUI.view=route;
+ const route=location.hash.slice(1).split('/')[1];resourcesUI.view=Object.hasOwn(resourceViews,route)?route:'overview';
  const d=resourcesUI.data,r=d?.report,view=resourcesUI.view,fresh=!!r&&r.fresh&&Date.now()/1000-r.at<=90,writable=fresh&&d?.configuration_writable!==false;
  const errors=[resourcesUI.error,d?.error,...(r?.errors||[])].filter(Boolean);
  if(d?.configuration_writable===false)errors.push('当前为只读视图；登记应用请打开服务器的完整控制台。');
@@ -66,7 +73,7 @@ function renderResourcesPage(){
  const gpus=r?.gpu?.devices||[],gpuBusy=gpus.map(d=>d.utilization_percent).filter(v=>v!==null&&v!==undefined);
  let body='<div class="empty">正在读取服务器资源…</div>';
  if(d){
-  if(view==='overview')body=r?`<div class="kpis resource-kpis">${[['CPU',resourceCPU(r.host.cpu_percent),r.host.cpu_logical+' 个逻辑 CPU'],['内存可用',resourceBytes(r.host.memory_available),'总内存 '+resourceBytes(r.host.memory_total)],['GPU',gpuBusy.length?gpuValue(Math.max(...gpuBusy),'%'):'不可用',gpus.length===1?gpus[0].name:gpus.length+' 台设备 · 最高利用率'],['根分区可用',resourceBytes(r.host.disk_free),'总空间 '+resourceBytes(r.host.disk_total)]].map(([label,value,help])=>`<article class="kpi"><div class="kpi-label">${esc(label)}</div><strong>${esc(value)}</strong><small>${esc(help)}</small>${label==='GPU'?resourceButton('查看 GPU',{'gpu-view':'yes'}):label==='根分区可用'?resourceButton('查看硬盘与存储',{'storage-view':'yes'}):''}</article>`).join('')}</div>`+panel('服务器状态',esc(r.host.hostname),`<div class="panel-body"><div class="stack-row"><span>最近采样</span><strong>${date(r.at*1000)}</strong></div><div class="stack-row"><span>已登记应用 / 发现组件</span><span>${d.apps.length} / ${r.targets.length}</span></div><div class="stack-row"><span>负载（1 / 5 / 15 分钟）</span><span>${r.host.load.map(v=>v.toFixed(2)).join(' / ')}</span></div><div class="stack-row"><span>交换空间已用</span><span>${resourceBytes(r.host.swap_used)}</span></div><p class="muted">整机 CPU 以全部逻辑 CPU 为 100%；应用 CPU 以单核为 100%，可以超过 100%。</p><p class="muted">已扫描 ${r.coverage.processes_scanned||0} 个进程；${r.coverage.processes_unreadable||0} 个内核、已退出或无权读取的进程未归入应用。容器进程不重复计入宿主机应用。</p></div>`):'<div class="empty">尚未接入宿主机采集器。安装步骤见仓库的应用资源监控指南。</div>';
+  if(view==='overview')body=r?`<div class="kpis resource-kpis">${[['CPU',resourceCPU(r.host.cpu_percent),r.host.cpu_logical+' 个逻辑 CPU'],['内存可用',resourceBytes(r.host.memory_available),'总内存 '+resourceBytes(r.host.memory_total)],['GPU',gpuBusy.length?gpuValue(Math.max(...gpuBusy),'%'):'不可用',gpus.length===1?gpus[0].name:gpus.length+' 台设备 · 最高利用率'],['根分区可用',resourceBytes(r.host.disk_free),'总空间 '+resourceBytes(r.host.disk_total)]].map(([label,value,help])=>`<article class="kpi"><div class="kpi-label">${esc(label)}</div><strong>${esc(value)}</strong><small>${esc(help)}</small>${label==='GPU'?resourceButton('查看 GPU',{'gpu-view':'yes'}):label==='根分区可用'?resourceButton('查看硬盘与存储',{'storage-view':'yes'}):''}</article>`).join('')}</div>`+resourceRanking(r)+panel('服务器状态',esc(r.host.hostname),`<div class="panel-body"><div class="stack-row"><span>最近采样</span><strong>${date(r.at*1000)}</strong></div><div class="stack-row"><span>已登记应用 / 发现组件</span><span>${d.apps.length} / ${r.targets.length}</span></div><div class="stack-row"><span>负载（1 / 5 / 15 分钟）</span><span>${r.host.load.map(v=>v.toFixed(2)).join(' / ')}</span></div><div class="stack-row"><span>交换空间已用</span><span>${resourceBytes(r.host.swap_used)}</span></div><p class="muted">整机 CPU 以全部逻辑 CPU 为 100%；应用 CPU 以单核为 100%，可以超过 100%。</p><p class="muted">已扫描 ${r.coverage.processes_scanned||0} 个进程；${r.coverage.processes_unreadable||0} 个内核、已退出或无权读取的进程未归入应用。容器进程不重复计入宿主机应用。</p></div>`):'<div class="empty">尚未接入宿主机采集器。安装步骤见仓库的应用资源监控指南。</div>';
   if(view==='gpu')body=resourceGPU(r?.gpu);
   if(view==='storage')body=resourceStorage(r?.storage);
   if(view==='apps')body=panel('已登记应用','将同一项目的多个组件归为一个应用',table(['应用','观测状态','CPU / 内存','组件','操作'],d.apps.map(a=>`<tr><td><strong>${esc(a.name)}</strong><small>${esc(a.id)}</small></td><td>${badge(a.status==='observed'&&fresh?'已观测':'未确认',a.status==='observed'&&fresh?'good':'warn')}<small>${esc(a.reason)}</small></td><td>${resourceCPU(a.cpu_percent)}<small>${resourceBytes(a.memory_bytes)}</small></td><td>${a.targets.length} 个${a.missing_targets.length?`<small>${a.missing_targets.length} 个暂未发现</small>`:''}</td><td><div class="actions">${resourceButton('详情',{'detail':a.id})}${resourceButton('编辑',{'edit':a.id},!writable)}</div></td></tr>`)),resourceButton('登记应用',{'edit':'new'},!writable||!r?.targets.length));
@@ -76,11 +83,11 @@ function renderResourcesPage(){
   }
   if(view==='history')body=panel('历史趋势','每分钟保留一份样本；每五分钟显示 CPU 均值、内存峰值。缺失区间保持空白。',`<div class="panel-body"><div class="actions"><label>查看对象<select id="resource-history-select"><option value="host">整台服务器</option>${d.apps.map(a=>`<option value="${esc(a.id)}" ${a.id===resourcesUI.selected?'selected':''}>${esc(a.name)}</option>`).join('')}</select></label>${resourceButton('读取趋势',{'history':'yes'},resourcesUI.historyLoading)}</div>${resourcesUI.historyError?`<p class="error" role="alert">${esc(resourceText(resourcesUI.historyError))}</p>`:''}${resourceChart(resourcesUI.history)}</div>`);
  }
- const top=`<div class="intro"><div><h2>应用资源</h2><p class="muted">查看本服务器的资源与应用占用。</p></div>${resourceButton(resourcesUI.loading?'正在读取…':'刷新指标',{'refresh':'yes'},resourcesUI.loading)}</div><div class="resource-status" role="status">${fresh?'采集连接正常':'采集尚未确认'} · 监控登记只影响展示，不会启停服务</div>${[...new Set(errors)].map(e=>`<div class="resource-alert" role="alert">${esc(resourceText(e))}</div>`).join('')}`;
+ const top=`${[...new Set(errors)].map(e=>`<div class="resource-alert" role="alert">${esc(resourceText(e))}</div>`).join('')}`;
  const tabs=Object.entries(resourceViews).map(([key,label])=>({key,label}));
  const inventory=['environments','databases','capacity'].includes(view);
  if(inventory)body=`<xd-inventory view="${view}"></xd-inventory>`;
- $('content').innerHTML='<div class="resource-workspace">'+(inventory?'':top)+verticalTabs('resources','应用资源分区',tabs,view,body)+'</div>';
+ $('content').innerHTML='<div class="resource-workspace">'+(inventory?'':top)+verticalTabs('resources','设备资源分区',tabs,view,body)+'</div>';
  renderStorageDialog();
  if(resourcesUI.lastView!==view){$(`view-resources-${view}`)?.scrollIntoView({block:'nearest',inline:'nearest'});resourcesUI.lastView=view;}
  const nav=document.querySelector('.resource-workspace [role=tablist]'),active=$(`view-resources-${view}`);

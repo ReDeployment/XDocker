@@ -31,3 +31,55 @@
 .container-log-row{display:flex;align-items:center;gap:12px;padding:12px 16px;border-top:1px solid var(--line);flex-wrap:wrap}
 .container-log-row>div{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
 .container-log-row small{display:block;color:var(--muted)}
+
+/* Two primary destinations, with contextual tools outside the main navigation. */
+#shell.shell{display:block}
+#shell.hidden{display:none}
+#shell .sidebar{position:relative;inset:auto;width:auto;padding:10px 28px;display:flex;align-items:center;flex-direction:row;gap:40px}
+#shell .workspace{margin:0 auto;max-width:1680px}
+#shell .brand{font-size:20px;gap:10px}
+#shell #workspace-navigation{margin:0;display:flex;flex-direction:row;gap:8px}
+#workspace-navigation button{align-items:center;font-size:14px;font-weight:600;gap:9px;padding:10px 17px;color:#c8d6ed}
+#workspace-navigation button.active{color:white}
+#workspace-navigation button:not(.active):hover{background:#243954}
+.console-tools{margin-left:auto;display:flex;align-items:center;gap:20px;font-size:13px}
+.console-tools>a{color:#dce9ff}
+#github-unread:not(:empty){background:#fbd59b;color:#552600;padding:2px 4px;border-radius:5px}
+#console-more,#console-account{position:relative}
+#console-more summary,#console-account summary{display:flex;align-items:center;gap:8px;min-height:38px;cursor:pointer;list-style:none;font-size:13px;font-weight:600}
+#console-more summary::-webkit-details-marker,#console-account summary::-webkit-details-marker{display:none}
+#console-more summary:after,#console-account summary:after{content:"▾"}
+#console-more summary{padding:6px 12px;border:1px solid #d8e2f0;border-radius:8px;color:#294269}
+.console-menu{position:absolute;right:0;top:calc(100% + 5px);background:white;color:#152438;z-index:55;box-shadow:0 10px 32px #13356723;border:1px solid var(--line);border-radius:12px;min-width:192px;max-height:58vh;overflow:auto;padding:6px}
+.console-menu a,.console-menu button{display:block;text-align:left;border:none;width:100%;border-radius:7px;font-size:14px;padding:11px 14px;color:inherit;background:white}
+.console-menu :is(a,button):hover,.console-menu a[aria-current]{background:#eef4ff;color:#2055c9}
+#shell .workspace>header{height:auto;min-height:64px;padding:10px 28px;gap:12px;flex-wrap:wrap}
+#shell header .eyebrow{display:none}
+#shell header h1{margin:0;font-size:22px}
+#shell .header-tools{gap:12px;flex-wrap:wrap}
+#queue-shortcut{font-weight:600;font-size:13px;color:#2155be}
+#shell .workspace>main{padding:16px 28px 26px;min-height:calc(100vh - 185px)}
+#shell #shell-runtime{margin-inline:28px}
+#project-catalog xd-running{display:block;margin-top:5px;overflow-wrap:anywhere;color:#485f7e;font-size:12px}
+#project-catalog .pc-title xd-running a{color:#2456b4;font-weight:500;font-size:12px}
+.pc-runtime-context{display:flex;flex-wrap:wrap;gap:8px 24px;font-size:13px;padding:0 20px 12px;color:#526887;overflow-wrap:anywhere}
+.pc-runtime-context:empty{display:none}
+.pc-runtime-context strong{color:var(--ink)}
+@media(max-width:720px){
+  #shell .sidebar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;padding:6px 12px;gap:0 12px}
+  #shell .brand{font-size:16px;gap:6px}
+  #shell .brandmark.small{height:28px;width:28px;font-size:18px}
+  #shell .console-tools{grid-area:1/2;gap:10px;font-size:12px}
+  #shell #sync-nav-toggle{display:block;grid-area:1/3;border:none;padding:6px;color:white;background:transparent;min-height:40px}
+  #shell #workspace-navigation{grid-column:1/-1;grid-row:2}
+  #shell #sync-nav-toggle[aria-expanded=false]+#workspace-navigation{display:none}
+  #shell #workspace-navigation button{flex:1;justify-content:center;margin-bottom:4px}
+  #shell .workspace>header{min-height:52px;padding:7px 12px;gap:4px}
+  #shell header h1{font-size:17px}
+  #shell .header-tools{gap:7px;margin-left:auto}
+  #shell .header-tools button,#console-more summary{padding:6px 7px;font-size:12px;min-height:36px}
+  #queue-shortcut{font-size:12px}
+  #shell .workspace>main{padding:10px}
+  #shell #shell-runtime{margin-inline:10px}
+  .pc-runtime-context{padding-inline:12px}
+}

@@ -246,12 +246,13 @@ async function main(){
   await until("location.hash==='#projects'&&document.querySelector('#project-catalog')");
   await pane('records');
   await evaluate("window.scrollTo(0,0)");
-  await click('[data-tab="service-hub"]');
+  await click('#workspace-navigation [data-tab="projects"]');await until("location.hash==='#projects/list'");
+  await click('#console-more summary');await click('#console-more a[href="#service-hub/services"]');
   await until("document.querySelector('#view-service-hub-services[aria-selected=true]')");
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.hub-workspace [role=tab]')].map(b=>b.textContent)"),['系统服务','操作记录']);
   await hubPage('projects');
   assert(await evaluate("!document.querySelector('.hub-workspace .kpi,.hub-workspace .hub-status,.hub-workspace .intro')"));
-  await click('#project-padelu');await click('.pc-sections [href$="/services"]');
+  await click('#project-padelu');await click('.pc-sections [href$="/resources"]');await click('.env-tabs [href$="/services"]');
   await until("document.querySelector('[data-hub-health=padelu]')");
   assert(await evaluate(`(()=>{
     const panel=document.querySelector('#project-catalog'),button=panel.querySelector('[data-hub-health="padelu"]');
@@ -521,7 +522,7 @@ async function main(){
   await until("serviceHubUI.data.entry_owners['review-api']==='review-web'&&!serviceHubUI.busy");
  }
  assert(await evaluate("!document.querySelector('[data-hub-edit=review-api]')"));
- await click('#project-review-web');await click('.pc-sections [href$="/services"]');
+ await click('#project-review-web');await click('.pc-sections [href$="/resources"]');await click('.env-tabs [href$="/services"]');
  await click('[data-hub-site-project="review-web"]');
  await until("document.querySelector('#sites-project')?.value==='review-web'");
  assert.equal(await evaluate("document.querySelectorAll('[data-site-source=project]').length"),2);

@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const titles = {projects:'项目管理',workstation:'任务调度',temporary:'目录体检与清理','source-protection':'源码备份','code-sync':'代码同步','service-hub':'独立服务',resources:'应用资源',overview:'运行概览', instances:'PowerX 实例', services:'容器服务', sites:'网站入口', certificates:'HTTPS 证书', frp:'FRP 穿透', 'ssh-tunnel':'SSH 隧道', backups:'实例备份', audit:'操作记录', preflight:'部署前检查', 'backup-plans':'备份计划', 'image-versions':'镜像版本', github:'研发事件'};
-let csrf='', current='overview', snapshot=null, retention={}, jobs=[], audit=[], backupData={instances:[],backups:[],application_centers:[]}, pending=null, trackedJob=null, loggedIn=false, refreshing=false;
+const titles = {projects:'项目管理',workstation:'任务调度',temporary:'目录体检与清理','source-protection':'源码备份','code-sync':'代码同步','service-hub':'独立服务',resources:'设备资源',overview:'运行概览', instances:'PowerX 实例', services:'容器服务', sites:'网站入口', certificates:'HTTPS 证书', frp:'FRP 穿透', 'ssh-tunnel':'SSH 隧道', backups:'实例备份', audit:'操作记录', preflight:'设备诊断', 'backup-plans':'备份计划', 'image-versions':'镜像版本', github:'研发事件'};
+let csrf='', current='projects', snapshot=null, retention={}, jobs=[], audit=[], backupData={instances:[],backups:[],application_centers:[]}, pending=null, trackedJob=null, loggedIn=false, refreshing=false;
 let instanceList=[], selectedInstance='', instanceDetail=null, instanceError='';
 const credentials=new Map();
 const connection={state:'checking',message:'正在检查管理连接…',ready:false,lastRead:null,failedAt:null};
@@ -13,9 +13,9 @@ const imageVersions={instances:[],candidates:[],checks:[],selected:'',channel:'a
 const githubData={projects:[],notifications:[],unread:0,nextBefore:null,loading:false,reachable:false,error:'',autoEnabled:false,running:false,interval:300,editing:null,webhooks:null};
 let githubEpoch=0,githubSummaryLoading=false;
 const tunnelManager={ready:false,loading:false,message:'本机管理服务尚未检查。'};
-const moduleViews={projects:'overview',workstation:'queue',temporary:'report','source-protection':'overview',services:'operations',sites:'overview','code-sync':'sources','service-hub':'services',resources:'overview',preflight:'overview',github:'issues','ssh-tunnel':'manager'};
+const moduleViews={projects:'list',workstation:'queue',temporary:'report','source-protection':'overview',services:'operations',sites:'overview','code-sync':'sources','service-hub':'services',resources:'overview',preflight:'overview',github:'issues','ssh-tunnel':'manager'};
 const preflightGroups={'环境':['docker','Docker 与权限'],'宿主机报告':['host','宿主机报告'],'网络':['network','网络连接'],'DNS':['dns','域名解析'],'镜像':['images','镜像检查']};
-const viewModuleKeys={projects:['overview','list','issues','rules','groups','suggestions','detail'],temporary:['report','issues','changes','standards','overview','project-review','tracking','trash','reviews','policy','jobs','trees','artifacts','leases','versions','records'],workstation:['queue','history','policy','nodes','projects','coverage'],'source-protection':['overview','scope','storage','schedule','history','verify','retention','business'],services:['operations','logs'],sites:['overview','gateway'],'code-sync':['sources','settings','schedules','devices','targets','records'],'service-hub':['services','records'],resources:['overview','environments','databases','capacity','gpu','storage','apps','discover','history'],preflight:['overview',...Object.values(preflightGroups).map(g=>g[0])],github:['issues','projects','hooks','inbox','releases','diagnostics'],'ssh-tunnel':['manager','help']};
+const viewModuleKeys={projects:['list','overview','issues','rules','groups','suggestions','detail'],temporary:['report','issues','changes','standards','overview','project-review','tracking','trash','reviews','policy','jobs','trees','artifacts','leases','versions','records'],workstation:['queue','history','policy','nodes','projects','coverage'],'source-protection':['overview','scope','storage','schedule','history','verify','retention','business'],services:['operations','logs'],sites:['overview','gateway'],'code-sync':['sources','settings','schedules','devices','targets','records'],'service-hub':['services','records'],resources:['overview','environments','databases','capacity','gpu','storage','apps','discover','history'],preflight:['overview',...Object.values(preflightGroups).map(g=>g[0])],github:['issues','projects','hooks','inbox','releases','diagnostics'],'ssh-tunnel':['manager','help']};
 function verticalTabs(view,label,tabs,active,content){
   return `<div class="vertical-tabview"><div class="vertical-tab-list" role="tablist" aria-label="${esc(label)}" aria-orientation="vertical">${tabs.map(t=>`<button type="button" role="tab" id="view-${view}-${t.key}" aria-selected="${t.key===active}" aria-controls="view-${view}-panel" tabindex="${t.key===active?0:-1}" data-view-tab="${t.key}" data-view="${view}" class="${t.key===active?'active':''}"><span>${esc(t.label)}</span>${t.count!==undefined?`<small>${esc(t.count)}</small>`:''}</button>`).join('')}</div><section class="vertical-tab-panel" role="tabpanel" id="view-${view}-panel" aria-labelledby="view-${view}-${active}" tabindex="0">${content}</section></div>`;
 }
@@ -36,7 +36,7 @@ const adminAliases=new Map([
   ['#temporary/cleanup','#temporary/report']
 ]);
 function adminRoute(){
-  const target=adminAliases.get(location.hash);
+  const target=location.hash?adminAliases.get(location.hash):'#projects/list';
   if(target)history.replaceState(history.state,'',target);
   return location.hash.slice(1).split('/');
 }
@@ -146,10 +146,57 @@ async function refresh(){
 }
 function serviceRows(services){return services.map(s=>`<tr><td><strong>${esc(s.service)}</strong><small>${esc(s.name)}</small></td><td>${stateBadge(s.state)}<small>${esc(s.status)}</small></td><td><small class="code-line">${esc(s.image)}</small></td><td>${s.ports.map(p=>`${esc(p.ip)}:${p.host} → ${p.container}`).join('<br>')||'内部网络'}</td><td><div class="actions">${btn('日志 / 资源',{detail:s.id},false)}${btn(s.state==='running'?'停止':'启动',{service:s.id,action:s.state==='running'?'stop':'start'},s.protected,s.state==='running'?'danger':'')}${btn('重启',{service:s.id,action:'restart'},s.protected||s.state!=='running')}</div></td></tr>`);}
 function siteRows(sites){return sites.map(s=>`<tr><td><strong><a href="https://${esc(s.domain)}" target="_blank" rel="noreferrer">${esc(s.domain)} ↗</a></strong><small>${esc(s.key)}</small></td><td>${badge(s.kind==='github_webhook'?'Webhook 接收':s.kind==='frp_http'?'FRP 穿透':s.kind==='app'?'动态应用':'静态站点','blue')}<small>${esc(s.service)}</small>${s.client_template?`<small>客户端模板：${esc(s.client_template.address)}:${esc(s.client_template.port)}</small>`:''}</td><td>${s.enabled?badge('已启用','good'):badge('未启用')}</td><td>${s.probe?stateBadge(s.probe.status):badge('待探测')}<small>${esc(s.probe?.output||'尚未执行公网检查')}</small><small>${s.probe?date(s.probe.at):''}</small></td><td>${btn('检查连接',{probe:s.key},!s.enabled)}</td></tr>`);}
-function render(){
-  document.querySelectorAll('.sidebar [data-tab]').forEach(b=>{const active=b.dataset.tab===current;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
-  document.querySelectorAll('.nav-group').forEach(group=>{const active=!!group.querySelector(`[data-tab="${current}"]`);group.classList.toggle('active-group',active);if(active)group.open=true;});
+// Secondary tools keep their deep links and permission checks, not a second navigation tree.
+const deviceViews=new Set(['resources','workstation','temporary','overview','preflight','certificates','frp','ssh-tunnel']);
+function renderNavigation(){
+  const device=deviceViews.has(current);
+  const root=device?'resources':'projects';
+  document.querySelectorAll('#workspace-navigation [data-tab]').forEach(b=>{
+    const active=b.dataset.tab===root;
+    b.classList.toggle('active',active);
+    if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
+  });
+  const menu=$('console-more');
+  const tools=device?[
+    ['temporary/report','目录占用与回收'],
+    ['certificates','共享证书'],['frp','FRP 穿透'],['ssh-tunnel','SSH 隧道'],
+    ['preflight','设备诊断'],['overview','运行报告']
+  ]:[
+    ['service-hub/services','系统服务与授权'],['services/logs','容器日志'],
+    ['sites/overview','网站与网关'],['code-sync/sources','仓库与同步'],
+    ['source-protection/overview','源码备份管理'],['github/issues','研发事件']
+  ];
+  if(!device&&snapshot?.runtime_mode!=='native')tools.push(['services/operations','容器操作']);
+  // Legacy deployment tools may address different instances. Never infer a binding by name.
+  if(!device&&(instanceList.length||backupData.backups?.length||snapshot?.runtime_mode!=='native')){
+    tools.push(['instances','已登记部署实例'],['image-versions','镜像升级预览'],['backups','实例备份记录'],['backup-plans','实例备份计划']);
+  }
+  $('queue-shortcut').hidden=!device||current==='workstation';
+  menu.querySelector('summary').textContent=device?'设备维护':'项目工具';
+  const body=tools.map(([route,label])=>`<a href="#${route}" ${current===route.split('/')[0]?'aria-current="page"':''}>${label}</a>`).join('');
+  if(menu.dataset.content!==body){
+    $('console-tools-list').innerHTML=body;
+    menu.dataset.content=body;
+  }
   $('page-title').textContent=titles[current];
+}
+function closeConsoleMenus(event){
+  for(const id of ['console-more','console-account']){
+    const menu=$(id);
+    if(!menu.open)continue;
+    if(event.type==='keydown'){if(event.key!=='Escape')continue;menu.querySelector('summary').focus();}
+    else if(event.type==='click'&&menu.contains(event.target)&&!event.target.closest('a,button'))continue;
+    menu.open=false;
+  }
+}
+document.addEventListener('click',closeConsoleMenus);
+document.addEventListener('keydown',closeConsoleMenus);
+window.addEventListener('hashchange',()=>{
+  $('sync-nav-toggle').setAttribute('aria-expanded','false');
+  closeConsoleMenus({type:'route'});
+});
+function render(){
+  renderNavigation();
   if(current==='workstation'||current==='temporary')$('sync-status-toggle').textContent='连接状态';
   if(current==='workstation'){renderStation();return;}
   if(current==='temporary'){renderTemporary();return;}
@@ -157,7 +204,7 @@ function render(){
   if(current==='code-sync'){if(typeof renderCodeSync==='function')renderCodeSync();return;}
   if(current==='sites'){if(typeof renderSitesPage==='function')renderSitesPage();return;}
   if(current==='service-hub'||current==='projects'){if(typeof renderServiceHubPage==='function')renderServiceHubPage();return;}
-  if(current==='resources'){if(typeof renderResourcesPage==='function')renderResourcesPage();else $('content').innerHTML='<div class="empty">应用资源页面尚未加载，请刷新控制台。</div>';return;}
+  if(current==='resources'){if(typeof renderResourcesPage==='function')renderResourcesPage();else $('content').innerHTML='<div class="empty">设备资源页面尚未加载，请刷新控制台。</div>';return;}
   if(current==='ssh-tunnel'){const p=$('view-ssh-tunnel-panel');if(tunnelManager.ready&&document.getElementById('tunnel-manager-frame')&&p?.getAttribute?.('aria-labelledby')==='view-ssh-tunnel-'+moduleViews['ssh-tunnel'])return;$('content').innerHTML=renderSSHTunnel();return;}
   if(current==='github'){$('content').innerHTML=renderGithub();return;}
   if(current==='preflight'){$('content').innerHTML=renderPreflight();return;}
@@ -244,7 +291,12 @@ async function detailService(id){const s=snapshot.services.find(s=>s.id===id);$(
 document.addEventListener('click',async event=>{const button=event.target.closest('#tunnel-manager-recheck,[data-view-tab],[data-tab],[data-probe],[data-container-log],[data-detail],[data-service],[data-certificate],[data-job],[data-backup],[data-open-instance],[data-instance-module],[data-credential],[data-copy-credential],[data-hide-credential],[data-preflight],[data-preflight-catalog],[data-preflight-cancel],[data-plan-edit],[data-plan-disable],[data-plan-refresh],[data-version-refresh],[data-version-current],[data-version-check],[data-version-local],[data-version-preview],[data-github-backfill],[data-github-backfill-submit],[data-github-issue],[data-github-issue-save],[data-github-diagnose],[data-github-report],[data-github-sync],[data-github-read],[data-github-configure],[data-github-save],[data-github-refresh],[data-github-more],[data-github-detail],[data-github-import]');if(!button||button.disabled||!loggedIn)return;const d=button.dataset;if(!snapshot&&button.id!=='tunnel-manager-recheck'&&!d.viewTab&&!d.tab&&!d.preflight&&!d.preflightCatalog&&!d.preflightCancel&&!d.planRefresh&&!d.planEdit&&!d.planDisable&&!d.versionRefresh&&!d.versionCurrent&&!d.versionCheck&&!d.versionLocal&&!d.versionPreview&&!d.githubBackfill&&!d.githubBackfillSubmit&&!d.githubIssue&&!d.githubIssueSave&&!d.githubDiagnose&&!d.githubReport&&!d.githubSync&&!d.githubRead&&!d.githubConfigure&&!d.githubSave&&!d.githubRefresh&&!d.githubMore&&!d.githubDetail&&!d.githubImport)return;try{
   if(button.id==='tunnel-manager-recheck'){await loadTunnelManager();}
   else if(d.viewTab){selectViewModule(d.view,d.viewTab);}
-  else if(d.tab){clearCredentials();current=d.tab;if(current==='workstation'||current==='temporary')moduleViews[current]=viewModuleKeys[current][0];if(current==='projects')moduleViews.projects='overview';if(current==='service-hub')moduleViews['service-hub']='services';location.hash=d.tab==='instances'&&selectedInstance?'instances/'+selectedInstance+'/'+instanceModule:d.tab;render();if(['code-sync','source-protection'].includes(current)&&typeof loadProtection==='function')await loadProtection();if(current==='code-sync'&&typeof loadCodeSync==='function')await loadCodeSync();if(['projects','service-hub','sites','overview'].includes(current)&&typeof loadServiceHub==='function')await loadServiceHub();if(current==='resources'&&typeof loadResources==='function')await loadResources();if(current==='preflight')await loadPreflight();if(current==='backup-plans')await loadBackupPlans();if(current==='image-versions')await loadImageVersions();if(current==='github')await loadGithub();if(current==='ssh-tunnel')await loadTunnelManager();}
+  else if(d.tab==='projects'||d.tab==='resources'){
+    const route=d.tab==='projects'?'#projects/list':'#resources/overview';
+    if(location.hash!==route)location.hash=route;
+    else window.scrollTo(0,0);
+  }
+  else if(d.tab){clearCredentials();current=d.tab;if(current==='workstation'||current==='temporary')moduleViews[current]=viewModuleKeys[current][0];if(current==='service-hub')moduleViews['service-hub']='services';location.hash=d.tab==='instances'&&selectedInstance?'instances/'+selectedInstance+'/'+instanceModule:d.tab;render();if(['code-sync','source-protection'].includes(current)&&typeof loadProtection==='function')await loadProtection();if(current==='code-sync'&&typeof loadCodeSync==='function')await loadCodeSync();if(['projects','service-hub','sites','overview'].includes(current)&&typeof loadServiceHub==='function')await loadServiceHub();if(current==='resources'&&typeof loadResources==='function')await loadResources();if(current==='preflight')await loadPreflight();if(current==='backup-plans')await loadBackupPlans();if(current==='image-versions')await loadImageVersions();if(current==='github')await loadGithub();if(current==='ssh-tunnel')await loadTunnelManager();}
   else if(d.githubBackfill||d.githubBackfillSubmit||d.githubIssue||d.githubIssueSave||d.githubDiagnose||d.githubReport){await githubTriageAction(button);}
   else if(d.githubRefresh){await loadGithub();}
   else if(d.githubImport){const result=await api('github/action',{action:'consume-webhooks'});notice('已导入 '+result.imported+' 条事件；未请求 GitHub 或启动构建。');await loadGithub();await loadGithubSummary();}

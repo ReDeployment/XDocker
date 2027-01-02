@@ -94,7 +94,7 @@ for(const w of [1440,390,320]){
  });
  await p.goto('http://workstation.test/#workstation');
  await wait('#station-queue');
- assert.deepEqual(await $('[data-nav-group=workstation] [data-tab]').evaluateAll(list=>list.map(b=>b.dataset.tab)),['workstation','temporary','source-protection']);
+ assert.deepEqual(await $('#workspace-navigation [data-tab]').evaluateAll(list=>list.map(b=>b.dataset.tab)),['projects','resources']);
  assert.deepEqual(await $('.station [role=tab] span').allTextContents(),['任务队列','资源用量','调度设置']);
  assert.equal(await $('#station-queue').isVisible(),false);
  await click('[data-queue-filters]');await wait('#station-queue:visible');
@@ -160,7 +160,8 @@ for(const w of [1440,390,320]){
  assert.equal(await $('#station-queue').evaluate(form=>form.checkValidity()),false);
  await click('[data-station-reset]');await wait('#station-queue');assert.match(await pager(),/共 152 项/);
  await p.evaluate(()=>location.hash='service-hub/projects');
- await wait('[data-pc-filter="list"]');assert.ok(p.url().endsWith('#projects'));
+ await wait('#project-court');assert.ok(p.url().endsWith('#projects'));
+ await click('#view-projects-overview');await wait('[data-pc-filter="list"]');
  await layout('project-overview');
  await click('[data-pc-filter="list"]');await wait('#project-court');
  // A cross-page selection must include compliant trees and exclude main checkouts.
@@ -287,12 +288,13 @@ for(const w of [1440,390,320]){
  const targets={identity:'summary',directory:'source',protection:'source/protection',runtime:'services'};
  async function checkDestination(project,key,state){
    const route=targets[key];
-   const tab=route.split('/')[0];
+   const tab=key==='runtime'?'resources':route;
    await wait('.pc-sections [aria-current=page][href$="/'+tab+'"]');
    assert.ok(p.url().endsWith('#projects/detail/'+project+'/'+route),p.url());
    assert.equal(await $('#pc-'+key+' .pc-heading .pc-state').innerText(),state);
    assert.equal(await $('.pc-summary-checks,.pc-check-view,#project-catalog [data-check]').count(),0);
    assert.equal(await $('#project-catalog [href^="#source-protection/"]').count(),0);
+   if(key==='protection')assert.equal(await $('#pc-directory').count(),0);
    if(key==='protection')await p.waitForFunction(()=>document.activeElement.id==='pc-protection');
  }
  for(const key of Object.keys(targets)){

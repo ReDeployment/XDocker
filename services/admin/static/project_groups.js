@@ -2,7 +2,7 @@
 // Each project has a single reporting owner. Its tags never affect totals.
 const groupUI={team:'',tag:''};
 const pgSignals={repository:'同一 Git 远端',directory:'同一源码目录',workspace:'同一命名工作空间',identifier:'项目或插件标识相近',service:'共用服务监控分组'};
-const groupTabs={overview:'项目概览',list:'项目列表',issues:'待整改',rules:'项目规范'};
+const groupTabs={list:'项目列表',issues:'需要处理',overview:'统计概览',rules:'项目规范'};
 function clearProjectGroups(){
   groupUI.team=groupUI.tag=groupUI.html='';
   resetProjectCenter();
