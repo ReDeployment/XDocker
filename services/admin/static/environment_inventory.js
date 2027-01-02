@@ -38,6 +38,40 @@ function envDetails(group){
       ${c.mounts.length?`<details><summary>查看 ${c.mounts.length} 个挂载</summary>${c.mounts.map(m=>`<small>${esc(m.volume||m.kind)} → ${esc(m.target)}</small>`).join('')}</details>`:''}</article>`).join('')}</div>`;
   dialog.showModal();
 }
+function inventorySnapshot(){
+  const s=inventoryState;
+  if(s.request)return s.request;
+  if(s.data&&Date.now()-s.fetched<30000)return Promise.resolve(s.data);
+  const req=api('resources/environments').then(data=>{
+    if(!Array.isArray(data.groups))throw new Error();
+    if(s.request===req){s.data=data;s.fetched=Date.now();return data;}
+  }).finally(()=>{if(s.request===req)s.request=null;});
+  s.request=req;
+  return req;
+}
+
+// Only show evidence from a running component. A checkout is not a running version.
+class ProjectRuntime extends HTMLElement{
+  connectedCallback(){
+    if(!loggedIn)return;
+    this.textContent='正在读取实例…';
+    inventorySnapshot().then(data=>{
+      if(!this.isConnected||!data||!loggedIn)return;
+      const id=this.getAttribute('project');
+      const groups=data.groups.filter(g=>g.project===id&&!g.conflict);
+      const running=groups.filter(g=>g.items.some(c=>c.state==='running'));
+      const versions=running.flatMap(g=>g.items.filter(c=>c.state==='running'&&c.release?.branch));
+      const branches=[...new Set(versions.map(c=>c.release.branch))];
+      const label=!data.registry?'归属待核实':!groups.length?'未匹配容器实例':
+        !running.length?'容器未运行':running.length+' 组运行中 · '+(branches.length?branches.join('、'):'分支待核实');
+      this.innerHTML=`<a id="running-${esc(id)}" href="#projects/detail/${encodeURIComponent(id)}/resources" title="查看分支与实例">${esc(label)}</a>`;
+      this.timer=setTimeout(()=>{this.innerHTML='<a href="#projects/detail/'+encodeURIComponent(id)+'/resources">重新查看实例</a>';},Math.max(0,90000-(Date.now()-inventoryState.fetched)));
+    }).catch(()=>{if(this.isConnected)this.innerHTML='<a href="#projects/detail/'+encodeURIComponent(this.getAttribute('project'))+'/resources">实例读取失败，重试</a>';});
+  }
+  disconnectedCallback(){clearTimeout(this.timer);}
+}
+customElements.define('xd-running',ProjectRuntime);
+
 class EnvironmentInventory extends HTMLElement{
   connectedCallback(){
     this.view=this.getAttribute('view');
@@ -46,7 +80,14 @@ class EnvironmentInventory extends HTMLElement{
     const s=inventoryState;
     if(!s.filters.has(this.key))s.filters.set(this.key,{q:'',filter:'',sort:'status',page:1});
     this.filters=s.filters.get(this.key);
-    this.onclick=e=>this.action(e.target.closest('button'));
+    this.onclick=e=>{
+      const owner=e.target.closest('[data-env-owner]');
+      if(owner&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){
+        projectUI.restore={project:owner.hash.split('/')[2],href:location.hash,title:'设备资源',
+          row:owner.dataset.envOwner,top:window.scrollY};
+      }
+      this.action(e.target.closest('button'));
+    };
     this.onchange=e=>{
       if(e.target.matches('[data-plan]')){
         this.plan[e.target.dataset.plan]=+e.target.value;
@@ -75,14 +116,8 @@ class EnvironmentInventory extends HTMLElement{
     clearTimeout(this.timer);
     if(force||!s.data||Date.now()-s.fetched>30000||s.request){
       this.innerHTML='<p class="env-bar" role="status">正在核对运行实例…</p>';
-      if(!s.request){
-        const req=api('resources/environments').then(data=>{
-          if(!Array.isArray(data.groups))throw new Error();
-          if(s.request===req){s.data=data;s.fetched=Date.now();}
-        }).finally(()=>{if(s.request===req)s.request=null;});
-        s.request=req;
-      }
-      try{await s.request;}catch{
+      if(force)s.fetched=0;
+      try{await inventorySnapshot();}catch{
         if(this.isConnected)this.innerHTML='<div class="env-bar" role="alert">无法读取实例，请检查原生控制台与 Docker 连接。<button data-refresh>重试</button></div>';
         return;
       }
@@ -90,6 +125,15 @@ class EnvironmentInventory extends HTMLElement{
     if(!this.isConnected||!s.data)return;
     this.data=s.data;
     this.render();
+    const back=projectUI.restore;
+    if(!this.project&&back?.href===location.hash&&back.row!==undefined){
+      requestAnimationFrame(()=>{
+        if(!this.isConnected||back!==projectUI.restore||location.hash!==back.href)return;
+        projectUI.restore=null;
+        this.querySelector('[data-env-owner="'+back.row+'"]')?.focus({preventScroll:true});
+        window.scrollTo(0,back.top);
+      });
+    }
     this.timer=setTimeout(()=>{
       this.innerHTML='<div class="env-bar" role="alert">本次采样已过期，刷新后可继续查看。<button data-refresh>刷新资源</button></div>';
     },Math.max(0,90000-(Date.now()-s.fetched)-(this.view==='capacity'&&this.data.capacity?
@@ -147,12 +191,14 @@ class EnvironmentInventory extends HTMLElement{
     const pager=`<div class="env-page">共 ${rows.length} 项 · ${f.page} / ${pages} 页 <button data-move="-1" ${f.page===1?'disabled':''}>上一页</button><button data-move="1" ${f.page===pages?'disabled':''}>下一页</button></div>`;
     const result=this.querySelector('.env-results');
     if(!rows.length){
-      result.innerHTML=`<div class="empty">${this.rows.length?'没有匹配项。<button data-clear>清除筛选</button>':'暂无匹配的容器记录。可在应用资源中核对未归属的实例。'}</div>`;
+      result.innerHTML=`<div class="empty">${this.rows.length?'没有匹配项。<button data-clear>清除筛选</button>':'暂无匹配的容器记录。请在设备资源中核对未归属的实例。'}</div>`;
       return;
     }
     result.innerHTML=(pages>1?pager:'')+table([db?'容器 / 所属组':'实例组 / 项目',db?'类型 / 项目':'分支来源','容器状态','内存','操作'],this.page.map((g,i)=>{
       const c=g.items[0],versions=(g.components||g.items).filter(x=>x.release);
-      const owner=esc(g.title||(g.conflict?'归属冲突':'项目待核实'));
+      const label=esc(g.title||(g.conflict?'归属冲突':'项目待核实'));
+      const owner=!this.project&&g.project&&!g.conflict?
+        `<a href="#projects/detail/${encodeURIComponent(g.project)}/resources" data-env-owner="${i}">${label}</a>`:label;
       const source=versions.length?'挂载制品'+versions.map(envOrigin).join(''):g.tree?'工作树线索<small>'+esc(g.tree)+'</small>':'暂无版本证据';
       return `<tr><td><strong>${esc(name(g))}</strong><small>${db?esc(g.name):owner}</small></td>
         <td>${db?esc(c.db)+'<small>'+owner+'</small>'+this.groupBranch(g,versions):source}</td>
@@ -177,10 +223,10 @@ class EnvironmentInventory extends HTMLElement{
       return;
     }
     this.limits=[Math.min(6,c.cpu),Math.min(16,c.ram),Math.min(100,c.disk),this.project?3:8];
-    this.innerHTML=header+`<p class="env-summary">${this.project?'仅试算本项目，单项目最多 3 套':'试算全机新增环境，最多 8 套'}。同一分支两个执行器各用独立环境时，选 2 套。</p>
+    this.innerHTML=header+`<p class="env-summary">${this.project?'本项目按最多 3 套试算':'全机按最多 8 套试算'}。以下是预估预算，不代表实际消耗或硬性上限。</p>
       <div class="env-total" role="status"></div>
       <div class="env-sizes">${envProfiles.map(([label,cpu,ram,disk],i)=>`<label><span><strong>${label}</strong>
-        <small>每套 ${cpu} 核 · ${ram} GiB 内存 · ${disk} GiB 磁盘</small></span><span data-left></span>
+        <small>每套预算 ${cpu} 核 · ${ram} GiB 内存 · ${disk} GiB 磁盘</small></span><span data-left></span>
         <select data-plan="${i}" aria-label="${label}计划数量">${Array.from({length:9},(_,k)=>`<option value="${k}" ${this.plan[i]===k?'selected':''}>${k} 套</option>`).join('')}</select></label>`).join('')}</div>
       <div class="env-plans"></div>
       <div class="env-bar"><span class="muted">仅模拟，不会创建环境或预留资源。</span><button data-reset-plan>清空试算</button></div>

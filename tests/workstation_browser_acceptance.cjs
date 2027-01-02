@@ -63,7 +63,8 @@ for(const w of [1440,390,320]){
  if(path==='/api/resources/environments'){
    assert.equal(req.method(),'GET');
    const at=Date.now()/1000;
-   return route.fulfill({json:{at,groups:[],registry:true,capacity:{at,cpu:6,ram:16,disk:100}}});
+   const groups=[{project:'court',name:'court',title:'Court',items:[{name:'api',state:'running',service:'api',release:{branch:'preview-01',revision:'working@1234567890'}}]}];
+   return route.fulfill({json:{at,groups,registry:true,capacity:{at,cpu:6,ram:16,disk:100}}});
  }
  if(path.endsWith('/aliases'))writes++;
  if(path==='/api/resources/workstation'&&u.searchParams.get('project')==='Court'&&failDetail){
@@ -94,7 +95,7 @@ for(const w of [1440,390,320]){
  });
  await p.goto('http://workstation.test/#workstation');
  await wait('#station-queue');
- assert.deepEqual(await $('[data-nav-group=workstation] [data-tab]').evaluateAll(list=>list.map(b=>b.dataset.tab)),['workstation','temporary','source-protection']);
+ assert.deepEqual(await $('#workspace-navigation [data-tab]').evaluateAll(list=>list.map(b=>b.dataset.tab)),['projects','resources']);
  assert.deepEqual(await $('.station [role=tab] span').allTextContents(),['任务队列','资源用量','调度设置']);
  assert.equal(await $('#station-queue').isVisible(),false);
  await click('[data-queue-filters]');await wait('#station-queue:visible');
@@ -131,7 +132,7 @@ for(const w of [1440,390,320]){
  assert.equal(await $('.ws-detail dd').nth(1).innerText(),sourceId);
  assert.equal(await $('.station-actions a').getAttribute('href'),'#temporary/report/'+sourceId);
  await layout('task-detail');
- await click('a[href="#workstation/queue"]');await wait('#station-queue');assert.match(await pager(), /8 \/ 8/);
+ await click('.station a[href="#workstation/queue"]');await wait('#station-queue');assert.match(await pager(), /8 \/ 8/);
  await $('[data-station-size]').selectOption('50');await wait('#station-queue');assert.equal(await $('.station tbody tr').count(),50);
  await click('.ws-choose summary');await layout('multiselect');
  await $('[name=project][value=craft]').check();await $('[name=project][value=court]').check();await click('[data-choose-done]');
@@ -160,7 +161,8 @@ for(const w of [1440,390,320]){
  assert.equal(await $('#station-queue').evaluate(form=>form.checkValidity()),false);
  await click('[data-station-reset]');await wait('#station-queue');assert.match(await pager(),/共 152 项/);
  await p.evaluate(()=>location.hash='service-hub/projects');
- await wait('[data-pc-filter="list"]');assert.ok(p.url().endsWith('#projects'));
+ await wait('#project-court');assert.ok(p.url().endsWith('#projects'));
+ await click('#view-projects-overview');await wait('[data-pc-filter="list"]');
  await layout('project-overview');
  await click('[data-pc-filter="list"]');await wait('#project-court');
  // A cross-page selection must include compliant trees and exclude main checkouts.
@@ -185,9 +187,12 @@ for(const w of [1440,390,320]){
  },null);
  const projectPager=()=>$('.pc-pager span').allTextContents();
  if(w<=390){
+   assert.equal(await $('#pg-team').isVisible(),false);
+   await click('[data-pc-options]');
    const group=await $('#pg-team').boundingBox(),state=await $('#pc-level').boundingBox();
    assert.equal(group.y,state.y);assert.equal(group.height,state.height);
    assert.ok(group.x+group.width<state.x);
+   await click('[data-pc-options]');
    assert.ok(await $('.pc-pager-top').evaluate(bar=>bar.scrollWidth<=bar.clientWidth));
  }
  assert.deepEqual(await projectPager(),Array(2).fill('共 13 个项目 · 1 / 2 页'));
@@ -287,12 +292,13 @@ for(const w of [1440,390,320]){
  const targets={identity:'summary',directory:'source',protection:'source/protection',runtime:'services'};
  async function checkDestination(project,key,state){
    const route=targets[key];
-   const tab=route.split('/')[0];
+   const tab=key==='runtime'?'resources':route;
    await wait('.pc-sections [aria-current=page][href$="/'+tab+'"]');
    assert.ok(p.url().endsWith('#projects/detail/'+project+'/'+route),p.url());
    assert.equal(await $('#pc-'+key+' .pc-heading .pc-state').innerText(),state);
    assert.equal(await $('.pc-summary-checks,.pc-check-view,#project-catalog [data-check]').count(),0);
    assert.equal(await $('#project-catalog [href^="#source-protection/"]').count(),0);
+   if(key==='protection')assert.equal(await $('#pc-directory').count(),0);
    if(key==='protection')await p.waitForFunction(()=>document.activeElement.id==='pc-protection');
  }
  for(const key of Object.keys(targets)){
@@ -731,7 +737,17 @@ for(const w of [1440,390,320]){
  await wait('#pc-identity');
  assert.doesNotMatch(await $('#pc-identity').innerText(),/任务标识|同名任务/);
  await click('.pc-sections [href$="/resources"]');await wait('xd-inventory[view=environments]');
- await wait('xd-inventory .empty');
+ await wait('xd-inventory [data-inspect]');
+ assert.match(await $('.env-results').innerText(),/preview-01/);
+ await click('.pc-sections [href$="/source/protection"]');
+ await click('[href$="/protection/instances"]');await wait('.pc-check .pc-note');
+ if(w<=720)await click('#sync-nav-toggle');
+ await click('#workspace-navigation [data-tab=resources]');
+ await click('#view-resources-environments');await wait('[data-env-owner]');
+ await $('.env-filter input').fill('preview-01');await click('[data-env-owner]');
+ await wait('.pc-back[href="#resources/environments"]');await click('.pc-back');
+ await wait('[data-env-owner]');assert.equal(await $('.env-filter input').inputValue(),'preview-01');
+ await click('[data-env-owner]');await wait('.env-tabs');
  await click('.env-tabs [href$="/capacity"]');await wait('[data-plan="2"]');
  await $('[data-plan="2"]').selectOption('2');
  await click('.env-plans summary');

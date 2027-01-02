@@ -3,7 +3,7 @@
 const projectLevels={critical:'异常',attention:'待整改',unknown:'待核实',ok:'正常',disabled:'未启用'};
 const projectKinds={plugin:'插件',source:'源码项目',external:'自行部署',binary:'二进制',image:'容器镜像'};
 const projectCategories={path:'目录位置',shared:'共用目录',identity:'项目身份',group:'未分组',connection:'入口连接',backup:'源码保护',resources:'目录问题'};
-const projectSections={summary:'项目概况',source:'源码与目录',services:'服务与入口',resources:'开发与资源',followup:'跟进记录'};
+const projectSections={summary:'项目体检',resources:'分支与实例',source:'源码与目录','source/protection':'备份与恢复',followup:'记录'};
 const projectDefaults=()=>({q:'',level:'',type:'',page:1});
 let projectUI;
 function resetProjectCenter(){
@@ -304,13 +304,14 @@ function pcFilters(data,view){
   const list=view==='list', f=projectUI[view], org=data.identity?.org;
   const tags=[...new Set(Object.values(org?.tags||{}).flat())].sort();
   const field=(key,title,items)=>`<label>${title}<select data-pc-field="${key}" id="pc-${key}">${pgOptions({'':'全部',...items},f[key])}</select></label>`;
-  return `<form class="pc-filters" id="pc-filters">
+  const filtered=!!(f.type||f.level||list&&(groupUI.team||groupUI.tag));
+  return `<form class="pc-filters" id="pc-filters" data-options="${!!f.options}">
     <label>搜索项目<input id="pc-search" type="search" placeholder="名称、标识、目录或域名" value="${esc(f.draft??f.q)}"></label>
     ${list?groupPicker('pg-team',org,groupUI.team):''}
     ${field('level',list?'综合状态':'问题状态',projectLevels)}
     ${field('type',list?'项目类型':'问题类型',list?projectKinds:projectCategories)}
     ${list&&tags.length?`<label>标签<select id="pg-tag"><option value="">全部</option>${pgOptions(Object.fromEntries(tags.map(t=>[t,t])),groupUI.tag)}</select></label>`:''}
-    <div class="pc-actions"><button class="primary">查询</button><button type="button" data-pc-reset>重置</button></div>
+    <div class="pc-actions"><button class="primary">查询</button><button type="button" data-pc-options aria-expanded="${!!f.options}">${f.options?'收起':filtered?'已筛选':'筛选'}</button><button type="button" data-pc-reset>重置</button></div>
   </form>`;
 }
 function pcPage(items,f,draw,action=''){
@@ -357,6 +358,7 @@ function pcListRows(data,page,models){
       ${collapsed?'':rows.map(m=>`<article class="pc-row pc-list-row">
         <div class="pc-title"><strong>${pcLink(m.p,'summary',m.p.name)}</strong>
         <small>${esc(m.id)} · ${esc(projectKinds[m.kind]||'待核对')}${m.enabled?'':' · 未启用'}</small>
+        <xd-running project="${esc(m.id)}"></xd-running>
         ${(data.identity?.org?.tags[m.id]||[]).map(tag=>badge(tag)).join('')}</div>
         ${m.checks.map(c=>pcStatusLink(m,c)).join('')}
         <div class="pc-actions">${pcLink(m.p,'summary','详情',`class="pc-button" id="project-${esc(m.id)}"`)}${pcTools(data,m)}</div>
@@ -759,7 +761,20 @@ function pcSource(data,m){
   const notes=c.problems.filter(i=>i.category==='shared'||i.task==='inventory'||(i.task==='path'&&m.location.naming&&!m.location.linked&&i.level==='unknown'));
   return `<section id="pc-directory" class="pc-check">${pcCheckHeading(m,c,times)}
     ${notes.map(i=>`<div class="pc-explanation">${esc(i.title)}。${esc(i.explain)}${pcOwnerNote(m,i.task)}</div>`).join('')}
-    ${pcFields(rows)}</section>`+pcProtection(data,m);
+    ${pcFields(rows)}</section>`;
+}
+function pcBackups(data,m){
+  const links=pcLink(m.p,'source/protection','源码快照',location.hash.endsWith('/instances')?'':'aria-current="page"')+
+    pcLink(m.p,'source/protection/instances','实例备份',location.hash.endsWith('/instances')?'aria-current="page"':'');
+  const nav=`<div class="env-tabs">${links}</div>`;
+  if(!location.hash.endsWith('/instances'))return nav+pcProtection(data,m);
+  const hasTargets=instanceList.length>0;
+  return nav+`<section class="pc-check"><div class="pc-heading"><strong>实例备份与计划</strong></div>
+    <p class="pc-note">${hasTargets?'请按部署登记核对目标实例。项目目录匹配无法证明备份归属。':
+      '当前控制台没有已接入实例备份的目标。源码快照不包含实例数据库、缓存和运行配置。'}</p>
+    ${hasTargets||backupData.backups?.length?'<div class="env-tabs"><a href="#backups">全部实例备份记录 →</a>'+
+      (hasTargets?'<a href="#backup-plans">查看实例计划 →</a>':'')+'</div>':''}
+    </section>`;
 }
 function pcServices(data,m){
   const services=[...new Set(m.p.bound_services||[])];
@@ -867,10 +882,23 @@ function pcOpenJobs(id,label,trigger){
 
 function pcResources(data,m){
   const a=data.assessment,t=m.tasks,id=esc(m.id);
-  const sections={environments:'运行实例',databases:'数据库与缓存',capacity:'调试容量',jobs:'任务与构建'};
-  const part=location.hash.split('/')[4],view=Object.hasOwn(sections,part)?part:'environments';
-  const nav=`<nav class="env-tabs" aria-label="开发与资源">${Object.entries(sections).map(([key,label])=>
-    pcLink(m.p,'resources/'+key,label+(key==='jobs'&&m.hints.length?' · 待确认':''),key===view?'aria-current="page"':'')).join('')}</nav>`;
+  const sections={environments:'运行实例',services:'服务与入口',databases:'数据库与缓存',capacity:'容量试算',jobs:'任务与构建'};
+  const parts=location.hash.split('/'),part=parts[3]==='services'?'services':parts[4];
+  const view=Object.hasOwn(sections,part)?part:'environments';
+  const nav=`<nav class="env-tabs" aria-label="分支与实例">${Object.entries(sections).map(([key,label])=>
+    pcLink(m.p,key==='services'?key:'resources/'+key,label+(key==='jobs'&&m.hints.length?' · 待确认':''),key===view?'aria-current="page"':'')).join('')}</nav>`;
+  if(view==='services')return nav+pcServices(data,m);
+  if(view==='environments'){
+    const trees=m.backup?.trees||[];
+    const main=trees.find(tree=>tree.main);
+    const sites=m.sites.filter(site=>site.enabled);
+    const applied=data.gateway?.runtime_verified&&data.gateway.fingerprint===data.gateway.applied_fingerprint;
+    return nav+`<div class="pc-runtime-context">
+      ${main?`<span>主仓检出 <strong>${esc(main.branch||'分离 HEAD')}</strong></span>`:''}
+      ${sites.length?`<span>项目入口　${sites.map(site=>hubEntry(site,data,applied)).join('、')}</span>`:''}
+      ${trees.length?pcLink(m.p,'source','查看 '+trees.length+' 棵工作树 →'):''}
+    </div><xd-inventory view="environments" project="${id}"></xd-inventory>`;
+  }
   if(view!=='jobs'){
     const branches=(m.backup?.trees||[]).filter(t=>t.branch).map(t=>`<option value="${esc(t.branch)}"></option>`);
     return nav+`<datalist id="env-branches">${branches.join('')}</datalist><xd-inventory view="${view}" project="${id}"></xd-inventory>`;
@@ -897,12 +925,13 @@ function pcDetail(data,models){
   const back=`<a class="pc-back" href="${esc(from?.href||'#projects/list')}">← 返回${esc(from?.title||'项目列表')}</a>`;
   if(!m)return pcNotices(data,back)+'<p class="empty">未找到该项目，请重新核对项目登记。</p>';
   const oldCheck=key==='summary'?pcDimensions.find(c=>c.key===legacy):null;
-  const active=oldCheck?oldCheck.route.split('/')[0]:Object.hasOwn(projectSections,key)?key:'summary';
+  const route=oldCheck?.route||(key==='source'&&legacy==='protection'?'source/protection':key);
+  const active=route==='services'?'resources':Object.hasOwn(projectSections,route)?route:'summary';
   if(key==='health'||oldCheck)history.replaceState(history.state,'',`#projects/detail/${id}/${oldCheck?.route||'summary'}`);
-  const pending=m.hints.reduce((n,h)=>n+h.total,0);
+
   const tabs=Object.entries(projectSections).map(([k,title])=>
-    pcLink(m.p,k,k==='resources'&&pending?title+' · '+pending+' 项待确认':title,k===active?'aria-current="page"':'')).join('');
-  const section={summary:pcSummary,source:pcSource,services:pcServices,resources:pcResources,followup:projectProgress};
+    pcLink(m.p,k,title,k===active?'aria-current="page"':'')).join('');
+  const section={summary:pcSummary,source:pcSource,'source/protection':pcBackups,resources:pcResources,followup:projectProgress};
   const identity=`<span class="pc-identity"><span>${esc(m.id)}</span><span>${esc(projectKinds[m.kind]||'待核对')}</span><span>${esc(m.workspace)}</span>
     ${pgButton('assign',m.group==='_none'?'分配工作区':'调整归属',m.id,!data.operations_enabled||!data.identity?.org)}</span>`;
   return pcNotices(data,back)+panel(`<span id="pc-detail-title" tabindex="-1">${esc(m.p.name)}</span>${m.enabled?'':' '+pcBadge('disabled')}`,identity,
@@ -1168,6 +1197,13 @@ document.addEventListener('click',event=>{
   if('pcTrees' in d||'pcRuntime' in d)return pcReviewPicker(serviceHubUI.data,el);
   if(d.pcCopy)return projectPrompt(d.pcCopy,el);
   if(d.pcPrompt)return projectPrompt(d.pcPrompt,el);
+  if('pcOptions' in d){
+    const f=projectUI[view];
+    f.options=!f.options;
+    renderServiceHubPage();
+    document.querySelector('[data-pc-options]')?.focus({preventScroll:true});
+    return;
+  }
   if('pcReset' in d)resetProjectFilters(view);
   else if(d.pcPage){
     projectUI[view].page+=Number(d.pcPage);

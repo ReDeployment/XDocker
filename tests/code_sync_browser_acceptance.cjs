@@ -33,7 +33,7 @@ async function compactSourceLayout(width,height){
  })()`);
  assert(layout.statusHidden&&layout.noDuplicate&&layout.inView&&layout.fits,JSON.stringify({width,height,...layout}));
  if(width<=720){
-  await click('#sync-nav-toggle');assert(await evaluate(`document.querySelector('#workspace-navigation [data-tab="code-sync"]').offsetHeight>0`));
+  await click('#sync-nav-toggle');assert(await evaluate(`document.querySelector('#workspace-navigation [data-tab="projects"].active').offsetHeight>0`));
   await click('#sync-nav-toggle');assert(await evaluate(`!document.querySelector('#workspace-navigation').offsetHeight`));
  }
  await click('#sync-status-toggle');
