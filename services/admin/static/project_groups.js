@@ -102,6 +102,7 @@ function renderProjectSection(body,alerts){
   const open=[...document.querySelectorAll('.project-center details[open][id]')].map(el=>el.id);
   groupUI.html=html;
   $('content').innerHTML=html;
+  placeWorkspaceTabs();
   for(const id of open)if($(id))$(id).open=true;
   if(focus&&$(focus)?.closest('.project-center'))$(focus).focus({preventScroll:true});
   projectFocus();

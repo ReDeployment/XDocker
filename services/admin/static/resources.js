@@ -88,6 +88,7 @@ function renderResourcesPage(){
  const inventory=['environments','databases','capacity'].includes(view);
  if(inventory)body=`<xd-inventory view="${view}"></xd-inventory>`;
  $('content').innerHTML='<div class="resource-workspace">'+(inventory?'':top)+verticalTabs('resources','设备资源分区',tabs,view,body)+'</div>';
+ placeWorkspaceTabs();
  renderStorageDialog();
  if(resourcesUI.lastView!==view){$(`view-resources-${view}`)?.scrollIntoView({block:'nearest',inline:'nearest'});resourcesUI.lastView=view;}
  const nav=document.querySelector('.resource-workspace [role=tablist]'),active=$(`view-resources-${view}`);

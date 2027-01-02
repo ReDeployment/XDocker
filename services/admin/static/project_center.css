@@ -104,6 +104,10 @@
 #project-catalog .pc-detail-nav a:not([aria-current]){color:#465d7e}
 .pc-detail-nav a:hover{background:#f4f7fd}
 .pc-detail-pane{min-width:0}
+.pc-host-check{padding:0 var(--pc-pad) 14px;font-size:13px}
+.pc-services{padding:0 var(--pc-pad) 16px;font-size:14px;overflow-wrap:anywhere}
+.pc-services .actions{gap:8px}
+#project-catalog .pc-services .actions button{padding:8px 12px;font-size:13px}
 .pc-detail-pane>xd-inventory{border:none;border-radius:0}
 .pc-detail-pane>.pc-runtime-context{padding:12px 18px;border-bottom:1px solid var(--line)}
 .pc-detail-pane .env-filter input{margin:0}

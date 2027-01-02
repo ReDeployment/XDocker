@@ -28,7 +28,7 @@ async function main(){
  await until(`document.querySelector('#login-form')&&typeof renderResourcesPage==='function'`);
  await evaluate(`document.querySelector('#token').value=${JSON.stringify(info.fixture_token)};document.querySelector('#login-form').requestSubmit(document.querySelector('#login-form button[type=submit]'))`);
  await until(`resourcesUI.data?.report&&document.querySelector('.resource-kpis')`);
- assert(await evaluate(`(()=>{const b=document.querySelectorAll('.resource-workspace [role=tab]');return b[1].getBoundingClientRect().top>b[0].getBoundingClientRect().bottom})()`));
+ assert(await evaluate(`(()=>{const b=document.querySelectorAll('#workspace-navigation [role=tab]');return b.length>1&&!document.querySelector('.resource-workspace [role=tablist]')&&b[0].id==='view-resources-overview'&&b[1].getBoundingClientRect().top>b[0].getBoundingClientRect().bottom})()`));
  assert.equal(await evaluate(`document.querySelectorAll('.resource-workspace [role=tabpanel]').length`),1);await shot('desktop-overview');
  assert(await evaluate(`document.querySelector('.resource-kpis').textContent.includes('GPU')`));
  await click('[data-resource-gpu-view]');await until(`location.hash==='#resources/gpu'&&document.querySelector('.resource-gpu-name')`);

@@ -60,6 +60,7 @@ for(const w of [1440,390,320]){
  const req=route.request(),u=new URL(req.url()),path=u.pathname;
  if(path==='/')return route.fulfill({path:staticPath+'index.html'});
  if(path.startsWith('/assets/'))return route.fulfill({path:staticPath+path.slice(8)});
+ if(path==='/api/preflight')return route.fulfill({json:{items:[]}});
  if(path==='/api/resources/environments'){
    assert.equal(req.method(),'GET');
    const at=Date.now()/1000;
@@ -163,6 +164,9 @@ for(const w of [1440,390,320]){
  await p.evaluate(()=>location.hash='service-hub/projects');
  await wait('#project-court');assert.ok(p.url().endsWith('#projects'));
  await click('#view-projects-overview');await wait('[data-pc-filter="list"]');
+ assert.equal(await $('#view-projects-list').count(),1);
+ assert.equal(await $('#view-projects-list').evaluate(el=>!!el.closest('.sidebar')),w>720);
+ if(w>720)assert.ok(await p.evaluate(()=>document.querySelector('.sidebar').getBoundingClientRect().right<=document.querySelector('.workspace').getBoundingClientRect().left));
  await layout('project-overview');
  await click('[data-pc-filter="list"]');await wait('#project-court');
  // A cross-page selection must include compliant trees and exclude main checkouts.
@@ -736,6 +740,22 @@ for(const w of [1440,390,320]){
  await p.goto('http://workstation.test/?ownership=1#projects/detail/court/summary/identity');
  await wait('#pc-identity');
  assert.doesNotMatch(await $('#pc-identity').innerText(),/任务标识|同名任务/);
+ await click('[data-pc-host-check]');await wait('#view-preflight-overview');
+ await click('.pc-back');await wait('#pc-identity');
+ assert.ok(await p.evaluate(()=>{
+   const previous=snapshot,backups=backupData;
+   try{
+     const item={name:'court-api',service:'api'},group={name:'court'};
+     const target={...item,id:'log-target',project:group.name};
+     snapshot={container_inventory_available:true,log_services:[target]};
+     if(!envLogButton(group,item).includes('log-target')||envLogButton({name:'other'},item)||envLogButton({...group,conflict:true},item))return false;
+     snapshot.log_services.push({...target,id:'duplicate'});
+     if(envLogButton(group,item))return false;
+     backupData={instances:['court-a','court-b'],backups:[],application_centers:[]};
+     const html=deploymentBackups('court-a');
+     return html.includes('court-a')&&!html.includes('court-b');
+   }finally{snapshot=previous;backupData=backups;}
+ }));
  await click('.pc-sections [href$="/resources"]');await wait('xd-inventory[view=environments]');
  await wait('xd-inventory [data-inspect]');
  assert.match(await $('.env-results').innerText(),/preview-01/);
@@ -759,6 +779,11 @@ for(const w of [1440,390,320]){
  if(w<=720)await click('#sync-nav-toggle');
  await click('#workspace-navigation [data-tab=resources]');
  await click('#view-resources-environments');await wait('[data-env-owner]');
+ assert.equal(await $('#view-resources-environments').count(),1);
+ assert.equal(await $('#view-resources-environments').evaluate(el=>!!el.closest('.sidebar')),w>720);
+ assert.equal(await $('#console-tools-list a[href="#services/logs"]').count(),0);
+ assert.ok(await $('xd-inventory .env-bar a[href^="#services/"]').isVisible());
+ await layout('resource navigation');
  await $('.env-filter input').fill('preview-01');await click('[data-env-owner]');
  await wait('.pc-back[href="#resources/environments"]');await click('.pc-back');
  await wait('[data-env-owner]');assert.equal(await $('.env-filter input').inputValue(),'preview-01');

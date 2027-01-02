@@ -25,12 +25,18 @@ function envStatus(items){
   if(n)return badge('部分运行','warn');
   return items.every(c=>['exited','dead','created'].includes(c.state))?badge('未运行'):badge('状态待核实','warn');
 }
+function envLogButton(group,item){
+  // Only the snapshot allowlist supplies log targets. Never turn an inventory name into an id.
+  if(group.conflict||!item.service||!snapshot?.container_inventory_available)return '';
+  const matches=(snapshot.log_services||[]).filter(c=>c.project===group.name&&c.name===item.name&&c.service===item.service);
+  return matches.length===1?`<button data-container-log="${esc(matches[0].id)}">查看日志</button>`:'';
+}
 function envDetails(group){
   const dialog=$('detail-dialog');
   $('detail-title').textContent=group.name;
   $('detail-content').innerHTML=`<div class="env-detail">
     <p>${esc(group.title||'项目待核实')} · ${group.items.length} 个容器。停止状态不代表可以回收。</p>
-    ${group.items.map(c=>`<article><strong>${esc(c.name)}</strong> ${envStatus([c])}
+    ${group.items.map(c=>`<article><strong>${esc(c.name)}</strong> ${envStatus([c])} ${envLogButton(group,c)}
       <p>${esc(c.db||c.service||'独立容器')} · ${esc(c.state)} · 内存 ${envUsage([c])}</p>
       ${c.release?`<p>当前挂载制品${envOrigin(c)}${c.release.revision.startsWith('working@')?'工作区快照，提交号仅代表基线。':''}
       <small>构建任务 ${esc(c.release.job_id||'无记录')}</small><small>快照摘要 ${esc(c.release.source_sha256||'无记录')}</small></p>`:''}
@@ -78,7 +84,7 @@ class EnvironmentInventory extends HTMLElement{
     this.project=this.getAttribute('project')||'';
     this.key=this.project+'/'+this.view;
     const s=inventoryState;
-    if(!s.filters.has(this.key))s.filters.set(this.key,{q:'',filter:'',sort:'status',page:1});
+    if(!s.filters.has(this.key))s.filters.set(this.key,{q:'',filter:'',sort:this.project?'status':'memory',page:1});
     this.filters=s.filters.get(this.key);
     this.onclick=e=>{
       const owner=e.target.closest('[data-env-owner]');
@@ -154,8 +160,10 @@ class EnvironmentInventory extends HTMLElement{
   }
   render(){
     const db=this.view==='databases',cap=this.view==='capacity';
-    const title=cap?'调试容量':db?'数据库与缓存':'运行实例';
-    const header=`<div class="env-bar"><h3>${title}</h3><span class="muted">${date(this.data.at*1000)}</span><button data-refresh>刷新资源</button></div>`;
+    const title=cap?'容量试算':db?'数据库与缓存':this.project?'运行实例':'实例占用';
+    const logs=!this.project&&this.view==='environments'&&snapshot?
+      (snapshot.runtime_mode==='native'?'<a href="#services/logs">容器日志</a>':'<a href="#services/operations">容器操作与日志</a>'):'';
+    const header=`<div class="env-bar"><h3>${title}</h3><span class="muted">${date(this.data.at*1000)}</span>${logs}<button data-refresh>刷新资源</button></div>`;
     if(cap){this.capacity(header);return;}
     const groups=this.data.groups.filter(g=>!this.project||g.project===this.project);
     const items=groups.flatMap(g=>g.items).filter(c=>!db||c.db);
@@ -198,7 +206,7 @@ class EnvironmentInventory extends HTMLElement{
       const c=g.items[0],versions=(g.components||g.items).filter(x=>x.release);
       const label=esc(g.title||(g.conflict?'归属冲突':'项目待核实'));
       const owner=!this.project&&g.project&&!g.conflict?
-        `<a href="#projects/detail/${encodeURIComponent(g.project)}/resources" data-env-owner="${i}">${label}</a>`:label;
+        `<a href="#projects/detail/${encodeURIComponent(g.project)}/resources${db?'/databases':''}" data-env-owner="${i}">${label}</a>`:label;
       const source=versions.length?'挂载制品'+versions.map(envOrigin).join(''):g.tree?'工作树线索<small>'+esc(g.tree)+'</small>':'暂无版本证据';
       return `<tr><td><strong>${esc(name(g))}</strong><small>${db?esc(g.name):owner}</small></td>
         <td>${db?esc(c.db)+'<small>'+owner+'</small>'+this.groupBranch(g,versions):source}</td>

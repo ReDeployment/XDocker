@@ -260,6 +260,9 @@ async function main(){
       const r=e.getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=innerWidth+1;
     });
   })()`),'Project and connection check must fit at '+width);
+  await until("document.querySelector('#pc-runtime [data-service-project=padelu]')?.textContent.includes('已发现 · 待授权')");
+  assert.equal(await evaluate("document.querySelectorAll('#pc-runtime [data-service-project]').length"),1);
+  assert(await evaluate("!!document.querySelector('#pc-runtime [data-hub-entry=padelu]') && !document.querySelector('#pc-runtime [data-hub-batch-grant]')"));
   await shot(width===390?'mobile-project-detail':'desktop-project-detail');
   assert(await evaluate(`(()=>{
     const project=serviceHubUI.data.projects.find(p=>p.id==='padelu');
@@ -328,8 +331,11 @@ async function main(){
   await click('a[href="#services/logs"]');
   await until("document.querySelector('.container-log-row')?.textContent.includes('demo / gateway')");
   await evaluate("location.hash='services'");
-  await until("document.querySelector('#view-services-operations')?.getAttribute('aria-selected')==='true'");
-  await click('[data-view="services"][data-view-tab="logs"]');
+  await until("location.hash==='#services'&&!document.querySelector('#view-services-operations')");
+  assert.equal(await evaluate("document.querySelectorAll('.container-log-row').length>0"),true);
+  await evaluate("location.hash='services/operations'");
+  await until("location.hash==='#service-hub/services'&&!!document.querySelector('#view-service-hub-services')");
+  await evaluate("location.hash='services/logs'");
   await until("document.querySelector('.container-log-row')?.textContent.includes('demo / gateway')");
   assert.equal(await evaluate("document.documentElement.scrollWidth<=innerWidth+2"),true);
   await click('.container-log-row [data-container-log]');
@@ -349,7 +355,7 @@ async function main(){
   await click('#detail-content [data-container-log]');
   await until("document.querySelector('#detail-content pre')?.textContent.includes('fixture log')");
   await click('#close-detail');
-  assert(await evaluate("document.querySelector('#view-services-logs').getAttribute('aria-selected')==='true'"));
+  assert(await evaluate("location.hash==='#services/logs'&&document.querySelector('#page-title').textContent==='容器日志'&&!!document.querySelector('.container-log-row')&&!document.querySelector('#view-services-logs')"));
   await shot(width===390?'mobile-container-logs':'desktop-container-logs');
  }
  await hubPage('services');
