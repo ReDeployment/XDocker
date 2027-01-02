@@ -739,8 +739,23 @@ for(const w of [1440,390,320]){
  await click('.pc-sections [href$="/resources"]');await wait('xd-inventory[view=environments]');
  await wait('xd-inventory [data-inspect]');
  assert.match(await $('.env-results').innerText(),/preview-01/);
+ async function checkProjectPane(){
+   const bounds=await p.evaluate(()=>{
+     const box=s=>document.querySelector(s).getBoundingClientRect();
+     const nav=box('.pc-detail-nav'),current=box('.pc-detail-nav [aria-current]'),pane=box('.pc-detail-pane');
+     return {visible:current.left>=nav.left-1&&current.right<=nav.right+1,
+       side:nav.right<=pane.left&&nav.top===pane.top&&nav.width<=200,
+       strip:nav.height<=64&&nav.bottom<=pane.top};
+   });
+   assert.ok(bounds.visible && (w>760?bounds.side:bounds.strip),JSON.stringify(bounds));
+ }
+ await checkProjectPane();
+ const filters=await $('.pc-detail-pane .env-filter select').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top));
+ assert.equal(filters[0],filters[1]);
+ assert.ok(await $('.env-results tbody tr').first().evaluate(el=>el.getBoundingClientRect().top+scrollY<innerHeight));
+ await click('.pc-detail-nav [href$="/services"]');await wait('#pc-runtime');await checkProjectPane();
  await click('.pc-sections [href$="/source/protection"]');
- await click('[href$="/protection/instances"]');await wait('.pc-check .pc-note');
+ await click('[href$="/protection/instances"]');await wait('.pc-check .pc-note');await checkProjectPane();
  if(w<=720)await click('#sync-nav-toggle');
  await click('#workspace-navigation [data-tab=resources]');
  await click('#view-resources-environments');await wait('[data-env-owner]');
@@ -755,12 +770,12 @@ for(const w of [1440,390,320]){
  assert.equal(await branches.count(),2);
  await branches.first().fill('develop');await branches.last().fill('develop');
  await $('[data-slot="2-0-owner"]').fill('A');await $('[data-slot="2-1-owner"]').fill('B');
- await click('.env-tabs [href$="/databases"]');await wait('xd-inventory[view=databases] .empty');
- await click('.env-tabs [href$="/capacity"]');await wait('[data-slot="2-1-owner"]');
+ await click('.env-tabs [href$="/databases"]');await wait('xd-inventory[view=databases] .empty');await checkProjectPane();
+ await click('.env-tabs [href$="/capacity"]');await wait('[data-slot="2-1-owner"]');await checkProjectPane();
  assert.equal(await $('[data-slot="2-1-owner"]').inputValue(),'B');
  await $('[data-plan="2"]').selectOption('4');await wait('.env-total .warn');
  await click('[data-reset-plan]');assert.equal(await branches.count(),0);
- await click('.env-tabs [href$="/jobs"]');await wait('[data-pc-jobs]');
+ await click('.env-tabs [href$="/jobs"]');await wait('[data-pc-jobs]');await checkProjectPane();
  assert.equal(await $('[data-pc-directory]').count(),0);
  assert.match(await $('.pc-job-hint').innerText(),/1 项.*Court/);
  await click('[data-pc-jobs]');await wait('.pc-jobs button');

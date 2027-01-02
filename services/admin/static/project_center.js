@@ -33,6 +33,12 @@ function carryAssessment(data,old,requested){
 function projectFocus(){
   // The initial loading screen must not consume a detail deep link.
   if(moduleViews.projects==='detail'&&!$('pc-detail-title'))return;
+  // Reveal the current link after deep links and re-renders without scrolling the page.
+  const nav=document.querySelector('#project-catalog .pc-detail-nav');
+  if(nav&&nav.scrollWidth>nav.clientWidth){
+    const active=nav.querySelector('[aria-current]').getBoundingClientRect(),box=nav.getBoundingClientRect();
+    if(active.left<box.left||active.right>box.right)nav.scrollLeft+=(active.left+active.right-box.left-box.right)/2;
+  }
   if(projectUI.route===location.hash)return;
   const sameProject=projectUI.route.split('/').slice(0,3).join('/')===location.hash.split('/').slice(0,3).join('/');
   projectUI.route=location.hash;
@@ -244,24 +250,24 @@ function pcAdd(data){
 function pcRefresh(){
   return `<button data-pc-check="*" ${projectUI.checking?'disabled':''}>${projectUI.checking?'体检中…':'重新体检'}</button>`;
 }
-function pcNotices(data,back=''){
+function pcNotices(data,detail=false){
   const a=data.assessment, b=a?.backup;
   const notes=[];
   const add=(title,detail,link)=>notes.push({title,detail,link});
-  const backupPage=back?null:'#source-protection/overview';
+  const backupPage=detail?null:'#source-protection/overview';
   if(!a)add('体检数据未加载','请点击页头的刷新按钮重试。');
   else{
     if(!a.tasks)add('任务记录未加载','暂时无法核对任务归属，请刷新重试。');
-    if(!a.directory)add('目录报告待更新','请在「目录体检与清理」更新盘点后重新体检。',back?null:'#temporary/report');
-    if(!b||!b.current||!b.enabled)add('备份状态待核实',back?'全局备份状态暂不可用。请刷新重试。':'查看备份配置与最近记录。',backupPage);
-    for(const disk of b?.errors||[])add(disk+' 备份异常','上次整盘备份成功 '+pcTime(b.finished[disk])+(back?'':'，查看备份记录。'),backupPage);
+    if(!a.directory)add('目录报告待更新','请在「目录体检与清理」更新盘点后重新体检。',detail?null:'#temporary/report');
+    if(!b||!b.current||!b.enabled)add('备份状态待核实',detail?'全局备份状态暂不可用。请刷新重试。':'查看备份配置与最近记录。',backupPage);
+    for(const disk of b?.errors||[])add(disk+' 备份异常','上次整盘备份成功 '+pcTime(b.finished[disk])+(detail?'':'，查看备份记录。'),backupPage);
   }
   const alerts=notes.length?`<details class="pc-attention" id="pc-alerts">
     <summary>⚠ ${esc(notes[0].title)}${notes.length>1?' 等 '+notes.length+' 项':''}</summary>
     <div><button type="button" data-pc-close-alert aria-label="关闭提醒详情">×</button>
       ${notes.map(n=>`<p>${notes.length>1?esc(n.title)+' · ':''}${n.link?`<a href="${n.link}">${esc(n.detail)}</a>`:esc(n.detail)}</p>`).join('')}
     </div></details>`:'';
-  return back||alerts?`<div class="pc-top">${back}${alerts}</div>`:'';
+  return detail||!alerts?alerts:`<div class="pc-top">${alerts}</div>`;
 }
 function pcAction(data,m,problem){
   const p=m.p,id=esc(m.id);
@@ -763,18 +769,24 @@ function pcSource(data,m){
     ${notes.map(i=>`<div class="pc-explanation">${esc(i.title)}。${esc(i.explain)}${pcOwnerNote(m,i.task)}</div>`).join('')}
     ${pcFields(rows)}</section>`;
 }
+function pcSplitView(label,links,body){
+  return `<div class="pc-split">
+    <nav class="env-tabs pc-detail-nav" aria-label="${esc(label)}">${links}</nav>
+    <div class="pc-detail-pane">${body}</div>
+  </div>`;
+}
 function pcBackups(data,m){
   const links=pcLink(m.p,'source/protection','源码快照',location.hash.endsWith('/instances')?'':'aria-current="page"')+
     pcLink(m.p,'source/protection/instances','实例备份',location.hash.endsWith('/instances')?'aria-current="page"':'');
-  const nav=`<div class="env-tabs">${links}</div>`;
-  if(!location.hash.endsWith('/instances'))return nav+pcProtection(data,m);
+  const pane=body=>pcSplitView('备份与恢复',links,body);
+  if(!location.hash.endsWith('/instances'))return pane(pcProtection(data,m));
   const hasTargets=instanceList.length>0;
-  return nav+`<section class="pc-check"><div class="pc-heading"><strong>实例备份与计划</strong></div>
+  return pane(`<section class="pc-check"><div class="pc-heading"><strong>实例备份与计划</strong></div>
     <p class="pc-note">${hasTargets?'请按部署登记核对目标实例。项目目录匹配无法证明备份归属。':
       '当前控制台没有已接入实例备份的目标。源码快照不包含实例数据库、缓存和运行配置。'}</p>
     ${hasTargets||backupData.backups?.length?'<div class="env-tabs"><a href="#backups">全部实例备份记录 →</a>'+
       (hasTargets?'<a href="#backup-plans">查看实例计划 →</a>':'')+'</div>':''}
-    </section>`;
+    </section>`);
 }
 function pcServices(data,m){
   const services=[...new Set(m.p.bound_services||[])];
@@ -885,37 +897,38 @@ function pcResources(data,m){
   const sections={environments:'运行实例',services:'服务与入口',databases:'数据库与缓存',capacity:'容量试算',jobs:'任务与构建'};
   const parts=location.hash.split('/'),part=parts[3]==='services'?'services':parts[4];
   const view=Object.hasOwn(sections,part)?part:'environments';
-  const nav=`<nav class="env-tabs" aria-label="分支与实例">${Object.entries(sections).map(([key,label])=>
-    pcLink(m.p,key==='services'?key:'resources/'+key,label+(key==='jobs'&&m.hints.length?' · 待确认':''),key===view?'aria-current="page"':'')).join('')}</nav>`;
-  if(view==='services')return nav+pcServices(data,m);
+  const tabs=Object.entries(sections).map(([key,label])=>
+    pcLink(m.p,key==='services'?key:'resources/'+key,label+(key==='jobs'&&m.hints.length?' · 待确认':''),key===view?'aria-current="page"':'')).join('');
+  const pane=body=>pcSplitView('分支与实例',tabs,body);
+  if(view==='services')return pane(pcServices(data,m));
   if(view==='environments'){
     const trees=m.backup?.trees||[];
     const main=trees.find(tree=>tree.main);
     const sites=m.sites.filter(site=>site.enabled);
     const applied=data.gateway?.runtime_verified&&data.gateway.fingerprint===data.gateway.applied_fingerprint;
-    return nav+`<div class="pc-runtime-context">
+    return pane(`<div class="pc-runtime-context">
       ${main?`<span>主仓检出 <strong>${esc(main.branch||'分离 HEAD')}</strong></span>`:''}
       ${sites.length?`<span>项目入口　${sites.map(site=>hubEntry(site,data,applied)).join('、')}</span>`:''}
       ${trees.length?pcLink(m.p,'source','查看 '+trees.length+' 棵工作树 →'):''}
-    </div><xd-inventory view="environments" project="${id}"></xd-inventory>`;
+    </div><xd-inventory view="environments" project="${id}"></xd-inventory>`);
   }
   if(view!=='jobs'){
     const branches=(m.backup?.trees||[]).filter(t=>t.branch).map(t=>`<option value="${esc(t.branch)}"></option>`);
-    return nav+`<datalist id="env-branches">${branches.join('')}</datalist><xd-inventory view="${view}" project="${id}"></xd-inventory>`;
+    return pane(`<datalist id="env-branches">${branches.join('')}</datalist><xd-inventory view="${view}" project="${id}"></xd-inventory>`);
   }
   const links=(target,title)=>`<a data-station-project="${id}" href="#workstation/${target}">${title} →</a>`;
   const pending=m.hints.map(h=>`<div class="pc-job-hint">
     <div><strong>有 ${h.total} 项任务使用「${esc(h.label)}」上报，尚未计入本项目</strong>
       <small>近 24 小时 · 名称相同，但系统无法判断这些任务是否都属于 ${id}。</small></div>
     <button data-pc-jobs="${id}" data-label="${esc(h.label)}">查看任务明细</button></div>`).join('');
-  return nav+pending+pcFields([
+  return pane(pending+pcFields([
     ['任务调度',`${a?.tasks?`近 24 小时提交 ${t?.total||0} 项，待执行或运行 ${t?.active||0} 项，失败 ${t?.failed||0} 项`:'暂无可用调度记录'}　${links('queue','任务队列')}`],
     ['任务写入',`${t?.measured?stationSize(t.written)+' · 已计量 '+t.measured+' 项':'暂无计量数据'}　${links('history','资源用量')}`],
     ['任务归属',`<div class="pc-actions">已关联名称　${data.identity?m.linked.map(esc).join('、')||'暂无':'暂时无法读取'}
       ${hubButton('管理关联名称',{links:m.id},!data.identity)}</div>
       ${m.ambiguous.map(([label,ids])=>`<small>「${esc(label)}」同时匹配 ${ids.map(esc).join('、')}，需先核对来源。</small>`).join('')}`],
     ['构建策略',`<a data-build-owner="${id}" href="#workstation/projects">核对项目策略 →</a>`],
-    ['项目标签',groupTagAction(data,m.id)]]);
+    ['项目标签',groupTagAction(data,m.id)]]));
 }
 
 function pcDetail(data,models){
@@ -923,7 +936,7 @@ function pcDetail(data,models){
   const m=models.find(row=>row.id===id);
   const from=projectUI.restore?.project===id?projectUI.restore:null;
   const back=`<a class="pc-back" href="${esc(from?.href||'#projects/list')}">← 返回${esc(from?.title||'项目列表')}</a>`;
-  if(!m)return pcNotices(data,back)+'<p class="empty">未找到该项目，请重新核对项目登记。</p>';
+  if(!m)return `<div class="pc-top">${back}${pcNotices(data,true)}</div>`+'<p class="empty">未找到该项目，请重新核对项目登记。</p>';
   const oldCheck=key==='summary'?pcDimensions.find(c=>c.key===legacy):null;
   const route=oldCheck?.route||(key==='source'&&legacy==='protection'?'source/protection':key);
   const active=route==='services'?'resources':Object.hasOwn(projectSections,route)?route:'summary';
@@ -934,9 +947,9 @@ function pcDetail(data,models){
   const section={summary:pcSummary,source:pcSource,'source/protection':pcBackups,resources:pcResources,followup:projectProgress};
   const identity=`<span class="pc-identity"><span>${esc(m.id)}</span><span>${esc(projectKinds[m.kind]||'待核对')}</span><span>${esc(m.workspace)}</span>
     ${pgButton('assign',m.group==='_none'?'分配工作区':'调整归属',m.id,!data.operations_enabled||!data.identity?.org)}</span>`;
-  return pcNotices(data,back)+panel(`<span id="pc-detail-title" tabindex="-1">${esc(m.p.name)}</span>${m.enabled?'':' '+pcBadge('disabled')}`,identity,
+  return panel(`<span class="pc-detail-heading">${back}<span id="pc-detail-title" tabindex="-1">${esc(m.p.name)}</span>${m.enabled?'':' '+pcBadge('disabled')}</span>`,identity,
     `<nav class="pc-sections" aria-label="项目详情">${tabs}</nav>${section[active](data,m)}`,
-    `<div class="pc-actions"><button data-pc-check="${esc(id)}" ${projectUI.checking?'disabled':''}>${projectUI.checking?'体检中…':'重新体检'}</button>
+    `<div class="pc-actions">${pcNotices(data,true)}<button data-pc-check="${esc(id)}" ${projectUI.checking?'disabled':''}>${projectUI.checking?'体检中…':'重新体检'}</button>
     ${hubButton('编辑项目',{edit:id},!data.configuration_writable)}</div>`);
 }
 function projectScreen(data,view){
