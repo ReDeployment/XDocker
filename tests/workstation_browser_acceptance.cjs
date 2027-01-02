@@ -131,7 +131,7 @@ for(const w of [1440,390,320]){
  assert.equal(await $('.ws-detail dd').nth(1).innerText(),sourceId);
  assert.equal(await $('.station-actions a').getAttribute('href'),'#temporary/report/'+sourceId);
  await layout('task-detail');
- await click('a[href="#workstation/queue"]');await wait('#station-queue');assert.match(await pager(), /8 \/ 8/);
+ await click('.station a[href="#workstation/queue"]');await wait('#station-queue');assert.match(await pager(), /8 \/ 8/);
  await $('[data-station-size]').selectOption('50');await wait('#station-queue');assert.equal(await $('.station tbody tr').count(),50);
  await click('.ws-choose summary');await layout('multiselect');
  await $('[name=project][value=craft]').check();await $('[name=project][value=court]').check();await click('[data-choose-done]');

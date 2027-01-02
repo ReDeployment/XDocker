@@ -172,7 +172,9 @@ function renderNavigation(){
     tools.push(['instances','已登记部署实例'],['image-versions','镜像升级预览'],['backups','实例备份记录'],['backup-plans','实例备份计划']);
   }
   $('queue-shortcut').hidden=!device||current==='workstation';
-  menu.querySelector('summary').textContent=device?'设备维护':'项目工具';
+  const trigger=menu.querySelector('summary');
+  const title=device?'设备维护':'项目工具';
+  if(trigger.textContent!==title)trigger.textContent=title;
   const body=tools.map(([route,label])=>`<a href="#${route}" ${current===route.split('/')[0]?'aria-current="page"':''}>${label}</a>`).join('');
   if(menu.dataset.content!==body){
     $('console-tools-list').innerHTML=body;
