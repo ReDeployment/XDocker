@@ -780,29 +780,27 @@ function pcBackups(data,m){
     pcLink(m.p,'source/protection/instances','实例备份',location.hash.endsWith('/instances')?'aria-current="page"':'');
   const pane=body=>pcSplitView('备份与恢复',links,body);
   if(!location.hash.endsWith('/instances'))return pane(pcProtection(data,m));
-  const hasTargets=instanceList.length>0;
+  const hasTargets=hasDeployments();
   return pane(`<section class="pc-check"><div class="pc-heading"><strong>实例备份与计划</strong></div>
     <p class="pc-note">${hasTargets?'请按部署登记核对目标实例。项目目录匹配无法证明备份归属。':
       '当前控制台没有已接入实例备份的目标。源码快照不包含实例数据库、缓存和运行配置。'}</p>
-    ${hasTargets||backupData.backups?.length?'<div class="env-tabs"><a href="#backups">全部实例备份记录 →</a>'+
-      (hasTargets?'<a href="#backup-plans">查看实例计划 →</a>':'')+'</div>':''}
+    ${hasTargets?'<div class="env-tabs"><a href="#backups">查看全部登记实例的备份 →</a></div>':''}
     </section>`);
 }
 function pcServices(data,m){
-  const services=[...new Set(m.p.bound_services||[])];
   const applied=data.gateway?.runtime_verified&&data.gateway.fingerprint===data.gateway.applied_fingerprint;
   const c=m.checks.find(c=>c.key==='runtime');
   return `<section class="pc-check" id="pc-runtime">${pcCheckHeading(m,c,'仅检查已启用的网站入口，结果在 30 秒内有效。')}
     ${m.enabled?c.problems.map(i=>`<div class="pc-explanation">${esc(i.title)}。${esc(i.explain)}${pcOwnerNote(m,i.task)}</div>`).join(''):''}
-    <div class="pc-heading"><strong>网站入口</strong><a href="#sites/overview" data-hub-site-project="${esc(m.id)}">管理网站入口 →</a></div>
+    <div class="pc-heading"><strong>网站入口</strong><a href="#sites/overview" data-hub-site-project="${esc(m.id)}">入口管理与网关 →</a></div>
     ${m.sites.map(e=>{
       const observation=e.health||e.last_health;
       const status=e.enabled&&observation?.state==='healthy'&&observation.status?`<small>HTTP ${esc(observation.status)}</small>`:'';
       return `<article class="pc-row"><div>${hubEntry(e,data,applied)}<small>${esc(hubEndpoint(e.endpoint,data))}</small></div>
       <div>${e.enabled?projectHealth(e):badge('未启用')}${status}</div>
-      ${hubButton('检查连接',{health:e.id},!e.endpoint_available||!e.enabled||projectUI.checking)}</article>`;}).join('')}
-    <div class="pc-heading"><strong>系统服务</strong><a data-project-services="${esc(m.id)}" href="#service-hub/services">查看服务状态 →</a></div>
-    <p class="pc-note">${esc(services.map(id=>data.services[id]?.unit||id).join('、')||'没有绑定系统服务。入口连接仅反映本次访问结果。')}</p></section>`;
+      <div class="pc-actions">${siteControls(e,data)}</div></article>`;}).join('')}
+    <div class="pc-heading"><strong>系统服务</strong></div>
+    ${projectServicePanel(data,'',m.p)}</section>`;
 }
 async function pcJobPaths(details,id){
   const body=details.querySelector('div');

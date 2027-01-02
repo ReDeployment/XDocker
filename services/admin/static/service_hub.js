@@ -17,16 +17,19 @@ const hubButton=(text,data={},blocked=false)=>`<button type="button" ${Object.en
 let overviewCheck=null;
 const overviewPages={containers:1,sites:1};
 function resetServiceHub(){if(typeof clearProjectGroups==='function')clearProjectGroups();serviceHubUI.serviceTeam='';serviceHubUI.serviceProject='';serviceHubUI.serviceFilter='all';overviewCheck=null;overviewPages.containers=overviewPages.sites=1;serviceHubUI.data=null;serviceHubUI.error='';serviceHubUI.drafts={};serviceHubUI.editor=null;sitesUI.source='all';sitesUI.project='';sitesUI.lastView='';$('hub-dialog')?.close();}
+function projectServicesOpen(){
+ return current==='projects'&&/^#projects\/detail\/[^/]+\/(?:resources\/)?services$/.test(location.hash);
+}
 async function loadServiceHub(){
  if(!loggedIn||serviceHubUI.loading)return;
  serviceHubUI.loading=true;
  let completed;
  serviceHubUI.pendingRequest=new Promise(resolve=>{completed=resolve;});
  const catalog=current==='projects';
- const inspect=current==='service-hub'&&moduleViews['service-hub']==='services';
+ const inspect=projectServicesOpen()||current==='service-hub'&&moduleViews['service-hub']==='services';
  const assess=catalog&&needsAssessment(serviceHubUI.data);
  const suggest=catalog&&moduleViews.projects==='suggestions'&&!serviceHubUI.data?.suggestions;
- try{const data=await api(inspect?'service-hub?project_services=1':catalog?'service-hub?links=1'+(suggest?'&suggestions=1':'')+(assess?'&assessment=1':''):'service-hub');
+ try{const data=await api(catalog?'service-hub?links=1'+(inspect?'&project_services=1':'')+(suggest?'&suggestions=1':'')+(assess?'&assessment=1':''):inspect?'service-hub?project_services=1':'service-hub');
    if(catalog)carryAssessment(data,serviceHubUI.data,assess);
    if(catalog&&!suggest&&data.identity?.org?.revision===serviceHubUI.data?.identity?.org?.revision)
      data.suggestions=serviceHubUI.data?.suggestions;
@@ -271,13 +274,14 @@ function reviewGrantOptions(data){
  return units;
 }
 
-function projectServicePanel(data, actions){
+function projectServicePanel(data, actions, scope=null){
  const scan=data.project_services,issues=scan?.unavailable||[];
  const reviewOptions=data.operations_enabled?reviewGrantOptions(data):new Map();
  const sourceNames={native:'原生主机',user:'用户级 systemd',system:'系统级 systemd',listeners:'监听端口',addresses:'本机地址',unsupported:'主机发现接口'};
- const filter=serviceHubUI.serviceFilter||'all';
+ const filter=scope?'all':serviceHubUI.serviceFilter||'all';
  const focus=serviceHubUI.serviceProject;
- const rows=projectCatalog(data).filter(p=>(!focus||p.id===focus)&&matchesTeam(data.org,p.id,serviceHubUI.serviceTeam)).map(project=>{
+ const projects=scope?[scope]:projectCatalog(data).filter(p=>(!focus||p.id===focus)&&matchesTeam(data.org,p.id,serviceHubUI.serviceTeam));
+ const rows=projects.map(project=>{
    const entries=[],states=new Set();
    function add(state,html){
      states.add(state);
@@ -316,16 +320,19 @@ function projectServicePanel(data, actions){
    }
    if(!states.size&&scan&&!issues.length)states.add('empty');
    const emptyText=!scan?(serviceHubUI.error?'读取失败，请刷新重试':'正在检查服务…'):issues.length?'发现未完成':'未发现匹配的 systemd 服务';
+   const list=entries.length?'<ul>'+entries.join('')+'</ul>':esc(emptyText);
+   if(scope)return {html:list};
    return {states,html:`<tr data-service-project="${esc(project.id)}"><td><strong>${esc(project.name)}</strong><small>${esc(project.domain)}</small></td>
-     <td>${entries.length?`<ul>${entries.join('')}</ul>`:esc(emptyText)}</td></tr>`};
+     <td>${list}</td></tr>`};
  });
+ const alert=issues.length?`<p class="hub-alert" role="alert">未能完整检查${esc(issues.map(source=>sourceNames[source]||source).join('、'))}。可刷新重试。</p>`:'';
+ if(scope)return `${alert}<div class="project-service-list pc-services" data-service-project="${esc(scope.id)}">${rows[0].html}</div>`;
  const visible=rows.filter(row=>filter==='all'||row.states.has(filter));
  const options=Object.entries(serviceFilters).map(([key,label])=>{
    const count=key==='all'?rows.length:rows.filter(row=>row.states.has(key)).length;
    return `<option value="${key}" ${key===filter?'selected':''}>${label}（${count}）</option>`;
  }).join('');
  const filterField=(focus?'':groupPicker('service-team',data.org,serviceHubUI.serviceTeam))+(focus?`<div class="service-filter">当前项目 · ${esc(focus)} ${hubButton('查看全部项目',{'all-projects':'yes'})}</div>`:'')+`<label class="service-filter">筛选项目 <select data-project-service-filter>${options}</select></label>`;
- const alert=issues.length?`<p class="hub-alert" role="alert">未能完整检查${esc(issues.map(source=>sourceNames[source]||source).join('、'))}。可刷新重试。</p>`:'';
  const content=visible.length?table(['登记项目','系统服务与接入状态'],visible.map(row=>row.html)):
    `<p class="panel-body">${rows.length?'当前筛选没有项目。':'尚未登记项目。'}</p>`;
  return panel('项目与系统服务',`${rows.length} 个登记项目`,alert+filterField+'<div class="project-service-list">'+content+'</div>',actions);
@@ -367,7 +374,7 @@ function renderServiceHubPage(){
  const alerts=(serviceHubUI.error?hubButton('重试',{refresh:'yes'}):'')+errors.map(e=>`<div class="hub-alert" role="alert">${esc(hubText(e))}</div>`).join('');
  if(projectEntry){
    renderProjectSection(body,alerts);
-   if(d&&(d.identity===undefined||d.assessmentInvalid||(moduleViews.projects==='suggestions'&&d.identity?.org&&!d.suggestions))&&!serviceHubUI.loading&&!serviceHubUI.error)loadServiceHub();
+   if(d&&(d.identity===undefined||d.assessmentInvalid||(projectServicesOpen()&&!d.project_services)||(moduleViews.projects==='suggestions'&&d.identity?.org&&!d.suggestions))&&!serviceHubUI.loading&&!serviceHubUI.error)loadServiceHub();
    if(serviceHubUI.lastView!=='projects')document.querySelector('.project-center').scrollIntoView({block:'start'});
    serviceHubUI.lastView='projects';
    return;
@@ -837,6 +844,10 @@ document.addEventListener('click',async event=>{
 });
 
 const sitesUI={source:'all',project:'',lastView:''};
+function siteControls(p,data){
+ return hubButton('编辑入口',{entry:p.id},!data.configuration_writable)+
+   hubButton('检查连接',{health:p.id},!p.endpoint_available||!p.enabled||projectUI.checking||(current==='sites'&&!data.configuration_writable));
+}
 function renderSitesPage(){
  const d=serviceHubUI.data,view=moduleViews.sites||'overview',fresh=!!(d?.gateway?.runtime_verified&&d.gateway.fingerprint===d.gateway.applied_fingerprint),legacy=snapshot?.sites||[],projects=d?.projects||[],alerts=[];
  if(serviceHubUI.error)alerts.push('独立项目入口读取失败：'+hubText(serviceHubUI.error));
@@ -852,7 +863,7 @@ function renderSitesPage(){
  const ownerOf=p=>d.entry_owners?.[p.id]||p.id;
  const names=new Map(groups.map(p=>[p.id,p.name]));
  if(d&&sitesUI.project&&!names.has(sitesUI.project))sitesUI.project=d.entry_owners?.[sitesUI.project]||'';
- const nativeRows=projects.filter(p=>!sitesUI.project||ownerOf(p)===sitesUI.project).map(p=>{const h=p.health||p.last_health;return `<tr data-site-source="project" data-site-id="${esc(p.id)}"><td><strong>${hubEntry(p,d,fresh)}</strong><small>${esc(names.get(ownerOf(p))||p.name)}</small></td><td>${esc(hubEndpoint(p.endpoint))}</td><td>${badge(p.enabled?(fresh?'配置已加载':'待应用网关'):'未纳入网关',p.enabled&&fresh?'good':'warn')}<small>${h?(h.state==='healthy'?'应用连接正常':h.status?'应用返回 HTTP '+h.status:'应用无法连接'):'应用尚未检查'}</small>${h?`<small>${p.health?'检查于':'上次检查于'} ${date(h.at*1000)}</small>`:''}</td><td>${badge('独立项目','blue')}</td><td><div class="actions">${hubButton('编辑入口',{entry:p.id},!d.configuration_writable)}${hubButton('检查连接',{health:p.id},!d.configuration_writable)}</div></td></tr>`;});
+ const nativeRows=projects.filter(p=>!sitesUI.project||ownerOf(p)===sitesUI.project).map(p=>{const h=p.health||p.last_health;return `<tr data-site-source="project" data-site-id="${esc(p.id)}"><td><strong>${hubEntry(p,d,fresh)}</strong><small>${esc(names.get(ownerOf(p))||p.name)}</small></td><td>${esc(hubEndpoint(p.endpoint))}</td><td>${badge(p.enabled?(fresh?'配置已加载':'待应用网关'):'未纳入网关',p.enabled&&fresh?'good':'warn')}<small>${h?(h.state==='healthy'?'应用连接正常':h.status?'应用返回 HTTP '+h.status:'应用无法连接'):'应用尚未检查'}</small>${h?`<small>${p.health?'检查于':'上次检查于'} ${date(h.at*1000)}</small>`:''}</td><td>${badge('独立项目','blue')}</td><td><div class="actions">${siteControls(p,d)}</div></td></tr>`;});
  const legacyRows=legacy.map(s=>`<tr data-site-source="deployment" data-site-id="${esc(s.key)}"><td><strong><a href="https://${esc(s.domain)}" target="_blank" rel="noreferrer">${esc(s.domain)} ↗</a></strong><small>${esc(s.key)}</small></td><td>${esc(s.service)}<small>${esc(s.kind==='frp_http'?'FRP 穿透':s.kind==='app'?'动态应用':'静态站点')}</small></td><td>${badge(s.enabled?'已启用':'未启用',s.enabled?'good':'')}<small>${esc(s.probe?.output||'尚未执行公网检查')}</small>${s.probe?`<small>${date(s.probe.at)}</small>`:''}</td><td>${badge('部署网站')}<small>配置由部署仓库维护</small></td><td>${btn('检查连接',{probe:s.key},!s.enabled||d?.native===true)}</td></tr>`);
  let body;
  if(view==='gateway')body=d?panel('网关配置','将独立项目的域名转发到已批准地址',`<div class="panel-body"><div class="stack-row"><span>监听地址</span><strong>${esc(d.gateway?.address||'尚未核对')}</strong></div><div class="stack-row"><span>配置状态</span>${badge(fresh?'当前配置已加载':'待应用或待核对',fresh?'good':'warn')}</div>${hubRecoveryRows(d.gateway)}<div class="actions">${hubButton('预览完整配置',{preview:'yes'})}${hubButton('检查并应用网关',{gateway:'yes'},!d.operations_enabled||!d.gateway_enabled)}</div><p class="muted">先保存网站入口，再预览并应用。域名需解析到这台主机；应用仍使用自己的启动方式。部署网站继续通过其部署配置发布。</p></div>`):'<div class="empty">正在读取网关配置…</div>';

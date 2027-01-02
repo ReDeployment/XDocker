@@ -1,6 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const titles = {projects:'项目管理',workstation:'任务调度',temporary:'目录体检与清理','source-protection':'源码备份','code-sync':'代码同步','service-hub':'独立服务',resources:'设备资源',overview:'运行概览', instances:'PowerX 实例', services:'容器服务', sites:'网站入口', certificates:'HTTPS 证书', frp:'FRP 穿透', 'ssh-tunnel':'SSH 隧道', backups:'实例备份', audit:'操作记录', preflight:'设备诊断', 'backup-plans':'备份计划', 'image-versions':'镜像版本', github:'研发事件'};
+const titles = {projects:'项目管理',workstation:'任务调度',temporary:'目录体检与清理','source-protection':'源码备份','code-sync':'代码同步','service-hub':'系统服务与授权',resources:'设备资源',overview:'运行概览', instances:'部署实例', services:'容器服务', sites:'网站入口', certificates:'HTTPS 证书', frp:'FRP 穿透', 'ssh-tunnel':'SSH 隧道', backups:'实例备份', audit:'操作记录', preflight:'设备诊断', 'backup-plans':'备份计划', 'image-versions':'镜像版本', github:'研发事件'};
 let csrf='', current='projects', snapshot=null, retention={}, jobs=[], audit=[], backupData={instances:[],backups:[],application_centers:[]}, pending=null, trackedJob=null, loggedIn=false, refreshing=false;
 let instanceList=[], selectedInstance='', instanceDetail=null, instanceError='';
 const credentials=new Map();
@@ -19,6 +19,24 @@ const viewModuleKeys={projects:['list','overview','issues','rules','groups','sug
 function verticalTabs(view,label,tabs,active,content){
   return `<div class="vertical-tabview"><div class="vertical-tab-list" role="tablist" aria-label="${esc(label)}" aria-orientation="vertical">${tabs.map(t=>`<button type="button" role="tab" id="view-${view}-${t.key}" aria-selected="${t.key===active}" aria-controls="view-${view}-panel" tabindex="${t.key===active?0:-1}" data-view-tab="${t.key}" data-view="${view}" class="${t.key===active?'active':''}"><span>${esc(t.label)}</span>${t.count!==undefined?`<small>${esc(t.count)}</small>`:''}</button>`).join('')}</div><section class="vertical-tab-panel" role="tabpanel" id="view-${view}-panel" aria-labelledby="view-${view}-${active}" tabindex="0">${content}</section></div>`;
 }
+// The same tablist moves between the desktop rail and the narrow page.
+const narrowWorkspace=window.matchMedia?.('(max-width:720px)');
+function placeWorkspaceTabs(){
+  const rail=$('workspace-navigation'),old=rail.querySelector('[role=tablist]');
+  const panel=$('view-'+current+'-panel');
+  const root=rail.querySelector('[data-tab="'+current+'"]');
+  const list=root&&panel?.parentElement.querySelector(':scope > [role=tablist]');
+  if(old&&(!root||!panel||list))old.remove();
+  if(!root||!panel)return;
+  if(narrowWorkspace.matches){
+    if(old&&!list)panel.before(old);
+    if(current==='resources')panel.previousElementSibling?.setAttribute('aria-orientation','horizontal');
+  }else if(list){
+    list.setAttribute('aria-orientation','vertical');
+    root.after(list);
+  }
+}
+narrowWorkspace?.addEventListener('change',placeWorkspaceTabs);
 function selectViewModule(view,key){
   if(!viewModuleKeys[view]?.includes(key))return;
   if(current!==view){location.hash=view+'/'+key;return;}
@@ -147,7 +165,10 @@ async function refresh(){
 function serviceRows(services){return services.map(s=>`<tr><td><strong>${esc(s.service)}</strong><small>${esc(s.name)}</small></td><td>${stateBadge(s.state)}<small>${esc(s.status)}</small></td><td><small class="code-line">${esc(s.image)}</small></td><td>${s.ports.map(p=>`${esc(p.ip)}:${p.host} → ${p.container}`).join('<br>')||'内部网络'}</td><td><div class="actions">${btn('日志 / 资源',{detail:s.id},false)}${btn(s.state==='running'?'停止':'启动',{service:s.id,action:s.state==='running'?'stop':'start'},s.protected,s.state==='running'?'danger':'')}${btn('重启',{service:s.id,action:'restart'},s.protected||s.state!=='running')}</div></td></tr>`);}
 function siteRows(sites){return sites.map(s=>`<tr><td><strong><a href="https://${esc(s.domain)}" target="_blank" rel="noreferrer">${esc(s.domain)} ↗</a></strong><small>${esc(s.key)}</small></td><td>${badge(s.kind==='github_webhook'?'Webhook 接收':s.kind==='frp_http'?'FRP 穿透':s.kind==='app'?'动态应用':'静态站点','blue')}<small>${esc(s.service)}</small>${s.client_template?`<small>客户端模板：${esc(s.client_template.address)}:${esc(s.client_template.port)}</small>`:''}</td><td>${s.enabled?badge('已启用','good'):badge('未启用')}</td><td>${s.probe?stateBadge(s.probe.status):badge('待探测')}<small>${esc(s.probe?.output||'尚未执行公网检查')}</small><small>${s.probe?date(s.probe.at):''}</small></td><td>${btn('检查连接',{probe:s.key},!s.enabled)}</td></tr>`);}
 // Secondary tools keep their deep links and permission checks, not a second navigation tree.
-const deviceViews=new Set(['resources','workstation','temporary','overview','preflight','certificates','frp','ssh-tunnel']);
+const deviceViews=new Set(['resources','workstation','temporary','services','preflight','certificates','frp','ssh-tunnel']);
+function hasDeployments(){
+  return !!(instanceList.length||backupData.instances?.length||backupData.backups?.length);
+}
 function renderNavigation(){
   const device=deviceViews.has(current);
   const root=device?'resources':'projects';
@@ -156,24 +177,22 @@ function renderNavigation(){
     b.classList.toggle('active',active);
     if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
   });
+  if(!['projects','resources'].includes(current))document.querySelectorAll('#workspace-navigation [role=tablist]').forEach(el=>el.remove());
   const menu=$('console-more');
   const tools=device?[
     ['temporary/report','目录占用与回收'],
     ['certificates','共享证书'],['frp','FRP 穿透'],['ssh-tunnel','SSH 隧道'],
-    ['preflight','设备诊断'],['overview','运行报告']
+    ['preflight','设备诊断']
   ]:[
-    ['service-hub/services','系统服务与授权'],['services/logs','容器日志'],
+    ['service-hub/services','批量授权与绑定'],
     ['sites/overview','网站与网关'],['code-sync/sources','仓库与同步'],
-    ['source-protection/overview','源码备份管理'],['github/issues','研发事件']
+    ['source-protection/overview','源码备份策略'],['overview','全站巡检']
   ];
-  if(!device&&snapshot?.runtime_mode!=='native')tools.push(['services/operations','容器操作']);
   // Legacy deployment tools may address different instances. Never infer a binding by name.
-  if(!device&&(instanceList.length||backupData.backups?.length||snapshot?.runtime_mode!=='native')){
-    tools.push(['instances','已登记部署实例'],['image-versions','镜像升级预览'],['backups','实例备份记录'],['backup-plans','实例备份计划']);
-  }
+  if(!device&&hasDeployments())tools.push(['instances','部署实例与备份']);
   $('queue-shortcut').hidden=!device||current==='workstation';
   const trigger=menu.querySelector('summary');
-  const title=device?'设备维护':'项目工具';
+  const title=device?'设备维护':'跨项目管理';
   if(trigger.textContent!==title)trigger.textContent=title;
   const body=tools.map(([route,label])=>`<a href="#${route}" ${current===route.split('/')[0]?'aria-current="page"':''}>${label}</a>`).join('');
   if(menu.dataset.content!==body){
@@ -210,9 +229,9 @@ function render(){
   if(current==='ssh-tunnel'){const p=$('view-ssh-tunnel-panel');if(tunnelManager.ready&&document.getElementById('tunnel-manager-frame')&&p?.getAttribute?.('aria-labelledby')==='view-ssh-tunnel-'+moduleViews['ssh-tunnel'])return;$('content').innerHTML=renderSSHTunnel();return;}
   if(current==='github'){$('content').innerHTML=renderGithub();return;}
   if(current==='preflight'){$('content').innerHTML=renderPreflight();return;}
-  if(current==='backup-plans'){$('content').innerHTML=renderBackupPlans();return;}
-  if(current==='image-versions'){$('content').innerHTML=renderImageVersions();return;}
-  if(!snapshot){$('content').innerHTML='<div class="empty">尚未读取运行状态。可打开 <button data-tab="preflight">部署前检查</button> 核对原因。</div>';return;}
+  if(current==='backup-plans'){$('content').innerHTML='<a class="pc-back" href="#backups">← 返回实例备份</a>'+renderBackupPlans();return;}
+  if(current==='image-versions'){$('content').innerHTML='<a class="pc-back" href="#instances">← 返回部署实例</a>'+renderImageVersions();return;}
+  if(!snapshot){$('content').innerHTML='<div class="empty">尚未读取运行状态。可打开 <button data-tab="preflight">设备诊断</button> 核对原因。</div>';return;}
   const services=snapshot.services,sites=snapshot.sites,certs=snapshot.certificates;
   const enabled=sites.filter(s=>s.enabled), activeCerts=certs.filter(c=>c.enabled);
   let html='';
@@ -238,9 +257,13 @@ function render(){
     html=renderInstances(services);
   }else if(current==='services'){
     const active=moduleViews.services;
-    const content=active==='logs'?containerLogList():snapshot.runtime_mode==='native'
-      ?panel('服务操作','原生模式通过独立服务的授权入口管理启停。','<div class="panel-body"><a href="#services/logs">查看容器日志</a> · <a href="#service-hub/services">查看系统服务</a></div>')
-      :panel('已部署服务',`${services.length} 个服务 · 管理服务自身通过 SSH 维护`,table(['服务','运行状态','镜像版本','宿主机端口','操作'],serviceRows(services)));
+    if(snapshot.runtime_mode==='native'){
+      if(location.hash==='#services/operations'){location.replace('#service-hub/services');return;}
+      $('page-title').textContent='容器日志';
+      $('content').innerHTML=containerLogList();
+      return;
+    }
+    const content=active==='logs'?containerLogList():panel('已部署服务',`${services.length} 个服务 · 管理服务自身通过 SSH 维护`,table(['服务','运行状态','镜像版本','宿主机端口','操作'],serviceRows(services)));
     html=verticalTabs('services','容器服务',[{key:'operations',label:'服务操作'},{key:'logs',label:'容器日志'}],active,content);
   }else if(current==='certificates'){
     html=`<div class="intro"><div><h2>HTTPS 证书</h2><p class="muted">按证书组管理，共享 SAN 的域名一起续期。续期使用现有 Certbot 配置。</p></div></div>`+panel('证书清单','状态来自真实检查报告；检查时间显示数据是否新鲜',table(['证书 / 域名','状态','到期 / 剩余','最近证书检查','操作'],certs.map(c=>`<tr><td><strong>${esc(c.name)}</strong><small>${c.domains.map(esc).join('<br>')}</small></td><td>${certBadge(c)}</td><td>${c.expiry?date(c.expiry):'尚未签发 / 待检查'}<small>${c.days_remaining!==undefined?c.days_remaining+' 天':''}</small></td><td>${date(c.checked_at)}</td><td><div class="actions">${btn('检查',{certificate:c.name,action:'check'},!c.enabled)}${btn('续期测试',{certificate:c.name,action:'renew-test'},!c.enabled)}${btn('按需续期',{certificate:c.name,action:'renew'},!c.enabled)}</div></td></tr>`)))+`<p class="muted">续期测试使用 Let’s Encrypt 测试环境；按需续期遵守到期判断，不强制重复签发。尚未签发的证书请先按 Git 部署流程建立入口。</p>`;
@@ -248,11 +271,7 @@ function render(){
     const frp=services.find(s=>s.service==='frps');
     html=`<div class="intro"><div><h2>开发服务穿透</h2><p class="muted">公网域名通过 Nginx 和 FRPS 回到本地客户端。连接状态以端到端检查结果为准。</p></div>${frp?btn('FRPS 日志',{detail:frp.id}):''}</div>`+panel('连接路径',frp?'FRPS '+esc(frp.status):'FRPS 尚未部署',`<div class="topology"><div class="node">浏览器<small>HTTPS 域名</small></div><span class="arrow">→</span><div class="node">Nginx<small>证书 / 入口</small></div><span class="arrow">→</span><div class="node">FRPS<small>容器内部 HTTP</small></div><span class="arrow">⇄</span><div class="node">本地 FRPC<small>TLS 穿透连接</small></div><span class="arrow">→</span><div class="node">本地应用<small>/healthz 检查</small></div></div>`)+panel('穿透域名','客户端令牌和私钥不展示',table(['域名 / 站点','类型 / 服务','配置状态','端到端检查','操作'],siteRows(sites.filter(s=>s.kind==='frp_http'))));
   }else if(current==='backups'){
-    html='<div class="intro"><div><h2>实例备份与恢复验证</h2><p class="muted">维护期间暂停所选实例前后端，导出 PostgreSQL、Redis 快照并打包配置与运行文件。备份包含私有密钥。</p></div></div>';
-    html+=panel('登记的 PowerX 实例','实例备份可独立于 PowerX 应用是否完成 Setup 运行',table(['实例','创建备份','保留策略','应用内备份'],backupData.instances.map(instance=>`<tr><td><strong>${esc(instance)}</strong></td><td>${btn('创建实例备份',{backup:'create',instance},false,'primary')}</td><td><label>保留最新 <input id="keep-${esc(instance)}" type="number" min="1" max="100" value="${esc(retention[instance]??7)}" data-retention="${esc(instance)}" aria-label="保留成功备份份数"></label>${btn('清理旧备份',{backup:'prune',instance})}</td><td>${backupData.application_centers.filter(c=>c.instance===instance).map(c=>`<a href="${esc(c.url)}" target="_blank" rel="noreferrer">打开 PowerX 备份中心 ↗</a><small>Setup 完成后使用自己的 PowerX 账号管理数据库备份计划</small>`).join('')}</td></tr>`)));
-    html+=panel('定时全实例备份','计划与调度开关默认关闭，启用前需确认实例维护影响',`<div class="panel-body"><button data-tab="backup-plans">管理备份计划 →</button><p class="muted">与 PowerX 应用内数据库计划分别管理；不会重复提交手动备份。</p></div>`);
-    html+=panel('备份记录','下载前校验所有文件与打包 SHA256；隔离恢复验证不会覆盖运行实例',table(['备份','状态','大小 / 校验','恢复验证','操作'],backupRows(backupData.backups)));
-    html+='<p class="muted">手动备份与定时计划分别管理，定时计划须显式启用；不会自动覆盖数据库。完整恢复应在新实例中进行，并单独验收业务数据和文件。</p>';
+    html='<a class="pc-back" href="#instances">← 返回部署实例</a>'+deploymentBackups();
   }else if(current==='audit'){
     html=panel('操作任务','操作执行期间自动刷新；点击查看结果',jobTable(jobs))+panel('审计记录','记录管理登录、操作请求与最终结果',table(['时间','操作','目标','结果'],audit.map(e=>`<tr><td>${date(e.at)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}</td><td>${stateBadge(e.result)}</td></tr>`)));
   }
@@ -296,7 +315,10 @@ document.addEventListener('click',async event=>{const button=event.target.closes
   else if(d.tab==='projects'||d.tab==='resources'){
     const route=d.tab==='projects'?'#projects/list':'#resources/overview';
     if(location.hash!==route)location.hash=route;
-    else window.scrollTo(0,0);
+    else{
+      $('sync-nav-toggle').setAttribute('aria-expanded','false');
+      window.scrollTo(0,0);
+    }
   }
   else if(d.tab){clearCredentials();current=d.tab;if(current==='workstation'||current==='temporary')moduleViews[current]=viewModuleKeys[current][0];if(current==='service-hub')moduleViews['service-hub']='services';location.hash=d.tab==='instances'&&selectedInstance?'instances/'+selectedInstance+'/'+instanceModule:d.tab;render();if(['code-sync','source-protection'].includes(current)&&typeof loadProtection==='function')await loadProtection();if(current==='code-sync'&&typeof loadCodeSync==='function')await loadCodeSync();if(['projects','service-hub','sites','overview'].includes(current)&&typeof loadServiceHub==='function')await loadServiceHub();if(current==='resources'&&typeof loadResources==='function')await loadResources();if(current==='preflight')await loadPreflight();if(current==='backup-plans')await loadBackupPlans();if(current==='image-versions')await loadImageVersions();if(current==='github')await loadGithub();if(current==='ssh-tunnel')await loadTunnelManager();}
   else if(d.githubBackfill||d.githubBackfillSubmit||d.githubIssue||d.githubIssueSave||d.githubDiagnose||d.githubReport){await githubTriageAction(button);}
@@ -534,11 +556,20 @@ function renderImageVersions(){
   }
   return html+'<p class="muted">候选目录、匿名清单可读、本机镜像存在、CI 验收和实际运行分别记录。网络/权限不足保持未确认；不会读取 Docker 登录凭据或向网页提供 PAT。</p>';
 }
+function deploymentBackups(instance=''){
+  const targets=(backupData.instances||[]).filter(id=>!instance||id===instance);
+  const records=(backupData.backups||[]).filter(b=>!instance||b.instance===instance);
+  let html='';
+  html+=panel(instance?'实例备份':'全部登记实例','创建备份会暂停所选实例前后端。备份包含数据库、缓存、配置与运行文件。',table(['实例','创建备份','保留策略','应用内备份'],targets.map(instance=>`<tr><td><strong>${esc(instance)}</strong></td><td>${btn('创建实例备份',{backup:'create',instance},false,'primary')}</td><td><label>保留最新 <input id="keep-${esc(instance)}" type="number" min="1" max="100" value="${esc(retention[instance]??7)}" data-retention="${esc(instance)}" aria-label="保留成功备份份数"></label>${btn('清理旧备份',{backup:'prune',instance})}</td><td>${backupData.application_centers.filter(c=>c.instance===instance).map(c=>`<a href="${esc(c.url)}" target="_blank" rel="noreferrer">打开 PowerX 备份中心 ↗</a><small>Setup 完成后使用自己的 PowerX 账号管理数据库备份计划</small>`).join('')}</td></tr>`)), '<a href="#backup-plans">管理备份计划 →</a>');
+  html+=panel('备份记录','下载前校验所有文件与打包 SHA256；隔离恢复验证不会覆盖运行实例',table(['备份','状态','大小 / 校验','恢复验证','操作'],backupRows(records)));
+  return html;
+}
 function renderInstances(services){
-  let html='<div class="intro"><div><h2>PowerX 实例管理</h2><p class="muted">选择实例和服务模块，查看运行状态与 Setup 所需配置。</p></div></div>';
+  let html='';
   const site=instanceList.find(i=>i.name===selectedInstance);
-  if(!site)return html+panel('已登记实例','每个实例拥有独立的数据库、缓存与配置',table(['实例','网站入口','容器','操作'],instanceList.map(instance=>{const count=services.filter(s=>s.service.startsWith(instance.name+'/')).length;return `<tr><td><strong>${esc(instance.name)}</strong></td><td>${instance.url?`<a href="${esc(instance.url)}" target="_blank" rel="noreferrer">${esc(instance.url)} ↗</a>`:'未配置入口'}</td><td>${count} 个</td><td>${btn('管理实例',{'open-instance':instance.name},false,'primary')}</td></tr>`;})));
-  html+=panel(esc(selectedInstance),'',`<div class="instance-toolbar"><label for="instance-selector">当前实例 <select id="instance-selector">${instanceList.map(i=>`<option value="${esc(i.name)}" ${i.name===selectedInstance?'selected':''}>${esc(i.name)}</option>`).join('')}</select></label><div class="actions">${site.url?`<a class="setup-link" href="${esc(site.url)}/setup" target="_blank" rel="noreferrer">打开 PowerX Setup ↗</a>`:''}${btn('重新读取配置',{'open-instance':selectedInstance,'instance-view':instanceModule})}<button data-tab="image-versions">镜像版本 →</button></div></div>`);
+  if(!site)return panel('已登记部署实例','只列出已接入部署管理的实例。',table(['实例','网站入口','容器','操作'],instanceList.map(instance=>{const count=services.filter(s=>s.service.startsWith(instance.name+'/')).length;return `<tr><td><strong>${esc(instance.name)}</strong></td><td>${instance.url?`<a href="${esc(instance.url)}" target="_blank" rel="noreferrer">${esc(instance.url)} ↗</a>`:'未配置入口'}</td><td>${count} 个</td><td>${btn('管理实例',{'open-instance':instance.name},false,'primary')}</td></tr>`;})),
+    '<div class="actions"><a href="#image-versions">镜像版本</a><a href="#backups">实例备份与恢复</a></div>');
+  html+=panel(esc(selectedInstance),'<a href="#instances">← 返回部署实例</a>',`<div class="instance-toolbar"><label for="instance-selector">当前实例 <select id="instance-selector">${instanceList.map(i=>`<option value="${esc(i.name)}" ${i.name===selectedInstance?'selected':''}>${esc(i.name)}</option>`).join('')}</select></label><div class="actions">${site.url?`<a class="setup-link" href="${esc(site.url)}/setup" target="_blank" rel="noreferrer">打开 PowerX Setup ↗</a>`:''}${btn('重新读取配置',{'open-instance':selectedInstance,'instance-view':instanceModule})}<button data-tab="image-versions">镜像版本 →</button></div></div>`);
   const tabs=`<div class="instance-tabs vertical-tab-list" role="tablist" aria-orientation="vertical" aria-label="PowerX 实例服务模块">${Object.entries(instanceModules).map(([key,label])=>`<button type="button" role="tab" id="instance-tab-${key}" aria-selected="${key===instanceModule}" aria-controls="instance-module-panel" tabindex="${key===instanceModule?0:-1}" data-instance-module="${key}" class="${key===instanceModule?'active':''}">${label}</button>`).join('')}</div>`;
   const instanceServices=services.filter(s=>s.service.startsWith(selectedInstance+'/')),v=instanceDetail;
   let body='';
@@ -551,9 +582,7 @@ function renderInstances(services){
   }else if(instanceModule==='services'){
     body=panel('容器服务','仅显示本实例的容器；运行操作需要确认完整服务名',table(['服务','运行状态','镜像版本','宿主机端口','操作'],serviceRows(instanceServices)));
   }else if(instanceModule==='backups'){
-    const records=backupData.backups.filter(b=>b.instance===selectedInstance);
-    body=panel('实例备份','创建备份会短暂暂停此实例前后端，完成后恢复运行',`<div class="panel-body"><div class="instance-toolbar">${btn('创建实例备份',{backup:'create',instance:selectedInstance},false,'primary')}<button data-tab="backup-plans">备份计划</button><label>保留最新 <input id="keep-${esc(selectedInstance)}" type="number" min="1" max="100" value="${esc(retention[selectedInstance]??7)}" data-retention="${esc(selectedInstance)}" aria-label="保留成功备份份数"></label>${btn('清理旧备份',{backup:'prune',instance:selectedInstance})}</div>${backupData.application_centers.filter(c=>c.instance===selectedInstance).map(c=>`<p><a href="${esc(c.url)}" target="_blank" rel="noreferrer">打开 PowerX 应用备份中心 ↗</a><small>完成 Setup 后使用自己的 PowerX 账号登录</small></p>`).join('')}</div>`);
-    body+=panel('备份记录','隔离恢复验证不会覆盖运行实例；当前为手动备份与显式清理',table(['备份','状态','大小 / 校验','恢复验证','操作'],backupRows(records)));
+    body=deploymentBackups(selectedInstance);
   }else if(!v){body=panel('连接信息','',`<div class="panel-body">${instanceError?`<p class="error">${esc(instanceError)}</p>`:'正在读取配置…'}</div>`);
   }else if(instanceModule==='postgres'){
     const db=v.postgres;body=panel('PostgreSQL','测试连接由 PowerX 后端容器执行，Setup 使用下方 Docker 主机名',connectionRows([['数据库类型','postgresql'],['主机地址',db.host],['端口',db.port],['数据库名',db.database],['用户名',db.username],['SSL 模式',db.ssl_mode]],['Setup 字段','填写值'])+credentialRow('postgres',db.password_available));

@@ -163,6 +163,9 @@ for(const w of [1440,390,320]){
  await p.evaluate(()=>location.hash='service-hub/projects');
  await wait('#project-court');assert.ok(p.url().endsWith('#projects'));
  await click('#view-projects-overview');await wait('[data-pc-filter="list"]');
+ assert.equal(await $('#view-projects-list').count(),1);
+ assert.equal(await $('#view-projects-list').evaluate(el=>!!el.closest('.sidebar')),w>720);
+ if(w>720)assert.ok(await p.evaluate(()=>document.querySelector('.sidebar').getBoundingClientRect().right<=document.querySelector('.workspace').getBoundingClientRect().left));
  await layout('project-overview');
  await click('[data-pc-filter="list"]');await wait('#project-court');
  // A cross-page selection must include compliant trees and exclude main checkouts.
@@ -759,6 +762,11 @@ for(const w of [1440,390,320]){
  if(w<=720)await click('#sync-nav-toggle');
  await click('#workspace-navigation [data-tab=resources]');
  await click('#view-resources-environments');await wait('[data-env-owner]');
+ assert.equal(await $('#view-resources-environments').count(),1);
+ assert.equal(await $('#view-resources-environments').evaluate(el=>!!el.closest('.sidebar')),w>720);
+ assert.equal(await $('#console-tools-list a[href="#services/logs"]').count(),0);
+ assert.ok(await $('xd-inventory .env-bar a[href^="#services/"]').isVisible());
+ await layout('resource navigation');
  await $('.env-filter input').fill('preview-01');await click('[data-env-owner]');
  await wait('.pc-back[href="#resources/environments"]');await click('.pc-back');
  await wait('[data-env-owner]');assert.equal(await $('.env-filter input').inputValue(),'preview-01');
