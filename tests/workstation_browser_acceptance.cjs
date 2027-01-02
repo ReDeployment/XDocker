@@ -187,9 +187,12 @@ for(const w of [1440,390,320]){
  },null);
  const projectPager=()=>$('.pc-pager span').allTextContents();
  if(w<=390){
+   assert.equal(await $('#pg-team').isVisible(),false);
+   await click('[data-pc-options]');
    const group=await $('#pg-team').boundingBox(),state=await $('#pc-level').boundingBox();
    assert.equal(group.y,state.y);assert.equal(group.height,state.height);
    assert.ok(group.x+group.width<state.x);
+   await click('[data-pc-options]');
    assert.ok(await $('.pc-pager-top').evaluate(bar=>bar.scrollWidth<=bar.clientWidth));
  }
  assert.deepEqual(await projectPager(),Array(2).fill('共 13 个项目 · 1 / 2 页'));

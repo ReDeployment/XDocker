@@ -304,13 +304,14 @@ function pcFilters(data,view){
   const list=view==='list', f=projectUI[view], org=data.identity?.org;
   const tags=[...new Set(Object.values(org?.tags||{}).flat())].sort();
   const field=(key,title,items)=>`<label>${title}<select data-pc-field="${key}" id="pc-${key}">${pgOptions({'':'全部',...items},f[key])}</select></label>`;
-  return `<form class="pc-filters" id="pc-filters">
+  const filtered=!!(f.type||f.level||list&&(groupUI.team||groupUI.tag));
+  return `<form class="pc-filters" id="pc-filters" data-options="${!!f.options}">
     <label>搜索项目<input id="pc-search" type="search" placeholder="名称、标识、目录或域名" value="${esc(f.draft??f.q)}"></label>
     ${list?groupPicker('pg-team',org,groupUI.team):''}
     ${field('level',list?'综合状态':'问题状态',projectLevels)}
     ${field('type',list?'项目类型':'问题类型',list?projectKinds:projectCategories)}
     ${list&&tags.length?`<label>标签<select id="pg-tag"><option value="">全部</option>${pgOptions(Object.fromEntries(tags.map(t=>[t,t])),groupUI.tag)}</select></label>`:''}
-    <div class="pc-actions"><button class="primary">查询</button><button type="button" data-pc-reset>重置</button></div>
+    <div class="pc-actions"><button class="primary">查询</button><button type="button" data-pc-options aria-expanded="${!!f.options}">${f.options?'收起':filtered?'已筛选':'筛选'}</button><button type="button" data-pc-reset>重置</button></div>
   </form>`;
 }
 function pcPage(items,f,draw,action=''){
@@ -1196,6 +1197,13 @@ document.addEventListener('click',event=>{
   if('pcTrees' in d||'pcRuntime' in d)return pcReviewPicker(serviceHubUI.data,el);
   if(d.pcCopy)return projectPrompt(d.pcCopy,el);
   if(d.pcPrompt)return projectPrompt(d.pcPrompt,el);
+  if('pcOptions' in d){
+    const f=projectUI[view];
+    f.options=!f.options;
+    renderServiceHubPage();
+    document.querySelector('[data-pc-options]')?.focus({preventScroll:true});
+    return;
+  }
   if('pcReset' in d)resetProjectFilters(view);
   else if(d.pcPage){
     projectUI[view].page+=Number(d.pcPage);

@@ -83,3 +83,29 @@
   #shell #shell-runtime{margin-inline:10px}
   .pc-runtime-context{padding-inline:12px}
 }
+
+#pc-filters [data-pc-options]{display:none}
+#project-catalog .panel-head{padding-block:14px}
+#project-catalog .pc-filters{padding-block:14px}
+@media(max-width:720px){
+  #shell .project-center .vertical-tab-list{grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;padding:4px;margin-bottom:7px}
+  #shell .project-center .vertical-tab-list button{font-size:12px;justify-content:center;padding:9px 0;min-height:36px}
+  #project-catalog .panel-head{gap:8px;padding:10px 12px}
+  #project-catalog .panel-head .pc-actions{gap:6px}
+  #project-catalog .panel-head :is(button,a){font-size:12px;padding:7px 6px}
+  #project-catalog #pc-filters{padding:10px 12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #project-catalog #pc-filters .pc-actions{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  #pc-filters [data-pc-options]{display:block}
+  #project-catalog #pc-filters[data-options=false]{grid-template-columns:minmax(0,1fr) auto}
+  #project-catalog #pc-filters[data-options=false] label:not(:first-child),
+  #pc-filters[data-options=false] [data-pc-reset]{display:none}
+  #project-catalog #pc-filters[data-options=false] label:first-child{grid-column:auto;font-size:0;gap:0}
+  #project-catalog #pc-filters[data-options=false] input{font-size:13px}
+  #project-catalog #pc-filters[data-options=false] .pc-actions{grid-column:auto;grid-template-columns:auto auto}
+  #project-catalog #pc-filters button{padding-inline:9px}
+  #project-catalog .pc-pager-top{padding:8px 12px;gap:6px}
+  #project-catalog .pc-pager-top button{padding:7px;font-size:12px}
+  #project-catalog .pc-pager-top span{width:auto;flex:1;font-size:12px}
+  #project-catalog .pc-pager-top [data-pc-page]{order:-1}
+  #project-catalog .pc-pager-top [data-pc-trees]{margin:0}
+}
